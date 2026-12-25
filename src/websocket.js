@@ -161,17 +161,22 @@ export function attachWebSocketServer(server) {
             const receiverIdentity = resolveIdentity(receiverClientId);
 
             if (receiver && receiver.readyState === WebSocket.OPEN) {
+                const hasEncrypted =
+                    data.encrypted && typeof data.encrypted.ciphertext === "string";
+                const hasPlaintext = typeof data.message === "string";
+
+                if (!hasEncrypted && !hasPlaintext) {
+                    sendError(ws, "message or encrypted payload is required");
+                    return;
+                }
+
                 const entry = {
                     type: "private",
                     senderId,
                     receiverId: receiverIdentity,
-                    encrypted: data.encrypted,
+                    ...(hasEncrypted ? { encrypted: data.encrypted } : { message: data.message }),
                     timestamp: Date.now(),
                 };
-                if (!entry.encrypted || typeof entry.encrypted.ciphertext !== "string") {
-                    sendError(ws, "Encrypted message payload is required");
-                    return;
-                }
                 send(receiver, entry);
                 addPrivateHistory(senderId, receiverIdentity, entry);
                 send(ws, { type: "success", message: "Message sent successfully" });

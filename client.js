@@ -53,6 +53,10 @@ function connect() {
                 );
                 break;
 
+            case "publicKeys":
+                // Ignore public key directory updates in the plaintext CLI client
+                break;
+
             case "private":
                 console.log(
                     `\nPrivate message from ${response.senderId}: ${response.message}`
