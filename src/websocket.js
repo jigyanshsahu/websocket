@@ -4,20 +4,11 @@ import { config } from "./config.js";
 import {
     clients,
     userIds,
-    rooms,
-    clientRooms,
-    roomHistory,
     privateHistory,
-    joinRoom,
-    leaveRoom,
-    leaveAllRooms,
     resolveIdentity,
     conversationKey,
-    addRoomHistory,
     addPrivateHistory,
     getUsersList,
-    getRoomsList,
-    getRoomUsers,
     getPublicKeysList,
 } from "./state.js";
 
@@ -37,19 +28,6 @@ function toBuffer(message) {
     if (message instanceof ArrayBuffer) return Buffer.from(message);
     if (Array.isArray(message)) return Buffer.concat(message.map(toBuffer));
     return Buffer.from(String(message));
-}
-
-function sendRoomHistory(ws, room, clientId) {
-    const hist = roomHistory.get(room) || [];
-    send(ws, {
-        type: "history",
-        room,
-        messages: hist.map((entry) => ({
-            ...entry,
-            encrypted: entry.encryptedFor?.[clientId],
-            encryptedFor: undefined,
-        })),
-    });
 }
 
 function sendPrivateHistory(ws, myId, targetId) {
@@ -75,10 +53,6 @@ export function attachWebSocketServer(server) {
 
     function broadcastUserList() {
         broadcastAll({ type: "users", users: getUsersList() });
-    }
-
-    function broadcastRoomsList() {
-        broadcastAll({ type: "rooms", rooms: getRoomsList() });
     }
 
     function broadcastPublicKeys() {
@@ -166,112 +140,16 @@ export function attachWebSocketServer(server) {
                 return;
             }
 
-            if (data.type === "join") {
-                const { room } = data;
-                if (!room || typeof room !== "string") {
-                    sendError(ws, "room is required");
-                    return;
-                }
-                joinRoom(clientId, room);
-                send(ws, { type: "joined", room, message: `Joined room ${room}` });
-                sendRoomHistory(ws, room, clientId);
-                broadcastRoomsList();
-                return;
-            }
-
-            if (data.type === "leave") {
-                const { room } = data;
-                if (!room || typeof room !== "string") {
-                    sendError(ws, "room is required");
-                    return;
-                }
-                leaveRoom(clientId, room);
-                send(ws, { type: "left", room, message: `Left room ${room}` });
-                broadcastRoomsList();
-                return;
-            }
-
-            if (data.type === "myRooms") {
-                send(ws, {
-                    type: "myRooms",
-                    rooms: Array.from(clientRooms.get(clientId) || []),
-                });
-                return;
-            }
-
-            if (data.type === "rooms") {
-                send(ws, { type: "rooms", rooms: getRoomsList() });
-                return;
-            }
-
-            if (data.type === "roomUsers") {
-                const { room } = data;
-                if (!room || typeof room !== "string") {
-                    sendError(ws, "room is required");
-                    return;
-                }
-                send(ws, {
-                    type: "roomUsers",
-                    room,
-                    users: getRoomUsers(room),
-                });
-                return;
-            }
-
             if (data.type === "getHistory") {
-                const { room, targetId } = data;
-                if (room) {
-                    if (typeof room !== "string") {
-                        sendError(ws, "room must be a string");
-                        return;
-                    }
-                    sendRoomHistory(ws, room, clientId);
+                const { targetId } = data;
+                if (!targetId || typeof targetId !== "string") {
+                    sendError(ws, "targetId is required");
                     return;
                 }
-                if (targetId) {
-                    const targetClientId = userIds.get(targetId) ?? targetId;
-                    const targetIdentity = resolveIdentity(targetClientId);
-                    const myIdentity = userId || clientId;
-                    sendPrivateHistory(ws, myIdentity, targetIdentity);
-                    return;
-                }
-                sendError(ws, "room or targetId is required");
-                return;
-            }
-
-            if (data.type === "broadcast") {
-                const { room } = data;
-                if (!room || typeof room !== "string") {
-                    sendError(ws, "room is required");
-                    return;
-                }
-                if (!clientRooms.get(clientId)?.has(room)) {
-                    sendError(ws, `Not a member of room ${room}`);
-                    return;
-                }
-                const senderId = userId || clientId;
-                const entry = {
-                    type: "broadcast",
-                    room,
-                    senderId,
-                    encryptedFor: data.encryptedFor,
-                    timestamp: Date.now(),
-                };
-                if (!entry.encryptedFor || typeof entry.encryptedFor !== "object") {
-                    sendError(ws, "Encrypted room payloads are required");
-                    return;
-                }
-                const members = rooms.get(room) || new Set();
-                members.forEach((recipientClientId) => {
-                    if (recipientClientId === clientId) return;
-                    const recipient = clients.get(recipientClientId);
-                    const encrypted = data.encryptedFor?.[recipientClientId];
-                    if (recipient?.ws.readyState === WebSocket.OPEN && encrypted) {
-                        send(recipient.ws, { ...entry, encrypted });
-                    }
-                });
-                addRoomHistory(room, entry);
-                send(ws, { type: "success", message: `Broadcast to room ${room}` });
+                const targetClientId = userIds.get(targetId) ?? targetId;
+                const targetIdentity = resolveIdentity(targetClientId);
+                const myIdentity = userId || clientId;
+                sendPrivateHistory(ws, myIdentity, targetIdentity);
                 return;
             }
 
@@ -303,13 +181,11 @@ export function attachWebSocketServer(server) {
         });
 
         ws.on("close", () => {
-            leaveAllRooms(clientId);
             if (userId) {
                 userIds.delete(userId);
             }
             clients.delete(clientId);
             broadcastUserList();
-            broadcastRoomsList();
             broadcastPublicKeys();
             console.log("Disconnected:", clientId);
         });

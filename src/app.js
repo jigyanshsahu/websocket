@@ -1,6 +1,6 @@
 import express from "express";
 import { config } from "./config.js";
-import { getRoomsList, getStats, getUsersList } from "./state.js";
+import { getStats, getUsersList } from "./state.js";
 
 export function createApp({ isShuttingDown = () => false } = {}) {
     const app = express();
@@ -60,10 +60,6 @@ export function createApp({ isShuttingDown = () => false } = {}) {
 
     app.get("/api/users", (_req, res) => {
         res.json({ users: getUsersList() });
-    });
-
-    app.get("/api/rooms", (_req, res) => {
-        res.json({ rooms: getRoomsList() });
     });
 
     // 404 handler

@@ -59,48 +59,9 @@ function connect() {
                 );
                 break;
 
-            case "broadcast":
-                console.log(
-                    `\n[${response.room}] ${response.senderId}: ${response.message}`
-                );
-                break;
-
-            case "joined":
-                console.log(`\n✓ ${response.message}`);
-                break;
-
-            case "left":
-                console.log(`\n✓ ${response.message}`);
-                break;
-
-            case "myRooms":
-                console.log(
-                    `\nYour rooms:`,
-                    response.rooms.length ? response.rooms.join(", ") : "(none)"
-                );
-                break;
-
-            case "rooms":
-                console.log(
-                    "\nAvailable rooms:",
-                    response.rooms.length
-                        ? response.rooms.map((r) => `${r.name} (${r.members})`).join(", ")
-                        : "(none)"
-                );
-                break;
-
-            case "roomUsers":
-                console.log(
-                    `\nUsers in ${response.room}:`,
-                    response.users.length ? response.users.join(", ") : "(none)"
-                );
-                break;
-
             case "history":
                 if (response.messages && response.messages.length) {
-                    console.log(
-                        `\n--- History${response.room ? " in " + response.room : " with " + response.targetId} ---`
-                    );
+                    console.log(`\n--- History with ${response.targetId} ---`);
                     response.messages.forEach((m) => {
                         console.log(
                             `  [${new Date(m.timestamp).toLocaleTimeString()}] ${m.senderId}: ${m.message}`
@@ -108,9 +69,7 @@ function connect() {
                     });
                     console.log("--- end of history ---\n");
                 } else {
-                    console.log(
-                        `\nNo history${response.room ? " in " + response.room : " with " + response.targetId}.\n`
-                    );
+                    console.log(`\nNo history with ${response.targetId}.\n`);
                 }
                 break;
 
@@ -205,126 +164,18 @@ rl.on("line", (input) => {
         return;
     }
 
-    // join <room>
-    if (trimmed.startsWith("join ")) {
-        const room = trimmed.substring(5).trim();
-        if (!room) {
-            console.log("Usage: join <room>");
-            rl.prompt();
-            return;
-        }
-        if (socket.readyState === WebSocket.OPEN) {
-            socket.send(JSON.stringify({ type: "join", room }));
-        } else {
-            console.log("Not connected to server.");
-        }
-        rl.prompt();
-        return;
-    }
-
-    // leave <room>
-    if (trimmed.startsWith("leave ")) {
-        const room = trimmed.substring(6).trim();
-        if (!room) {
-            console.log("Usage: leave <room>");
-            rl.prompt();
-            return;
-        }
-        if (socket.readyState === WebSocket.OPEN) {
-            socket.send(JSON.stringify({ type: "leave", room }));
-        } else {
-            console.log("Not connected to server.");
-        }
-        rl.prompt();
-        return;
-    }
-
-    // broadcast <room> <message>
-    if (trimmed.startsWith("broadcast ")) {
-        const rest = trimmed.substring(10).trim();
-        const sep = rest.indexOf(" ");
-        if (sep === -1) {
-            console.log("Usage: broadcast <room> <message>");
-            rl.prompt();
-            return;
-        }
-        const room = rest.substring(0, sep);
-        const message = rest.substring(sep + 1);
-        if (socket.readyState === WebSocket.OPEN) {
-            socket.send(JSON.stringify({ type: "broadcast", room, message }));
-        } else {
-            console.log("Not connected to server.");
-        }
-        rl.prompt();
-        return;
-    }
-
-    // rooms - list all rooms
-    if (trimmed === "rooms") {
-        if (socket.readyState === WebSocket.OPEN) {
-            socket.send(JSON.stringify({ type: "rooms" }));
-        } else {
-            console.log("Not connected to server.");
-        }
-        rl.prompt();
-        return;
-    }
-
-    // myRooms - list rooms I'm in
-    if (trimmed === "myRooms") {
-        if (socket.readyState === WebSocket.OPEN) {
-            socket.send(JSON.stringify({ type: "myRooms" }));
-        } else {
-            console.log("Not connected to server.");
-        }
-        rl.prompt();
-        return;
-    }
-
-    // roomUsers <room> - list users in a room
-    if (trimmed.startsWith("roomUsers ")) {
-        const room = trimmed.substring(10).trim();
-        if (!room) {
-            console.log("Usage: roomUsers <room>");
-            rl.prompt();
-            return;
-        }
-        if (socket.readyState === WebSocket.OPEN) {
-            socket.send(JSON.stringify({ type: "roomUsers", room }));
-        } else {
-            console.log("Not connected to server.");
-        }
-        rl.prompt();
-        return;
-    }
-
-    // history <room>          - show recent messages in a room
-    // history user <userid>   - show recent private messages with a user
+    // history <userid>        - show recent private messages with a user
+    // history user <userid>   - alias for history <userid>
     if (trimmed.startsWith("history ")) {
         const rest = trimmed.substring(8).trim();
-        if (rest.startsWith("user ")) {
-            const targetId = rest.substring(5).trim();
-            if (!targetId) {
-                console.log("Usage: history user <userid>");
-                rl.prompt();
-                return;
-            }
-            if (socket.readyState === WebSocket.OPEN) {
-                socket.send(JSON.stringify({ type: "getHistory", targetId }));
-            } else {
-                console.log("Not connected to server.");
-            }
-            rl.prompt();
-            return;
-        }
-        const room = rest;
-        if (!room) {
-            console.log("Usage: history <room>");
+        const targetId = rest.startsWith("user ") ? rest.substring(5).trim() : rest;
+        if (!targetId) {
+            console.log("Usage: history <userid>");
             rl.prompt();
             return;
         }
         if (socket.readyState === WebSocket.OPEN) {
-            socket.send(JSON.stringify({ type: "getHistory", room }));
+            socket.send(JSON.stringify({ type: "getHistory", targetId }));
         } else {
             console.log("Not connected to server.");
         }
@@ -364,15 +215,8 @@ function printHelp() {
 Commands:
   { "type": "setUserid", "userid": "name" }  - set your userid
   receiverId message                          - send a private message
-  join <room>                                 - join a chat room
-  leave <room>                                - leave a chat room
-  broadcast <room> <message>                  - send a message to a room
   users                                       - list online users
-  rooms                                       - list all rooms
-  myRooms                                     - list rooms you are in
-  roomUsers <room>                            - list users in a room
-  history <room>                              - show recent messages in a room
-  history user <userid>                       - show recent private messages
+  history <userid>                            - show recent private messages
   help                                        - show this help
   exit / quit                                 - disconnect and exit
 `);
