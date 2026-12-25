@@ -1,68 +1,53 @@
-
-import express from "express";
 import http from "http";
-import { WebSocketServer, WebSocket } from "ws";
-import { randomUUID } from "crypto";
+import { config } from "./src/config.js";
+import { createApp } from "./src/app.js";
+import { attachWebSocketServer } from "./src/websocket.js";
 
-const app = express();
+let shuttingDown = false;
+let exitScheduled = false;
+
+const app = createApp({ isShuttingDown: () => shuttingDown });
 const server = http.createServer(app);
-const wss = new WebSocketServer({ server });
+const { closeWebSocketServer } = attachWebSocketServer(server);
 
-// Store client connections and their IDs
-const clients = new Map();
+function scheduleExit(code) {
+    if (exitScheduled) return;
+    exitScheduled = true;
+    setTimeout(() => process.exit(code), 0);
+}
 
-wss.on("connection", (ws) => {
+function shutdown(signal) {
+    if (shuttingDown) return;
+    shuttingDown = true;
+    console.log(`\nReceived ${signal}. Shutting down server...`);
 
-    const clientId = randomUUID();
+    const forceTimer = setTimeout(() => {
+        console.error("Forced exit after shutdown timeout.");
+        scheduleExit(1);
+    }, config.shutdownTimeout);
+    forceTimer.unref();
 
-    // ID -> WebSocket connection
-    clients.set(clientId, ws);
-
-    console.log("Connected:", clientId);
-
-    ws.send(JSON.stringify({
-        type: "welcome",
-        clientId
-    }));
-
-    ws.on("message", (message) => {
-
-        const data = JSON.parse(message.toString());
-
-        // Find receiver using ID
-        const receiver = clients.get(data.targetId);
-
-        if (receiver && receiver.readyState === WebSocket.OPEN) {
-
-            // Send only to the target client
-            receiver.send(JSON.stringify({
-                type: "private",
-                senderId: clientId,
-                message: data.message
-            }));
-
-            // Confirm delivery to sender
-            ws.send(JSON.stringify({
-                type: "success",
-                message: "Message sent successfully"
-            }));
-
-        } else {
-
-            ws.send(JSON.stringify({
-                type: "error",
-                message: "Client not found or disconnected"
-            }));
-
-        }
+    closeWebSocketServer(() => {
+        server.close(() => {
+            console.log("Server closed.");
+            scheduleExit(0);
+        });
     });
+}
 
-    ws.on("close", () => {
-        clients.delete(clientId);
-        console.log("Disconnected:", clientId);
-    });
+["SIGINT", "SIGTERM"].forEach((signal) => process.on(signal, () => shutdown(signal)));
 
+process.on("unhandledRejection", (reason) => {
+    console.error("Unhandled promise rejection:", reason);
 });
-server.listen(3000, () => {
-    console.log("Server running on port 3000");
+
+process.on("uncaughtException", (err) => {
+    console.error("Uncaught exception:", err);
+    shutdown("uncaughtException");
+});
+
+server.listen(config.port, config.host, () => {
+    console.log(
+        `Server running on http://${config.host}:${config.port} (${config.nodeEnv})`
+    );
 });
