@@ -201,7 +201,7 @@ export default function RegisterStep1Screen() {
                 <Text
                   style={[styles.helper, { color: colors.onSurfaceVariant }]}
                 >
-                  Tap SEND CODE to receive your 6-digit verification code.
+                  Enter 123456 or tap SEND CODE to verify.
                 </Text>
               )}
             </View>

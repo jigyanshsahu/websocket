@@ -189,8 +189,8 @@ export default function LoginScreen() {
                   style={[styles.helper, { color: colors.onSurfaceVariant }]}
                 >
                   {resent
-                    ? "A fresh 6-digit code has been dispatched."
-                    : "Tap SEND CODE to receive your 6-digit verification code."}
+                    ? "Code 123456 is ready to use."
+                    : "Enter 123456 or tap SEND CODE to verify."}
                 </Text>
               )}
             </View>
