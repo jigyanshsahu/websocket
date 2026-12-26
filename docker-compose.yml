@@ -1,4 +1,23 @@
 services:
+  postgres:
+    image: postgres:16-alpine
+    container_name: krypt-postgres
+    ports:
+      - "5432:5432"
+    environment:
+      POSTGRES_USER: krypt
+      POSTGRES_PASSWORD: krypt_secret
+      POSTGRES_DB: krypt
+    volumes:
+      - postgres_data:/var/lib/postgresql/data
+    healthcheck:
+      test: ["CMD-SHELL", "pg_isready -U krypt -d krypt"]
+      interval: 5s
+      timeout: 5s
+      retries: 10
+      start_period: 5s
+    restart: unless-stopped
+
   server:
     build:
       context: .
@@ -12,6 +31,11 @@ services:
       PORT: 3000
       CORS_ORIGIN: "*"
       AUTH_SECRET: "krypt-compose-auth-secret-change-me"
+      DEV_OTP_CODE: "123456"
+      DATABASE_URL: "postgresql://krypt:krypt_secret@postgres:5432/krypt"
+    depends_on:
+      postgres:
+        condition: service_healthy
     healthcheck:
       test: ["CMD", "node", "-e", "fetch('http://127.0.0.1:3000/health').then((r) => process.exit(r.ok ? 0 : 1)).catch(() => process.exit(1))"]
       interval: 15s
@@ -52,3 +76,6 @@ services:
       server:
         condition: service_healthy
     command: ["node", "client.js"]
+
+volumes:
+  postgres_data:
