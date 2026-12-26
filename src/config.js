@@ -13,4 +13,8 @@ export const config = Object.freeze({
     heartbeatInterval: parsePositiveInt(process.env.HEARTBEAT_INTERVAL, 30_000), // ms
     maxHistory: parsePositiveInt(process.env.MAX_HISTORY, 50),
     shutdownTimeout: parsePositiveInt(process.env.SHUTDOWN_TIMEOUT, 5_000), // ms
+    authSecret: process.env.AUTH_SECRET || "krypt-dev-auth-secret-change-in-prod",
+    sessionTtlMs: parsePositiveInt(process.env.SESSION_TTL_MS, 7 * 24 * 60 * 60 * 1000), // 7 days
+    otpTtlMs: parsePositiveInt(process.env.OTP_TTL_MS, 5 * 60 * 1000), // 5 minutes
+    sessionCookieName: "krypt_session",
 });

@@ -1,6 +1,24 @@
 import express from "express";
 import { config } from "./config.js";
 import { getStats, getUsersList } from "./state.js";
+import {
+    clearSessionCookie,
+    createOtpChallenge,
+    createUser,
+    extractToken,
+    findUserByPhone,
+    isUsernameAvailable,
+    normalizePhone,
+    requireAuth,
+    revokeToken,
+    sanitizeUsername,
+    setSessionCookie,
+    signToken,
+    toPublicUser,
+    updateUser,
+    verifyOtpChallenge,
+    verifyToken,
+} from "./auth.js";
 
 export function createApp({ isShuttingDown = () => false } = {}) {
     const app = express();
@@ -16,10 +34,17 @@ export function createApp({ isShuttingDown = () => false } = {}) {
         next();
     });
 
-    // CORS headers
+    // CORS headers (supports credentialed cookie requests from local web origin)
     app.use((req, res, next) => {
-        res.setHeader("Access-Control-Allow-Origin", config.corsOrigin);
-        res.setHeader("Access-Control-Allow-Methods", "GET,POST,OPTIONS");
+        const origin = req.headers.origin;
+        if (config.corsOrigin === "*" && origin) {
+            res.setHeader("Access-Control-Allow-Origin", origin);
+            res.setHeader("Vary", "Origin");
+        } else {
+            res.setHeader("Access-Control-Allow-Origin", config.corsOrigin);
+        }
+        res.setHeader("Access-Control-Allow-Credentials", "true");
+        res.setHeader("Access-Control-Allow-Methods", "GET,POST,PATCH,OPTIONS");
         res.setHeader("Access-Control-Allow-Headers", "Content-Type,Authorization");
         if (req.method === "OPTIONS") {
             res.sendStatus(204);
@@ -60,6 +85,165 @@ export function createApp({ isShuttingDown = () => false } = {}) {
 
     app.get("/api/users", (_req, res) => {
         res.json({ users: getUsersList() });
+    });
+
+    // --- Authentication API ---
+    app.post("/api/auth/request-otp", (req, res) => {
+        const { countryCode = "+1", phone, mode = "login" } = req.body || {};
+        const normalized = normalizePhone(countryCode, phone);
+        if (!normalized) {
+            res.status(400).json({ error: "Enter a valid phone number" });
+            return;
+        }
+
+        const existing = findUserByPhone(normalized);
+        if (mode === "login" && !existing) {
+            res.status(404).json({
+                error: "No account found for this phone number. Please create an account.",
+            });
+            return;
+        }
+        if (mode === "register" && existing) {
+            res.status(409).json({
+                error: "An account already exists for this phone number. Please log in.",
+            });
+            return;
+        }
+
+        const code = createOtpChallenge(normalized);
+        res.json({
+            sent: true,
+            phone: normalized,
+            expiresInSeconds: Math.floor(config.otpTtlMs / 1000),
+            demoCode: code,
+        });
+    });
+
+    app.post("/api/auth/login", (req, res) => {
+        const { countryCode = "+1", phone, code } = req.body || {};
+        const normalized = normalizePhone(countryCode, phone);
+        if (!normalized) {
+            res.status(400).json({ error: "Enter a valid phone number" });
+            return;
+        }
+
+        const user = findUserByPhone(normalized);
+        if (!user) {
+            res.status(404).json({ error: "No account found for this phone number" });
+            return;
+        }
+
+        const check = verifyOtpChallenge(normalized, code);
+        if (!check.ok) {
+            res.status(401).json({ error: check.error });
+            return;
+        }
+
+        const token = signToken({ type: "session", sub: user.id });
+        setSessionCookie(req, res, token);
+        res.json({ user: toPublicUser(user), token });
+    });
+
+    app.post("/api/auth/register/verify-otp", (req, res) => {
+        const { countryCode = "+1", phone, code } = req.body || {};
+        const normalized = normalizePhone(countryCode, phone);
+        if (!normalized) {
+            res.status(400).json({ error: "Enter a valid phone number" });
+            return;
+        }
+
+        if (findUserByPhone(normalized)) {
+            res.status(409).json({ error: "Phone number is already registered" });
+            return;
+        }
+
+        const check = verifyOtpChallenge(normalized, code);
+        if (!check.ok) {
+            res.status(401).json({ error: check.error });
+            return;
+        }
+
+        const registrationToken = signToken(
+            { type: "registration", phone: normalized },
+            15 * 60 * 1000
+        );
+        res.json({ verified: true, phone: normalized, registrationToken });
+    });
+
+    app.get("/api/auth/check-username", (req, res) => {
+        const raw = typeof req.query.username === "string" ? req.query.username : "";
+        const clean = sanitizeUsername(raw);
+        if (clean.length < 3 || clean.length > 24) {
+            res.json({ available: false, username: clean, reason: "Must be 3–24 characters" });
+            return;
+        }
+        res.json({
+            available: isUsernameAvailable(clean),
+            username: clean,
+        });
+    });
+
+    app.post("/api/auth/register/complete", (req, res) => {
+        const { registrationToken, fullName, username } = req.body || {};
+        const regPayload = verifyToken(registrationToken);
+        if (!regPayload || regPayload.type !== "registration" || !regPayload.phone) {
+            res.status(401).json({
+                error: "Registration session expired. Please verify your phone again.",
+            });
+            return;
+        }
+
+        if (findUserByPhone(regPayload.phone)) {
+            res.status(409).json({ error: "Account already exists for this phone number" });
+            return;
+        }
+
+        const name = typeof fullName === "string" ? fullName.trim() : "";
+        if (name.length < 2) {
+            res.status(400).json({ error: "Full name must be at least 2 characters" });
+            return;
+        }
+
+        const cleanUsername = sanitizeUsername(username);
+        if (!isUsernameAvailable(cleanUsername)) {
+            res.status(409).json({
+                error: "Username must be 3–24 characters and not already taken",
+            });
+            return;
+        }
+
+        const user = createUser({
+            phone: regPayload.phone,
+            name,
+            username: cleanUsername,
+        });
+        const token = signToken({ type: "session", sub: user.id });
+        setSessionCookie(req, res, token);
+        res.status(201).json({ user: toPublicUser(user), token });
+    });
+
+    app.get("/api/auth/me", requireAuth, (req, res) => {
+        res.json({ user: toPublicUser(req.user) });
+    });
+
+    app.patch("/api/auth/me", requireAuth, (req, res) => {
+        const { name, username, bio } = req.body || {};
+        const result = updateUser(req.user.id, { name, username, bio });
+        if (result?.error) {
+            res.status(400).json({ error: result.error });
+            return;
+        }
+        res.json({ user: toPublicUser(result.user) });
+    });
+
+    app.post("/api/auth/logout", (req, res) => {
+        const token = extractToken(req);
+        const payload = verifyToken(token);
+        if (payload) {
+            revokeToken(payload);
+        }
+        clearSessionCookie(res);
+        res.json({ ok: true });
     });
 
     // 404 handler
