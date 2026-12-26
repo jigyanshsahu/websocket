@@ -1,0 +1,54 @@
+services:
+  server:
+    build:
+      context: .
+      dockerfile: Dockerfile.server
+    container_name: krypt-server
+    ports:
+      - "3000:3000"
+    environment:
+      NODE_ENV: production
+      HOST: 0.0.0.0
+      PORT: 3000
+      CORS_ORIGIN: "*"
+      AUTH_SECRET: "krypt-compose-auth-secret-change-me"
+    healthcheck:
+      test: ["CMD", "node", "-e", "fetch('http://127.0.0.1:3000/health').then((r) => process.exit(r.ok ? 0 : 1)).catch(() => process.exit(1))"]
+      interval: 15s
+      timeout: 5s
+      retries: 3
+      start_period: 5s
+    restart: unless-stopped
+
+  client:
+    build:
+      context: .
+      dockerfile: apps/mobile/Dockerfile
+    container_name: krypt-client
+    ports:
+      - "8081:80"
+    depends_on:
+      server:
+        condition: service_healthy
+    healthcheck:
+      test: ["CMD", "wget", "-q", "-O", "/dev/null", "http://127.0.0.1/healthz"]
+      interval: 15s
+      timeout: 5s
+      retries: 3
+      start_period: 5s
+    restart: unless-stopped
+
+  cli-client:
+    build:
+      context: .
+      dockerfile: Dockerfile.server
+    container_name: krypt-cli-client
+    profiles: ["cli"]
+    stdin_open: true
+    tty: true
+    environment:
+      WS_URL: ws://server:3000
+    depends_on:
+      server:
+        condition: service_healthy
+    command: ["node", "client.js"]
