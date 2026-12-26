@@ -1,7 +1,9 @@
 import React, { useEffect, useRef } from "react";
-import { Animated, StyleSheet, Text, View } from "react-native";
+import { Animated, Platform, StyleSheet, Text, View } from "react-native";
 import { FontFamilies, inkShadow, Radii } from "../constants/theme";
 import { useThemeColors } from "../store/useAppStore";
+
+const USE_NATIVE_DRIVER = Platform.OS !== "web";
 
 interface TypingIndicatorProps {
   name: string;
@@ -21,12 +23,12 @@ export function TypingIndicator({ name }: TypingIndicatorProps) {
           Animated.timing(val, {
             toValue: -4,
             duration: 280,
-            useNativeDriver: true,
+            useNativeDriver: USE_NATIVE_DRIVER,
           }),
           Animated.timing(val, {
             toValue: 0,
             duration: 280,
-            useNativeDriver: true,
+            useNativeDriver: USE_NATIVE_DRIVER,
           }),
           Animated.delay(300),
         ])

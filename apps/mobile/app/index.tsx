@@ -1,7 +1,10 @@
 import React, { ComponentRef, useEffect, useRef, useState } from "react";
 import {
+  Animated,
+  Easing,
   NativeScrollEvent,
   NativeSyntheticEvent,
+  Platform,
   Pressable,
   ScrollView,
   StyleSheet,
@@ -18,6 +21,8 @@ import { InkButton } from "../components/InkButton";
 import { ONBOARDING_AVATARS } from "../constants/mockData";
 import { FontFamilies, inkShadow, Radii } from "../constants/theme";
 import { useAppStore, useThemeColors } from "../store/useAppStore";
+
+const USE_NATIVE_DRIVER = Platform.OS !== "web";
 
 const SLIDES = [
   {
@@ -54,6 +59,66 @@ export default function OnboardingLandingScreen() {
   const scrollRef = useRef<ComponentRef<typeof ScrollView>>(null);
   const [selectedEmoji, setSelectedEmoji] = useState<string | null>(null);
 
+  // Entrance, continuous badge float, and slide-change pop animations
+  const heroEntrance = useRef(new Animated.Value(0)).current;
+  const copyEntrance = useRef(new Animated.Value(0)).current;
+  const ctaEntrance = useRef(new Animated.Value(0)).current;
+  const floatAnim = useRef(new Animated.Value(0)).current;
+  const slidePopAnim = useRef(new Animated.Value(1)).current;
+
+  useEffect(() => {
+    Animated.stagger(110, [
+      Animated.spring(heroEntrance, {
+        toValue: 1,
+        friction: 7,
+        tension: 65,
+        useNativeDriver: USE_NATIVE_DRIVER,
+      }),
+      Animated.spring(copyEntrance, {
+        toValue: 1,
+        friction: 7,
+        tension: 65,
+        useNativeDriver: USE_NATIVE_DRIVER,
+      }),
+      Animated.spring(ctaEntrance, {
+        toValue: 1,
+        friction: 7,
+        tension: 65,
+        useNativeDriver: USE_NATIVE_DRIVER,
+      }),
+    ]).start();
+
+    const floatLoop = Animated.loop(
+      Animated.sequence([
+        Animated.timing(floatAnim, {
+          toValue: -6,
+          duration: 1400,
+          easing: Easing.inOut(Easing.sin),
+          useNativeDriver: USE_NATIVE_DRIVER,
+        }),
+        Animated.timing(floatAnim, {
+          toValue: 0,
+          duration: 1400,
+          easing: Easing.inOut(Easing.sin),
+          useNativeDriver: USE_NATIVE_DRIVER,
+        }),
+      ])
+    );
+    floatLoop.start();
+
+    return () => floatLoop.stop();
+  }, [heroEntrance, copyEntrance, ctaEntrance, floatAnim]);
+
+  useEffect(() => {
+    slidePopAnim.setValue(0.94);
+    Animated.spring(slidePopAnim, {
+      toValue: 1,
+      friction: 6,
+      tension: 90,
+      useNativeDriver: USE_NATIVE_DRIVER,
+    }).start();
+  }, [activeSlide, slidePopAnim]);
+
   useEffect(() => {
     scrollRef.current?.scrollTo({
       x: activeSlide * slideWidth,
@@ -82,66 +147,90 @@ export default function OnboardingLandingScreen() {
   };
 
   return (
-    <SafeAreaView style={[styles.safe, { backgroundColor: colors.surface }]}>
-      <View style={styles.container}>
-        {/* Top Header */}
-        <View style={styles.header}>
-          <View style={styles.brandRow}>
-            <View
-              style={[
-                styles.brandIcon,
-                { backgroundColor: colors.primaryContainer },
-                inkShadow("sm", colors.ink),
-              ]}
-            >
-              <MaterialIcons
-                name="chat-bubble"
-                size={18}
-                color={colors.onPrimary}
-              />
-            </View>
-            <Text style={[styles.brandName, { color: colors.onSurface }]}>
-              KRYPT
-            </Text>
-          </View>
-
-          <InkBadge label="WELCOME" tone="secondaryFixed" inked />
-        </View>
-
-        {/* Swipeable Onboarding Slides */}
-        <ScrollView
-          ref={scrollRef}
-          horizontal
-          pagingEnabled
-          showsHorizontalScrollIndicator={false}
-          onMomentumScrollEnd={handleMomentumEnd}
-          contentContainerStyle={styles.carouselContent}
-          style={{ width: slideWidth, alignSelf: "center" }}
-        >
-          {/* Slide 1: Landing Page (First-Time Use) */}
-          <View style={[styles.slidePage, { width: slideWidth }]}>
-            <View
-              style={[
-                styles.heroCard,
-                { backgroundColor: colors.surfaceContainerLow },
-                inkShadow("md", colors.ink),
-              ]}
-            >
-              <View style={styles.floatingBadgeWrap}>
-                <InkBadge
-                  label="+12"
-                  tone="tertiaryContainer"
-                  inked
-                  rotateDeg={6}
-                  icon={
-                    <MaterialIcons
-                      name="favorite"
-                      size={14}
-                      color={colors.onTertiary}
-                    />
-                  }
+    <SafeAreaView
+      style={[styles.safe, { backgroundColor: colors.secondaryFixed }]}
+    >
+      <ScrollView
+        contentContainerStyle={styles.scrollContent}
+        showsVerticalScrollIndicator={false}
+      >
+        <View style={styles.container}>
+          {/* Top Header */}
+          <View style={styles.header}>
+            <View style={styles.brandRow}>
+              <View
+                style={[
+                  styles.brandIcon,
+                  { backgroundColor: colors.primaryContainer },
+                  inkShadow("sm", colors.ink),
+                ]}
+              >
+                <MaterialIcons
+                  name="chat-bubble"
+                  size={18}
+                  color={colors.onPrimary}
                 />
               </View>
+              <Text style={[styles.brandName, { color: colors.onSurface }]}>
+                KRYPT
+              </Text>
+            </View>
+
+            <InkBadge label="WELCOME" tone="surface" inked />
+          </View>
+
+          {/* Swipeable Onboarding Slides */}
+          <Animated.View
+            style={{
+              opacity: heroEntrance,
+              transform: [
+                {
+                  translateY: heroEntrance.interpolate({
+                    inputRange: [0, 1],
+                    outputRange: [24, 0],
+                  }),
+                },
+              ],
+            }}
+          >
+            <ScrollView
+              ref={scrollRef}
+              horizontal
+              pagingEnabled
+              showsHorizontalScrollIndicator={false}
+              onMomentumScrollEnd={handleMomentumEnd}
+              contentContainerStyle={styles.carouselContent}
+              style={{ width: slideWidth, alignSelf: "center" }}
+            >
+              {/* Slide 1: Landing Page (First-Time Use) */}
+              <View style={[styles.slidePage, { width: slideWidth }]}>
+                <View
+                  style={[
+                    styles.heroCard,
+                    { backgroundColor: colors.surfaceContainerLow },
+                    inkShadow("md", colors.ink),
+                  ]}
+                >
+                  <Animated.View
+                    style={[
+                      styles.floatingBadgeWrap,
+                      { transform: [{ translateY: floatAnim }] },
+                    ]}
+                  >
+                    <InkBadge
+                      label="+12"
+                      tone="tertiaryContainer"
+                      inked
+                      rotateDeg={6}
+                      icon={
+                        <MaterialIcons
+                          name="favorite"
+                          size={14}
+                          color={colors.onTertiary}
+                        />
+                      }
+                    />
+                  </Animated.View>
 
               {/* Incoming Bubble Row */}
               <View style={styles.incomingRow}>
@@ -230,7 +319,12 @@ export default function OnboardingLandingScreen() {
                 { backgroundColor: colors.surfaceContainerLow },
               ]}
             >
-              <View style={styles.floatingBadgeWrap}>
+              <Animated.View
+                style={[
+                  styles.floatingBadgeWrap,
+                  { transform: [{ translateY: floatAnim }] },
+                ]}
+              >
                 <InkBadge
                   label="POW!"
                   tone="tertiaryContainer"
@@ -243,7 +337,7 @@ export default function OnboardingLandingScreen() {
                     />
                   }
                 />
-              </View>
+              </Animated.View>
 
               <View style={styles.stickerRow}>
                 <View
@@ -345,7 +439,12 @@ export default function OnboardingLandingScreen() {
                 { backgroundColor: colors.surfaceContainerLow },
               ]}
             >
-              <View style={styles.floatingBadgeWrap}>
+              <Animated.View
+                style={[
+                  styles.floatingBadgeWrap,
+                  { transform: [{ translateY: floatAnim }] },
+                ]}
+              >
                 <InkBadge
                   label="+8 online"
                   tone="secondaryContainer"
@@ -360,7 +459,7 @@ export default function OnboardingLandingScreen() {
                     />
                   }
                 />
-              </View>
+              </Animated.View>
 
               <View style={styles.crewTopRow}>
                 <View style={styles.avatarStack}>
@@ -451,9 +550,10 @@ export default function OnboardingLandingScreen() {
               </View>
             </View>
           </View>
-        </ScrollView>
+            </ScrollView>
+          </Animated.View>
 
-        {/* Progress Dots */}
+          {/* Progress Dots */}
         <View style={styles.dotsRow}>
           {SLIDES.map((slide, idx) => {
             const isActive = idx === activeSlide;
@@ -469,7 +569,7 @@ export default function OnboardingLandingScreen() {
                     width: isActive ? 28 : 10,
                     backgroundColor: isActive
                       ? colors.primaryContainer
-                      : colors.secondaryFixed,
+                      : colors.surfaceContainerLowest,
                   },
                 ]}
               />
@@ -478,7 +578,23 @@ export default function OnboardingLandingScreen() {
         </View>
 
         {/* Headline & Subheadline */}
-        <View style={styles.copySection}>
+        <Animated.View
+          style={[
+            styles.copySection,
+            {
+              opacity: copyEntrance,
+              transform: [
+                {
+                  translateY: copyEntrance.interpolate({
+                    inputRange: [0, 1],
+                    outputRange: [20, 0],
+                  }),
+                },
+                { scale: slidePopAnim },
+              ],
+            },
+          ]}
+        >
           <View style={styles.headlineRow}>
             <Text style={[styles.headline, { color: colors.onSurface }]}>
               {SLIDES[activeSlide].titlePrefix}
@@ -486,12 +602,10 @@ export default function OnboardingLandingScreen() {
             <View
               style={[
                 styles.highlightWrap,
-                { backgroundColor: colors.secondaryFixed },
+                { backgroundColor: colors.surfaceContainerLowest },
               ]}
             >
-              <Text
-                style={[styles.headline, { color: colors.onSecondaryFixed }]}
-              >
+              <Text style={[styles.headline, { color: colors.secondary }]}>
                 {SLIDES[activeSlide].highlight}
               </Text>
             </View>
@@ -500,10 +614,25 @@ export default function OnboardingLandingScreen() {
           <Text style={[styles.subtitle, { color: colors.onSurfaceVariant }]}>
             {SLIDES[activeSlide].subtitle}
           </Text>
-        </View>
+        </Animated.View>
 
         {/* Primary CTA & Secondary Link */}
-        <View style={styles.ctaSection}>
+        <Animated.View
+          style={[
+            styles.ctaSection,
+            {
+              opacity: ctaEntrance,
+              transform: [
+                {
+                  translateY: ctaEntrance.interpolate({
+                    inputRange: [0, 1],
+                    outputRange: [18, 0],
+                  }),
+                },
+              ],
+            },
+          ]}
+        >
           <InkButton
             label="Get Started →"
             onPress={handleGetStarted}
@@ -537,8 +666,9 @@ export default function OnboardingLandingScreen() {
               </Pressable>
             ) : null}
           </View>
+        </Animated.View>
         </View>
-      </View>
+      </ScrollView>
     </SafeAreaView>
   );
 }
@@ -547,13 +677,17 @@ const styles = StyleSheet.create({
   safe: {
     flex: 1,
   },
+  scrollContent: {
+    flexGrow: 1,
+  },
   container: {
     flex: 1,
     width: "100%",
     maxWidth: 448,
     alignSelf: "center",
     justifyContent: "space-between",
-    paddingBottom: 20,
+    gap: 20,
+    paddingBottom: 24,
   },
   header: {
     flexDirection: "row",
