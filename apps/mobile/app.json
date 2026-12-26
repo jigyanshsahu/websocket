@@ -1,0 +1,29 @@
+{
+  "expo": {
+    "name": "KRYPT",
+    "slug": "krypt",
+    "version": "1.0.0",
+    "orientation": "portrait",
+    "scheme": "krypt",
+    "userInterfaceStyle": "light",
+    "ios": {
+      "supportsTablet": true
+    },
+    "android": {
+      "adaptiveIcon": {
+        "backgroundColor": "#fbf8fc"
+      }
+    },
+    "web": {
+      "bundler": "metro",
+      "output": "static"
+    },
+    "plugins": [
+      "expo-router",
+      "expo-font"
+    ],
+    "experiments": {
+      "typedRoutes": true
+    }
+  }
+}

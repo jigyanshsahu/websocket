@@ -1,0 +1,275 @@
+import React, { useState } from "react";
+import {
+  KeyboardAvoidingView,
+  Platform,
+  Pressable,
+  ScrollView,
+  StyleSheet,
+  Text,
+  TextInput,
+  View,
+} from "react-native";
+import { MaterialIcons } from "@expo/vector-icons";
+import { useRouter } from "expo-router";
+import { SafeAreaView } from "react-native-safe-area-context";
+import { InkBadge } from "../../components/InkBadge";
+import { InkButton } from "../../components/InkButton";
+import { FontFamilies, inkShadow, Radii } from "../../constants/theme";
+import { useAppStore, useThemeColors } from "../../store/useAppStore";
+
+export default function RegisterStep2Screen() {
+  const router = useRouter();
+  const colors = useThemeColors();
+
+  const authDraft = useAppStore((s) => s.authDraft);
+  const setRegisterProfile = useAppStore((s) => s.setRegisterProfile);
+
+  const [fullName, setFullName] = useState(authDraft.fullName);
+  const [username, setUsername] = useState(authDraft.username || "claravance");
+  const [errorMsg, setErrorMsg] = useState<string | null>(null);
+
+  const sanitizedUsername = username
+    .trim()
+    .toLowerCase()
+    .replace(/[^a-z0-9._]/g, "");
+
+  const handleComplete = () => {
+    if (!sanitizedUsername) {
+      setErrorMsg("Please choose a valid @username to continue.");
+      return;
+    }
+    setErrorMsg(null);
+    setRegisterProfile(fullName || "Clara Vance", sanitizedUsername);
+    router.replace("/(tabs)");
+  };
+
+  return (
+    <SafeAreaView style={[styles.safe, { backgroundColor: colors.surface }]}>
+      <KeyboardAvoidingView
+        style={{ flex: 1 }}
+        behavior={Platform.OS === "ios" ? "padding" : undefined}
+      >
+        <ScrollView
+          contentContainerStyle={styles.scroll}
+          keyboardShouldPersistTaps="handled"
+        >
+          <View>
+            {/* Header */}
+            <View style={styles.header}>
+              <Pressable
+                accessibilityRole="button"
+                accessibilityLabel="Go back"
+                onPress={() => router.back()}
+                style={({ pressed }) => [
+                  styles.backBtn,
+                  { backgroundColor: colors.surfaceContainerLowest },
+                  inkShadow("sm"),
+                  pressed && { transform: [{ scale: 0.95 }] },
+                ]}
+              >
+                <MaterialIcons
+                  name="arrow-back"
+                  size={20}
+                  color={colors.onSurface}
+                />
+              </Pressable>
+
+              <InkBadge label="STEP 02 / 02" tone="secondaryContainer" inked />
+            </View>
+
+            {/* Editorial Title */}
+            <View style={styles.headingBlock}>
+              <Text style={[styles.title, { color: colors.onSurface }]}>
+                Who are you?
+              </Text>
+              <Text
+                style={[styles.subtitle, { color: colors.onSurfaceVariant }]}
+              >
+                Choose your display name and a unique @username for your
+                profile.
+              </Text>
+            </View>
+
+            {/* Form */}
+            <View style={styles.form}>
+              <View style={styles.fieldGroup}>
+                <Text style={[styles.label, { color: colors.primary }]}>
+                  FULL NAME
+                </Text>
+                <View
+                  style={[
+                    styles.inputPill,
+                    { backgroundColor: colors.surfaceContainerLowest },
+                    inkShadow("sm"),
+                  ]}
+                >
+                  <TextInput
+                    value={fullName}
+                    onChangeText={setFullName}
+                    placeholder="e.g. Clara Vance"
+                    placeholderTextColor={colors.outline}
+                    style={[styles.textInput, { color: colors.onSurface }]}
+                  />
+                </View>
+              </View>
+
+              <View style={styles.fieldGroup}>
+                <Text style={[styles.label, { color: colors.primary }]}>
+                  USERNAME
+                </Text>
+                <View
+                  style={[
+                    styles.inputPill,
+                    { backgroundColor: colors.surfaceContainerLowest },
+                    inkShadow("sm"),
+                  ]}
+                >
+                  <Text style={[styles.atSign, { color: colors.primary }]}>
+                    @
+                  </Text>
+                  <TextInput
+                    value={username}
+                    onChangeText={setUsername}
+                    placeholder="claravance"
+                    placeholderTextColor={colors.outline}
+                    autoCapitalize="none"
+                    autoCorrect={false}
+                    style={[styles.textInput, { color: colors.onSurface }]}
+                  />
+                </View>
+
+                <Text
+                  style={[
+                    styles.availability,
+                    {
+                      color: errorMsg
+                        ? colors.error
+                        : sanitizedUsername
+                        ? colors.primary
+                        : colors.onSurfaceVariant,
+                    },
+                  ]}
+                >
+                  {errorMsg
+                    ? errorMsg
+                    : sanitizedUsername
+                    ? `✓ @${sanitizedUsername} is available`
+                    : "Enter a username to check availability"}
+                </Text>
+              </View>
+
+              <View style={styles.ctaWrap}>
+                <InkButton
+                  label="Complete Registration →"
+                  onPress={handleComplete}
+                  fullWidth
+                  inked
+                />
+              </View>
+            </View>
+          </View>
+
+          {/* Footer */}
+          <View style={styles.footer}>
+            <Text style={[styles.footerText, { color: colors.onSurfaceVariant }]}>
+              You can always update your name and bio later in Settings.
+            </Text>
+          </View>
+        </ScrollView>
+      </KeyboardAvoidingView>
+    </SafeAreaView>
+  );
+}
+
+const styles = StyleSheet.create({
+  safe: {
+    flex: 1,
+  },
+  scroll: {
+    flexGrow: 1,
+    width: "100%",
+    maxWidth: 448,
+    alignSelf: "center",
+    justifyContent: "space-between",
+    paddingHorizontal: 18,
+    paddingVertical: 20,
+  },
+  header: {
+    flexDirection: "row",
+    alignItems: "center",
+    justifyContent: "space-between",
+    marginBottom: 30,
+  },
+  backBtn: {
+    width: 44,
+    height: 44,
+    borderRadius: 22,
+    alignItems: "center",
+    justifyContent: "center",
+  },
+  headingBlock: {
+    gap: 8,
+    marginBottom: 28,
+  },
+  title: {
+    fontFamily: FontFamilies.display,
+    fontSize: 32,
+    lineHeight: 38,
+    letterSpacing: -0.64,
+  },
+  subtitle: {
+    fontFamily: FontFamilies.body,
+    fontSize: 14,
+    lineHeight: 20,
+  },
+  form: {
+    gap: 20,
+  },
+  fieldGroup: {
+    gap: 8,
+  },
+  label: {
+    fontFamily: FontFamilies.heading,
+    fontSize: 12,
+    lineHeight: 16,
+    letterSpacing: 0.6,
+  },
+  inputPill: {
+    flexDirection: "row",
+    alignItems: "center",
+    borderRadius: Radii.full,
+    paddingHorizontal: 20,
+    paddingVertical: 13,
+    gap: 4,
+  },
+  atSign: {
+    fontFamily: FontFamilies.bodyBold,
+    fontSize: 17,
+  },
+  textInput: {
+    flex: 1,
+    fontFamily: FontFamilies.body,
+    fontSize: 16,
+    padding: 0,
+  },
+  availability: {
+    fontFamily: FontFamilies.heading,
+    fontSize: 12,
+    lineHeight: 16,
+    paddingHorizontal: 8,
+    marginTop: 2,
+  },
+  ctaWrap: {
+    paddingTop: 12,
+  },
+  footer: {
+    paddingTop: 28,
+    paddingBottom: 6,
+    alignItems: "center",
+  },
+  footerText: {
+    fontFamily: FontFamilies.body,
+    fontSize: 12,
+    textAlign: "center",
+  },
+});

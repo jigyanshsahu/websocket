@@ -1,0 +1,61 @@
+export type MessageStatus = "sent" | "delivered" | "read";
+
+export interface Message {
+  id: string;
+  senderId: string;
+  text: string;
+  timestamp: string;
+  isOwn: boolean;
+  status?: MessageStatus;
+}
+
+export interface Conversation {
+  id: string;
+  name: string;
+  username: string;
+  avatar: string;
+  lastMessage: string;
+  timestamp: string;
+  unread: boolean;
+  unreadAccent?: "secondary" | "tertiary";
+  online: boolean;
+  lastSeen?: string;
+  isTyping?: boolean;
+}
+
+export interface DiscoverContact {
+  id: string;
+  name: string;
+  username: string;
+  bio: string;
+  avatar: string;
+  added: boolean;
+}
+
+export interface UserProfile {
+  id: string;
+  name: string;
+  username: string;
+  bio: string;
+  avatar: string;
+  verifiedDevices: number;
+  passcodeLabel: string;
+  blockedCount: number;
+}
+
+export interface CountryCode {
+  code: string;
+  country: string;
+  label: string;
+}
+
+export type AppearanceMode = "light" | "dark";
+
+export interface AppSettings {
+  readReceipts: boolean;
+  messagePreviews: boolean;
+  appearance: AppearanceMode;
+  blockedUsersCount: number;
+  activeDevicesCount: number;
+  e2eeVerified: boolean;
+}
