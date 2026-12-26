@@ -28,13 +28,44 @@ export default function LoginScreen() {
   const setAuthCountry = useAppStore((s) => s.setAuthCountry);
   const setAuthPhone = useAppStore((s) => s.setAuthPhone);
   const setAuthOtp = useAppStore((s) => s.setAuthOtp);
+  const authLoading = useAppStore((s) => s.authLoading);
+  const authError = useAppStore((s) => s.authError);
+  const demoOtpHint = useAppStore((s) => s.demoOtpHint);
+  const requestOtp = useAppStore((s) => s.requestOtp);
+  const loginWithOtp = useAppStore((s) => s.loginWithOtp);
+  const clearAuthFeedback = useAppStore((s) => s.clearAuthFeedback);
 
+  const [phoneInput, setPhoneInput] = useState(
+    authDraft.phoneNumber || "555 019 2834"
+  );
   const [resent, setResent] = useState(false);
   const [legalDoc, setLegalDoc] = useState<"terms" | "privacy" | null>(null);
 
-  const handleResend = () => {
-    setResent(true);
-    setTimeout(() => setResent(false), 3000);
+  const handlePhoneChange = (text: string) => {
+    setPhoneInput(text);
+    setAuthPhone(text);
+    if (authError) clearAuthFeedback();
+  };
+
+  const handleRequestCode = async () => {
+    setAuthPhone(phoneInput);
+    const ok = await requestOtp("login", phoneInput);
+    if (ok) {
+      setResent(true);
+      setTimeout(() => setResent(false), 3000);
+    }
+  };
+
+  const handleAutoFillDemoOtp = () => {
+    if (!demoOtpHint) return;
+    setAuthOtp(demoOtpHint.split("").slice(0, 6));
+  };
+
+  const handleContinue = async () => {
+    const ok = await loginWithOtp(phoneInput, authDraft.otp);
+    if (ok) {
+      router.replace("/(tabs)");
+    }
   };
 
   return (
@@ -75,7 +106,7 @@ export default function LoginScreen() {
                 style={[
                   styles.phonePill,
                   { backgroundColor: colors.surfaceContainerLowest },
-                  inkShadow("sm"),
+                  inkShadow("sm", colors.ink),
                 ]}
               >
                 <CountryCodePicker
@@ -89,9 +120,9 @@ export default function LoginScreen() {
                   ]}
                 />
                 <TextInput
-                  value={authDraft.phoneNumber}
-                  onChangeText={setAuthPhone}
-                  placeholder="(555) 012-3456"
+                  value={phoneInput}
+                  onChangeText={handlePhoneChange}
+                  placeholder="(555) 019-2834"
                   placeholderTextColor={colors.outline}
                   keyboardType="phone-pad"
                   style={[styles.phoneInput, { color: colors.onSurface }]}
@@ -105,27 +136,71 @@ export default function LoginScreen() {
                 <Text style={[styles.label, { color: colors.primary }]}>
                   VERIFICATION CODE
                 </Text>
-                <Pressable onPress={handleResend}>
+                <Pressable onPress={handleRequestCode} disabled={authLoading}>
                   <Text style={[styles.resend, { color: colors.secondary }]}>
-                    {resent ? "SENT" : "RESEND CODE"}
+                    {resent
+                      ? "CODE SENT"
+                      : demoOtpHint
+                      ? "RESEND CODE"
+                      : "SEND CODE"}
                   </Text>
                 </Pressable>
               </View>
 
               <OtpInput values={authDraft.otp} onChange={setAuthOtp} />
 
-              <Text style={[styles.helper, { color: colors.onSurfaceVariant }]}>
-                {resent
-                  ? "A fresh 6-digit code has been dispatched."
-                  : "Enter the 6-digit code sent to your device."}
-              </Text>
+              {demoOtpHint ? (
+                <Pressable
+                  onPress={handleAutoFillDemoOtp}
+                  style={[
+                    styles.demoHintPill,
+                    { backgroundColor: colors.primaryFixed },
+                  ]}
+                >
+                  <Text
+                    style={[
+                      styles.demoHintText,
+                      { color: colors.onPrimaryFixed },
+                    ]}
+                  >
+                    Demo OTP: {demoOtpHint} (Tap to fill)
+                  </Text>
+                </Pressable>
+              ) : null}
+
+              {authError ? (
+                <View
+                  style={[
+                    styles.errorPill,
+                    { backgroundColor: colors.errorContainer },
+                  ]}
+                >
+                  <Text
+                    style={[
+                      styles.errorText,
+                      { color: colors.onErrorContainer },
+                    ]}
+                  >
+                    {authError}
+                  </Text>
+                </View>
+              ) : (
+                <Text
+                  style={[styles.helper, { color: colors.onSurfaceVariant }]}
+                >
+                  {resent
+                    ? "A fresh 6-digit code has been dispatched."
+                    : "Tap SEND CODE to receive your 6-digit verification code."}
+                </Text>
+              )}
             </View>
 
             {/* Continue CTA */}
             <View style={styles.ctaWrap}>
               <InkButton
                 label="Continue"
-                onPress={() => router.replace("/(tabs)")}
+                loading={authLoading}
+                onPress={handleContinue}
                 fullWidth
                 inked
                 rightIcon={
@@ -309,5 +384,27 @@ const styles = StyleSheet.create({
     fontFamily: FontFamilies.body,
     fontSize: 14,
     lineHeight: 20,
+  },
+  demoHintPill: {
+    alignSelf: "flex-start",
+    paddingHorizontal: 12,
+    paddingVertical: 6,
+    borderRadius: Radii.full,
+    marginTop: 4,
+  },
+  demoHintText: {
+    fontFamily: FontFamilies.heading,
+    fontSize: 12,
+  },
+  errorPill: {
+    paddingHorizontal: 12,
+    paddingVertical: 8,
+    borderRadius: Radii.lg,
+    marginTop: 4,
+  },
+  errorText: {
+    fontFamily: FontFamilies.bodyBold,
+    fontSize: 12,
+    lineHeight: 16,
   },
 });

@@ -34,6 +34,7 @@ export interface DiscoverContact {
 
 export interface UserProfile {
   id: string;
+  phone?: string;
   name: string;
   username: string;
   bio: string;
@@ -41,6 +42,30 @@ export interface UserProfile {
   verifiedDevices: number;
   passcodeLabel: string;
   blockedCount: number;
+}
+
+export interface RequestOtpResponse {
+  sent: boolean;
+  phone: string;
+  expiresInSeconds: number;
+  demoCode?: string;
+}
+
+export interface AuthResponse {
+  user: UserProfile;
+  token: string;
+}
+
+export interface VerifyRegisterOtpResponse {
+  verified: boolean;
+  phone: string;
+  registrationToken: string;
+}
+
+export interface UsernameCheckResponse {
+  available: boolean;
+  username: string;
+  reason?: string;
 }
 
 export interface CountryCode {

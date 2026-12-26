@@ -1,4 +1,4 @@
-import React, { useState } from "react";
+import React, { useEffect, useState } from "react";
 import {
   KeyboardAvoidingView,
   Platform,
@@ -15,6 +15,8 @@ import { SafeAreaView } from "react-native-safe-area-context";
 import { InkBadge } from "../../components/InkBadge";
 import { InkButton } from "../../components/InkButton";
 import { FontFamilies, inkShadow, Radii } from "../../constants/theme";
+import { useDebounce } from "../../hooks/useDebounce";
+import { apiService } from "../../services/api";
 import { useAppStore, useThemeColors } from "../../store/useAppStore";
 
 export default function RegisterStep2Screen() {
@@ -22,25 +24,64 @@ export default function RegisterStep2Screen() {
   const colors = useThemeColors();
 
   const authDraft = useAppStore((s) => s.authDraft);
-  const setRegisterProfile = useAppStore((s) => s.setRegisterProfile);
+  const authLoading = useAppStore((s) => s.authLoading);
+  const authError = useAppStore((s) => s.authError);
+  const completeRegistration = useAppStore((s) => s.completeRegistration);
+  const clearAuthFeedback = useAppStore((s) => s.clearAuthFeedback);
 
   const [fullName, setFullName] = useState(authDraft.fullName);
-  const [username, setUsername] = useState(authDraft.username || "claravance");
+  const [username, setUsername] = useState(
+    authDraft.username === "claravance" ? "" : authDraft.username
+  );
   const [errorMsg, setErrorMsg] = useState<string | null>(null);
+  const [usernameAvailable, setUsernameAvailable] = useState<boolean | null>(
+    null
+  );
 
   const sanitizedUsername = username
     .trim()
     .toLowerCase()
     .replace(/[^a-z0-9._]/g, "");
+  const debouncedUsername = useDebounce(sanitizedUsername, 250);
 
-  const handleComplete = () => {
-    if (!sanitizedUsername) {
-      setErrorMsg("Please choose a valid @username to continue.");
+  useEffect(() => {
+    let cancelled = false;
+    if (debouncedUsername.length < 3) {
+      setUsernameAvailable(null);
+      return;
+    }
+    apiService
+      .checkUsername(debouncedUsername)
+      .then((res) => {
+        if (!cancelled) setUsernameAvailable(res.available);
+      })
+      .catch(() => {
+        if (!cancelled) setUsernameAvailable(null);
+      });
+    return () => {
+      cancelled = true;
+    };
+  }, [debouncedUsername]);
+
+  const handleComplete = async () => {
+    if (fullName.trim().length < 2) {
+      setErrorMsg("Please enter your full name (at least 2 characters).");
+      return;
+    }
+    if (sanitizedUsername.length < 3) {
+      setErrorMsg("Username must be at least 3 characters.");
+      return;
+    }
+    if (usernameAvailable === false) {
+      setErrorMsg(`@${sanitizedUsername} is already taken.`);
       return;
     }
     setErrorMsg(null);
-    setRegisterProfile(fullName || "Clara Vance", sanitizedUsername);
-    router.replace("/(tabs)");
+    clearAuthFeedback();
+    const ok = await completeRegistration(fullName.trim(), sanitizedUsername);
+    if (ok) {
+      router.replace("/(tabs)");
+    }
   };
 
   return (
@@ -63,7 +104,7 @@ export default function RegisterStep2Screen() {
                 style={({ pressed }) => [
                   styles.backBtn,
                   { backgroundColor: colors.surfaceContainerLowest },
-                  inkShadow("sm"),
+                  inkShadow("sm", colors.ink),
                   pressed && { transform: [{ scale: 0.95 }] },
                 ]}
               >
@@ -100,13 +141,16 @@ export default function RegisterStep2Screen() {
                   style={[
                     styles.inputPill,
                     { backgroundColor: colors.surfaceContainerLowest },
-                    inkShadow("sm"),
+                    inkShadow("sm", colors.ink),
                   ]}
                 >
                   <TextInput
                     value={fullName}
-                    onChangeText={setFullName}
-                    placeholder="e.g. Clara Vance"
+                    onChangeText={(t) => {
+                      setFullName(t);
+                      if (errorMsg) setErrorMsg(null);
+                    }}
+                    placeholder="e.g. Elena Vance"
                     placeholderTextColor={colors.outline}
                     style={[styles.textInput, { color: colors.onSurface }]}
                   />
@@ -121,7 +165,7 @@ export default function RegisterStep2Screen() {
                   style={[
                     styles.inputPill,
                     { backgroundColor: colors.surfaceContainerLowest },
-                    inkShadow("sm"),
+                    inkShadow("sm", colors.ink),
                   ]}
                 >
                   <Text style={[styles.atSign, { color: colors.primary }]}>
@@ -129,8 +173,11 @@ export default function RegisterStep2Screen() {
                   </Text>
                   <TextInput
                     value={username}
-                    onChangeText={setUsername}
-                    placeholder="claravance"
+                    onChangeText={(t) => {
+                      setUsername(t);
+                      if (errorMsg) setErrorMsg(null);
+                    }}
+                    placeholder="elenavance"
                     placeholderTextColor={colors.outline}
                     autoCapitalize="none"
                     autoCorrect={false}
@@ -142,25 +189,31 @@ export default function RegisterStep2Screen() {
                   style={[
                     styles.availability,
                     {
-                      color: errorMsg
-                        ? colors.error
-                        : sanitizedUsername
-                        ? colors.primary
-                        : colors.onSurfaceVariant,
+                      color:
+                        errorMsg || authError || usernameAvailable === false
+                          ? colors.error
+                          : usernameAvailable
+                          ? colors.primary
+                          : colors.onSurfaceVariant,
                     },
                   ]}
                 >
-                  {errorMsg
-                    ? errorMsg
-                    : sanitizedUsername
-                    ? `✓ @${sanitizedUsername} is available`
-                    : "Enter a username to check availability"}
+                  {errorMsg ||
+                    authError ||
+                    (sanitizedUsername.length < 3
+                      ? "Enter at least 3 characters to check availability"
+                      : usernameAvailable === false
+                      ? `✗ @${sanitizedUsername} is already taken`
+                      : usernameAvailable === true
+                      ? `✓ @${sanitizedUsername} is available`
+                      : "Checking availability...")}
                 </Text>
               </View>
 
               <View style={styles.ctaWrap}>
                 <InkButton
                   label="Complete Registration →"
+                  loading={authLoading}
                   onPress={handleComplete}
                   fullWidth
                   inked

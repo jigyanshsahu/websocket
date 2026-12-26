@@ -1,5 +1,6 @@
 import React from "react";
 import {
+  ActivityIndicator,
   Pressable,
   StyleProp,
   StyleSheet,
@@ -20,6 +21,8 @@ interface InkButtonProps {
   size?: "sm" | "md" | "lg";
   leftIcon?: React.ReactNode;
   rightIcon?: React.ReactNode;
+  loading?: boolean;
+  disabled?: boolean;
   style?: StyleProp<ViewStyle>;
   textStyle?: StyleProp<TextStyle>;
   accessibilityLabel?: string;
@@ -34,6 +37,8 @@ export function InkButton({
   size = "lg",
   leftIcon,
   rightIcon,
+  loading = false,
+  disabled = false,
   style,
   textStyle,
   accessibilityLabel,
@@ -59,10 +64,13 @@ export function InkButton({
   const paddingVertical = size === "sm" ? 8 : size === "md" ? 12 : 15;
   const paddingHorizontal = size === "sm" ? 16 : size === "md" ? 20 : 24;
 
+  const isDisabled = disabled || loading;
+
   return (
     <Pressable
       accessibilityRole="button"
       accessibilityLabel={accessibilityLabel ?? label}
+      disabled={isDisabled}
       onPress={onPress}
       style={({ pressed }) => [
         styles.base,
@@ -71,14 +79,19 @@ export function InkButton({
           paddingVertical,
           paddingHorizontal,
           alignSelf: fullWidth ? "stretch" : "auto",
+          opacity: isDisabled ? 0.65 : 1,
         },
         inked && inkShadow("sm", colors.ink),
-        pressed && styles.pressed,
+        pressed && !isDisabled && styles.pressed,
         style,
       ]}
     >
       <View style={styles.inner}>
-        {leftIcon}
+        {loading ? (
+          <ActivityIndicator size="small" color={fgMap[variant]} />
+        ) : (
+          leftIcon
+        )}
         <Text
           style={[
             styles.label,
@@ -91,7 +104,7 @@ export function InkButton({
         >
           {label}
         </Text>
-        {rightIcon}
+        {!loading ? rightIcon : null}
       </View>
     </Pressable>
   );

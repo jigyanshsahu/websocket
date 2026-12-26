@@ -15,10 +15,14 @@ export default function SettingsScreen() {
   const colors = useThemeColors();
 
   const profile = useAppStore((s) => s.profile);
+  const isAuthenticated = useAppStore((s) => s.isAuthenticated);
   const settings = useAppStore((s) => s.settings);
+  const cookieConsent = useAppStore((s) => s.cookieConsent);
   const toggleReadReceipts = useAppStore((s) => s.toggleReadReceipts);
   const toggleMessagePreviews = useAppStore((s) => s.toggleMessagePreviews);
   const setAppearance = useAppStore((s) => s.setAppearance);
+  const resetCookies = useAppStore((s) => s.resetCookies);
+  const logout = useAppStore((s) => s.logout);
 
   const [detailSheet, setDetailSheet] = useState<{
     title: string;
@@ -82,7 +86,11 @@ export default function SettingsScreen() {
                 setDetailSheet({
                   title: "Account Settings",
                   badge: "ACCOUNT",
-                  body: `Display name: ${profile.name}\nHandle: @${profile.username}\nPhone: +1 (555) 019-2834`,
+                  body: `Status: ${
+                    isAuthenticated ? "Signed in" : "Guest / Demo"
+                  }\nDisplay name: ${profile.name}\nHandle: @${
+                    profile.username
+                  }\nPhone: ${profile.phone || "+15550192834"}`,
                 })
               }
             />
@@ -102,12 +110,30 @@ export default function SettingsScreen() {
               title="Active devices"
               subtitle={`${settings.activeDevicesCount} sessions active`}
               chevronColor={colors.tertiary}
-              showDivider={false}
               onPress={() =>
                 setDetailSheet({
                   title: "Active Devices",
                   badge: "SESSIONS",
                   body: `1. Mobile App (This device — Active now)\n2. Desktop Client (Lisbon — Last seen 2h ago)`,
+                })
+              }
+            />
+            <SettingsActionRow
+              title="Cookies & session storage"
+              subtitle={
+                cookieConsent
+                  ? `Preference: ${cookieConsent}`
+                  : "Not configured yet"
+              }
+              chevronColor={colors.primary}
+              showDivider={false}
+              onPress={() =>
+                setDetailSheet({
+                  title: "Cookies & Storage",
+                  badge: "COOKIES",
+                  body: `Consent status: ${
+                    cookieConsent ?? "Pending"
+                  }\nStored keys: krypt_appearance, krypt_read_receipts, krypt_message_previews, krypt_username, krypt_display_name.`,
                 })
               }
             />
@@ -270,7 +296,10 @@ export default function SettingsScreen() {
             label="Log Out"
             variant="softPink"
             size="md"
-            onPress={() => router.replace("/(auth)/login")}
+            onPress={async () => {
+              await logout();
+              router.replace("/(auth)/login");
+            }}
             fullWidth
           />
         </View>
@@ -285,6 +314,18 @@ export default function SettingsScreen() {
         <Text style={[styles.detailBody, { color: colors.onSurfaceVariant }]}>
           {detailSheet?.body}
         </Text>
+        {detailSheet?.badge === "COOKIES" ? (
+          <InkButton
+            label="Reset Cookies"
+            variant="softPink"
+            size="md"
+            onPress={() => {
+              resetCookies();
+              setDetailSheet(null);
+            }}
+            fullWidth
+          />
+        ) : null}
         <InkButton
           label="Done"
           size="md"

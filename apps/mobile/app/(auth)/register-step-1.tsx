@@ -27,12 +27,18 @@ export default function RegisterStep1Screen() {
   const setAuthCountry = useAppStore((s) => s.setAuthCountry);
   const setAuthPhone = useAppStore((s) => s.setAuthPhone);
   const setAuthOtp = useAppStore((s) => s.setAuthOtp);
+  const authLoading = useAppStore((s) => s.authLoading);
+  const authError = useAppStore((s) => s.authError);
+  const demoOtpHint = useAppStore((s) => s.demoOtpHint);
+  const requestOtp = useAppStore((s) => s.requestOtp);
+  const verifyRegisterStep1 = useAppStore((s) => s.verifyRegisterStep1);
+  const clearAuthFeedback = useAppStore((s) => s.clearAuthFeedback);
 
   const [phoneInput, setPhoneInput] = useState(
-    authDraft.phoneNumber || "555 019 2834"
+    authDraft.phoneNumber || "555 014 8821"
   );
   const [otp, setOtp] = useState<string[]>(
-    authDraft.otp.some(Boolean) ? authDraft.otp : ["4", "8", "2", "", "", ""]
+    authDraft.otp.some(Boolean) ? authDraft.otp : ["", "", "", "", "", ""]
   );
   const [codeSent, setCodeSent] = useState(false);
   const [legalDoc, setLegalDoc] = useState<"terms" | "privacy" | null>(null);
@@ -40,16 +46,34 @@ export default function RegisterStep1Screen() {
   const handlePhoneChange = (text: string) => {
     setPhoneInput(text);
     setAuthPhone(text);
+    if (authError) clearAuthFeedback();
   };
 
   const handleOtpChange = (next: string[]) => {
     setOtp(next);
     setAuthOtp(next);
+    if (authError) clearAuthFeedback();
   };
 
-  const handleResend = () => {
-    setCodeSent(true);
-    setTimeout(() => setCodeSent(false), 2500);
+  const handleRequestCode = async () => {
+    setAuthPhone(phoneInput);
+    const ok = await requestOtp("register", phoneInput);
+    if (ok) {
+      setCodeSent(true);
+      setTimeout(() => setCodeSent(false), 2500);
+    }
+  };
+
+  const handleAutoFillDemoOtp = () => {
+    if (!demoOtpHint) return;
+    handleOtpChange(demoOtpHint.split("").slice(0, 6));
+  };
+
+  const handleNext = async () => {
+    const ok = await verifyRegisterStep1(phoneInput, otp);
+    if (ok) {
+      router.push("/(auth)/register-step-2");
+    }
   };
 
   return (
@@ -90,7 +114,7 @@ export default function RegisterStep1Screen() {
                 style={[
                   styles.phonePill,
                   { backgroundColor: colors.surfaceContainerLowest },
-                  inkShadow("sm"),
+                  inkShadow("sm", colors.ink),
                 ]}
               >
                 <CountryCodePicker
@@ -106,7 +130,7 @@ export default function RegisterStep1Screen() {
                 <TextInput
                   value={phoneInput}
                   onChangeText={handlePhoneChange}
-                  placeholder="555 019 2834"
+                  placeholder="555 014 8821"
                   placeholderTextColor={colors.outline}
                   keyboardType="phone-pad"
                   style={[styles.phoneInput, { color: colors.onSurface }]}
@@ -120,30 +144,74 @@ export default function RegisterStep1Screen() {
                 <Text style={[styles.label, { color: colors.onSurface }]}>
                   VERIFICATION CODE
                 </Text>
-                <Pressable onPress={handleResend}>
+                <Pressable onPress={handleRequestCode} disabled={authLoading}>
                   <Text
                     style={[
                       styles.resend,
                       { color: colors.tertiaryContainer },
                     ]}
                   >
-                    {codeSent ? "CODE SENT!" : "RESEND CODE"}
+                    {codeSent
+                      ? "CODE SENT!"
+                      : demoOtpHint
+                      ? "RESEND CODE"
+                      : "SEND CODE"}
                   </Text>
                 </Pressable>
               </View>
 
               <OtpInput values={otp} onChange={handleOtpChange} />
 
-              <Text style={[styles.helper, { color: colors.onSurfaceVariant }]}>
-                Enter the 6-digit code sent to your device.
-              </Text>
+              {demoOtpHint ? (
+                <Pressable
+                  onPress={handleAutoFillDemoOtp}
+                  style={[
+                    styles.demoHintPill,
+                    { backgroundColor: colors.primaryFixed },
+                  ]}
+                >
+                  <Text
+                    style={[
+                      styles.demoHintText,
+                      { color: colors.onPrimaryFixed },
+                    ]}
+                  >
+                    Demo OTP: {demoOtpHint} (Tap to fill)
+                  </Text>
+                </Pressable>
+              ) : null}
+
+              {authError ? (
+                <View
+                  style={[
+                    styles.errorPill,
+                    { backgroundColor: colors.errorContainer },
+                  ]}
+                >
+                  <Text
+                    style={[
+                      styles.errorText,
+                      { color: colors.onErrorContainer },
+                    ]}
+                  >
+                    {authError}
+                  </Text>
+                </View>
+              ) : (
+                <Text
+                  style={[styles.helper, { color: colors.onSurfaceVariant }]}
+                >
+                  Tap SEND CODE to receive your 6-digit verification code.
+                </Text>
+              )}
             </View>
 
             {/* CTA */}
             <View style={styles.ctaWrap}>
               <InkButton
                 label="Next: Profile Details →"
-                onPress={() => router.push("/(auth)/register-step-2")}
+                loading={authLoading}
+                onPress={handleNext}
                 fullWidth
                 inked
               />
@@ -321,5 +389,27 @@ const styles = StyleSheet.create({
     fontFamily: FontFamilies.body,
     fontSize: 14,
     lineHeight: 20,
+  },
+  demoHintPill: {
+    alignSelf: "flex-start",
+    paddingHorizontal: 12,
+    paddingVertical: 6,
+    borderRadius: Radii.full,
+    marginTop: 4,
+  },
+  demoHintText: {
+    fontFamily: FontFamilies.heading,
+    fontSize: 12,
+  },
+  errorPill: {
+    paddingHorizontal: 12,
+    paddingVertical: 8,
+    borderRadius: Radii.lg,
+    marginTop: 4,
+  },
+  errorText: {
+    fontFamily: FontFamilies.bodyBold,
+    fontSize: 12,
+    lineHeight: 16,
   },
 });
