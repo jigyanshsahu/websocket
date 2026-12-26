@@ -1,5 +1,6 @@
 import express from "express";
 import { config } from "./config.js";
+import { pingDb } from "./db.js";
 import { getStats, getUsersList } from "./state.js";
 import {
     clearSessionCookie,
@@ -70,12 +71,17 @@ export function createApp({ isShuttingDown = () => false } = {}) {
         res.status(200).json({ status: "ok" });
     });
 
-    app.get("/ready", (_req, res) => {
+    app.get("/ready", async (_req, res) => {
         if (isShuttingDown()) {
             res.status(503).json({ status: "shutting_down" });
             return;
         }
-        res.status(200).json({ status: "ready" });
+        try {
+            await pingDb();
+            res.status(200).json({ status: "ready", database: "connected" });
+        } catch {
+            res.status(503).json({ status: "db_unavailable" });
+        }
     });
 
     // Operational API endpoints
@@ -88,7 +94,7 @@ export function createApp({ isShuttingDown = () => false } = {}) {
     });
 
     // --- Authentication API ---
-    app.post("/api/auth/request-otp", (req, res) => {
+    app.post("/api/auth/request-otp", async (req, res) => {
         const { countryCode = "+1", phone, mode = "login" } = req.body || {};
         const normalized = normalizePhone(countryCode, phone);
         if (!normalized) {
@@ -96,7 +102,7 @@ export function createApp({ isShuttingDown = () => false } = {}) {
             return;
         }
 
-        const existing = findUserByPhone(normalized);
+        const existing = await findUserByPhone(normalized);
         if (mode === "login" && !existing) {
             res.status(404).json({
                 error: "No account found for this phone number. Please create an account.",
@@ -119,7 +125,7 @@ export function createApp({ isShuttingDown = () => false } = {}) {
         });
     });
 
-    app.post("/api/auth/login", (req, res) => {
+    app.post("/api/auth/login", async (req, res) => {
         const { countryCode = "+1", phone, code } = req.body || {};
         const normalized = normalizePhone(countryCode, phone);
         if (!normalized) {
@@ -127,7 +133,7 @@ export function createApp({ isShuttingDown = () => false } = {}) {
             return;
         }
 
-        const user = findUserByPhone(normalized);
+        const user = await findUserByPhone(normalized);
         if (!user) {
             res.status(404).json({ error: "No account found for this phone number" });
             return;
@@ -144,7 +150,7 @@ export function createApp({ isShuttingDown = () => false } = {}) {
         res.json({ user: toPublicUser(user), token });
     });
 
-    app.post("/api/auth/register/verify-otp", (req, res) => {
+    app.post("/api/auth/register/verify-otp", async (req, res) => {
         const { countryCode = "+1", phone, code } = req.body || {};
         const normalized = normalizePhone(countryCode, phone);
         if (!normalized) {
@@ -152,7 +158,7 @@ export function createApp({ isShuttingDown = () => false } = {}) {
             return;
         }
 
-        if (findUserByPhone(normalized)) {
+        if (await findUserByPhone(normalized)) {
             res.status(409).json({ error: "Phone number is already registered" });
             return;
         }
@@ -170,7 +176,7 @@ export function createApp({ isShuttingDown = () => false } = {}) {
         res.json({ verified: true, phone: normalized, registrationToken });
     });
 
-    app.get("/api/auth/check-username", (req, res) => {
+    app.get("/api/auth/check-username", async (req, res) => {
         const raw = typeof req.query.username === "string" ? req.query.username : "";
         const clean = sanitizeUsername(raw);
         if (clean.length < 3 || clean.length > 24) {
@@ -178,12 +184,12 @@ export function createApp({ isShuttingDown = () => false } = {}) {
             return;
         }
         res.json({
-            available: isUsernameAvailable(clean),
+            available: await isUsernameAvailable(clean),
             username: clean,
         });
     });
 
-    app.post("/api/auth/register/complete", (req, res) => {
+    app.post("/api/auth/register/complete", async (req, res) => {
         const { registrationToken, fullName, username } = req.body || {};
         const regPayload = verifyToken(registrationToken);
         if (!regPayload || regPayload.type !== "registration" || !regPayload.phone) {
@@ -193,7 +199,7 @@ export function createApp({ isShuttingDown = () => false } = {}) {
             return;
         }
 
-        if (findUserByPhone(regPayload.phone)) {
+        if (await findUserByPhone(regPayload.phone)) {
             res.status(409).json({ error: "Account already exists for this phone number" });
             return;
         }
@@ -205,32 +211,42 @@ export function createApp({ isShuttingDown = () => false } = {}) {
         }
 
         const cleanUsername = sanitizeUsername(username);
-        if (!isUsernameAvailable(cleanUsername)) {
+        if (!(await isUsernameAvailable(cleanUsername))) {
             res.status(409).json({
                 error: "Username must be 3–24 characters and not already taken",
             });
             return;
         }
 
-        const user = createUser({
+        const created = await createUser({
             phone: regPayload.phone,
             name,
             username: cleanUsername,
         });
-        const token = signToken({ type: "session", sub: user.id });
+        if (created.error) {
+            res.status(409).json({ error: created.error });
+            return;
+        }
+
+        const token = signToken({ type: "session", sub: created.user.id });
         setSessionCookie(req, res, token);
-        res.status(201).json({ user: toPublicUser(user), token });
+        res.status(201).json({ user: toPublicUser(created.user), token });
     });
 
     app.get("/api/auth/me", requireAuth, (req, res) => {
         res.json({ user: toPublicUser(req.user) });
     });
 
-    app.patch("/api/auth/me", requireAuth, (req, res) => {
+    app.patch("/api/auth/me", requireAuth, async (req, res) => {
         const { name, username, bio } = req.body || {};
-        const result = updateUser(req.user.id, { name, username, bio });
-        if (result?.error) {
-            res.status(400).json({ error: result.error });
+        const result = await updateUser(req.user.id, { name, username, bio });
+        if (!result) {
+            res.status(404).json({ error: "User not found" });
+            return;
+        }
+        if (result.error) {
+            const status = result.error.includes("taken") ? 409 : 400;
+            res.status(status).json({ error: result.error });
             return;
         }
         res.json({ user: toPublicUser(result.user) });

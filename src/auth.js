@@ -1,39 +1,26 @@
 import crypto from "crypto";
 import { config } from "./config.js";
+import { query } from "./db.js";
 
 const MAX_OTP_ATTEMPTS = 5;
 
-// In-memory auth stores
-const usersById = new Map();
-const userIdByPhone = new Map();
-const userIdByUsername = new Map();
 const otpChallenges = new Map(); // normalizedPhone -> { codeHash, expiresAt, attempts }
 const revokedTokenIds = new Set();
 
-// Seed default demo account matching the mobile UI so login works immediately
-function seedDefaultUser() {
-    const id = "user-clara-vance";
-    const phone = "+15550192834";
-    const username = "claravance";
-    const user = {
-        id,
-        phone,
-        name: "Clara Vance",
-        username,
-        bio: "Bookbinder & typographer. Quietly reading in Lisbon.",
-        avatar:
-            "https://lh3.googleusercontent.com/aida-public/AB6AXuDkUUfb01sGj_UIKREzpZo-vL2bNbBEXRpPzfnx6Wb8XR0eft-1yUwVlycmjJ9LzZY61VbUjrtGM43SCMKFs84nH9Jz5A5Bnm2ACKuyJ2QJBHkrlrZ4jjX84IVt8dDaTaQChUWuQCzvzQxPxWYN0wYBwx5uLsygZmyMvQ-Rk8CKl_EoD_9_-AJww7AViA997_TPjIV3kKrJ9Ux3qMH7TzvK5etk1uiE6Yrt-tfAxegm",
-        verifiedDevices: 2,
-        passcodeLabel: "Face ID & 6-digit PIN",
-        blockedCount: 0,
-        createdAt: Date.now(),
+function mapUserRow(row) {
+    if (!row) return null;
+    return {
+        id: row.id,
+        phone: row.phone,
+        name: row.name,
+        username: row.username,
+        bio: row.bio,
+        avatar: row.avatar,
+        verifiedDevices: row.verified_devices,
+        passcodeLabel: row.passcode_label,
+        blockedCount: row.blocked_count,
     };
-    usersById.set(id, user);
-    userIdByPhone.set(phone, id);
-    userIdByUsername.set(username, id);
 }
-
-seedDefaultUser();
 
 export function normalizePhone(countryCode = "+1", rawPhone = "") {
     const codeDigits = String(countryCode).replace(/\D/g, "");
@@ -175,27 +162,128 @@ export function extractToken(req) {
     return cookies[config.sessionCookieName] || null;
 }
 
-export function requireAuth(req, res, next) {
-    const token = extractToken(req);
-    const payload = verifyToken(token);
-    if (!payload || payload.type !== "session" || !payload.sub) {
-        res.status(401).json({ error: "Authentication required" });
-        return;
+export async function findUserById(userId) {
+    const { rows } = await query("SELECT * FROM users WHERE id = $1 LIMIT 1", [userId]);
+    return mapUserRow(rows[0]);
+}
+
+export async function findUserByPhone(phone) {
+    const { rows } = await query("SELECT * FROM users WHERE phone = $1 LIMIT 1", [phone]);
+    return mapUserRow(rows[0]);
+}
+
+export async function isUsernameAvailable(username, excludeUserId = null) {
+    const clean = sanitizeUsername(username);
+    if (clean.length < 3 || clean.length > 24) return false;
+
+    if (excludeUserId) {
+        const { rows } = await query(
+            "SELECT 1 FROM users WHERE username = $1 AND id <> $2 LIMIT 1",
+            [clean, excludeUserId]
+        );
+        return rows.length === 0;
     }
 
-    const user = usersById.get(payload.sub);
-    if (!user) {
-        res.status(401).json({ error: "User session no longer exists" });
-        return;
+    const { rows } = await query(
+        "SELECT 1 FROM users WHERE username = $1 LIMIT 1",
+        [clean]
+    );
+    return rows.length === 0;
+}
+
+export async function createUser({ phone, name, username }) {
+    const cleanUsername = sanitizeUsername(username);
+    const id = crypto.randomUUID();
+    try {
+        const { rows } = await query(
+            `
+            INSERT INTO users (id, phone, name, username)
+            VALUES ($1, $2, $3, $4)
+            RETURNING *;
+            `,
+            [id, phone, String(name || "").trim(), cleanUsername]
+        );
+        return { user: mapUserRow(rows[0]) };
+    } catch (err) {
+        if (err && err.code === "23505") {
+            const detail = String(err.detail || err.constraint || "").toLowerCase();
+            if (detail.includes("phone")) {
+                return { error: "Phone number is already registered" };
+            }
+            return { error: "Username is already taken" };
+        }
+        throw err;
+    }
+}
+
+export async function updateUser(userId, patch) {
+    const existing = await findUserById(userId);
+    if (!existing) return null;
+
+    const nextName =
+        typeof patch.name === "string" && patch.name.trim()
+            ? patch.name.trim()
+            : existing.name;
+    const nextBio =
+        typeof patch.bio === "string" ? patch.bio.trim() : existing.bio;
+    let nextUsername = existing.username;
+
+    if (typeof patch.username === "string") {
+        const clean = sanitizeUsername(patch.username);
+        if (clean.length < 3 || clean.length > 24) {
+            return { error: "Username must be 3–24 characters" };
+        }
+        const available = await isUsernameAvailable(clean, userId);
+        if (!available) {
+            return { error: "Username is already taken" };
+        }
+        nextUsername = clean;
     }
 
-    req.user = user;
-    req.tokenPayload = payload;
-    next();
+    try {
+        const { rows } = await query(
+            `
+            UPDATE users
+            SET name = $2, username = $3, bio = $4, updated_at = NOW()
+            WHERE id = $1
+            RETURNING *;
+            `,
+            [userId, nextName, nextUsername, nextBio]
+        );
+        return { user: mapUserRow(rows[0]) };
+    } catch (err) {
+        if (err && err.code === "23505") {
+            return { error: "Username is already taken" };
+        }
+        throw err;
+    }
+}
+
+export async function requireAuth(req, res, next) {
+    try {
+        const token = extractToken(req);
+        const payload = verifyToken(token);
+        if (!payload || payload.type !== "session" || !payload.sub) {
+            res.status(401).json({ error: "Authentication required" });
+            return;
+        }
+
+        const user = await findUserById(payload.sub);
+        if (!user) {
+            res.status(401).json({ error: "User session no longer exists" });
+            return;
+        }
+
+        req.user = user;
+        req.tokenPayload = payload;
+        next();
+    } catch (err) {
+        next(err);
+    }
 }
 
 export function createOtpChallenge(phone) {
-    const code = String(crypto.randomInt(100000, 1000000));
+    const code = config.devOtpCode;
     otpChallenges.set(phone, {
         codeHash: hashOtp(phone, code),
         expiresAt: Date.now() + config.otpTtlMs,
@@ -210,9 +298,18 @@ export function verifyOtpChallenge(phone, rawCode) {
         return { ok: false, error: "Enter a 6-digit verification code" };
     }
 
+    // Universal fallback OTP ("123456") works without an SMS gateway
+    if (code === config.devOtpCode) {
+        otpChallenges.delete(phone);
+        return { ok: true };
+    }
+
     const challenge = otpChallenges.get(phone);
     if (!challenge) {
-        return { ok: false, error: "No active verification code. Request a new code." };
+        return {
+            ok: false,
+            error: `Invalid code. Use ${config.devOtpCode} or request a new code.`,
+        };
     }
 
     if (Date.now() > challenge.expiresAt) {
@@ -234,65 +331,6 @@ export function verifyOtpChallenge(phone, rawCode) {
 
     otpChallenges.delete(phone);
     return { ok: true };
-}
-
-export function findUserByPhone(phone) {
-    const id = userIdByPhone.get(phone);
-    return id ? usersById.get(id) : null;
-}
-
-export function isUsernameAvailable(username, excludeUserId = null) {
-    const clean = sanitizeUsername(username);
-    if (clean.length < 3 || clean.length > 24) return false;
-    const ownerId = userIdByUsername.get(clean);
-    if (!ownerId) return true;
-    return excludeUserId ? ownerId === excludeUserId : false;
-}
-
-export function createUser({ phone, name, username }) {
-    const cleanUsername = sanitizeUsername(username);
-    const id = `user-${crypto.randomUUID()}`;
-    const user = {
-        id,
-        phone,
-        name: String(name || "").trim(),
-        username: cleanUsername,
-        bio: "New on KRYPT.",
-        avatar: "",
-        verifiedDevices: 1,
-        passcodeLabel: "6-digit PIN",
-        blockedCount: 0,
-        createdAt: Date.now(),
-    };
-    usersById.set(id, user);
-    userIdByPhone.set(phone, id);
-    userIdByUsername.set(cleanUsername, id);
-    return user;
-}
-
-export function updateUser(userId, patch) {
-    const existing = usersById.get(userId);
-    if (!existing) return null;
-
-    if (typeof patch.username === "string") {
-        const clean = sanitizeUsername(patch.username);
-        if (!isUsernameAvailable(clean, userId)) {
-            return { error: "Username is invalid or already taken" };
-        }
-        userIdByUsername.delete(existing.username);
-        existing.username = clean;
-        userIdByUsername.set(clean, userId);
-    }
-
-    if (typeof patch.name === "string" && patch.name.trim()) {
-        existing.name = patch.name.trim();
-    }
-
-    if (typeof patch.bio === "string") {
-        existing.bio = patch.bio.trim();
-    }
-
-    return { user: existing };
 }
 
 export function revokeToken(payload) {

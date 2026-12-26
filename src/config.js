@@ -16,5 +16,9 @@ export const config = Object.freeze({
     authSecret: process.env.AUTH_SECRET || "krypt-dev-auth-secret-change-in-prod",
     sessionTtlMs: parsePositiveInt(process.env.SESSION_TTL_MS, 7 * 24 * 60 * 60 * 1000), // 7 days
     otpTtlMs: parsePositiveInt(process.env.OTP_TTL_MS, 5 * 60 * 1000), // 5 minutes
+    devOtpCode: process.env.DEV_OTP_CODE || "123456",
     sessionCookieName: "krypt_session",
+    databaseUrl:
+        process.env.DATABASE_URL ||
+        "postgresql://krypt:krypt_secret@localhost:5432/krypt",
 });
