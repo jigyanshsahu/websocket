@@ -10,11 +10,11 @@ import {
   View,
 } from "react-native";
 import { MaterialIcons } from "@expo/vector-icons";
-import { useRouter } from "expo-router";
+import { Href, useRouter } from "expo-router";
 import { SafeAreaView } from "react-native-safe-area-context";
 import { InkBadge } from "../../components/InkBadge";
 import { InkButton } from "../../components/InkButton";
-import { FontFamilies, inkShadow, Radii } from "../../constants/theme";
+import { FontFamilies, inkShadow, Radii, webNoOutline } from "../../constants/theme";
 import { useDebounce } from "../../hooks/useDebounce";
 import { apiService } from "../../services/api";
 import { useAppStore, useThemeColors } from "../../store/useAppStore";
@@ -80,7 +80,16 @@ export default function RegisterStep2Screen() {
     clearAuthFeedback();
     const ok = await completeRegistration(fullName.trim(), sanitizedUsername);
     if (ok) {
-      router.replace("/(tabs)");
+      const { postAuthRedirect, pendingConnectUsername, setPostAuthRedirect } =
+        useAppStore.getState();
+      if (pendingConnectUsername) {
+        router.replace("/(tabs)/discover");
+      } else if (postAuthRedirect) {
+        setPostAuthRedirect(null);
+        router.replace(postAuthRedirect as Href);
+      } else {
+        router.replace("/(tabs)");
+      }
     }
   };
 
@@ -304,6 +313,7 @@ const styles = StyleSheet.create({
     fontFamily: FontFamilies.body,
     fontSize: 16,
     padding: 0,
+    ...webNoOutline,
   },
   availability: {
     fontFamily: FontFamilies.heading,

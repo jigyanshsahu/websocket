@@ -10,7 +10,7 @@ import {
   View,
 } from "react-native";
 import { MaterialIcons } from "@expo/vector-icons";
-import { useRouter } from "expo-router";
+import { Href, useRouter } from "expo-router";
 import { SafeAreaView } from "react-native-safe-area-context";
 import { CountryCodePicker } from "../../components/CountryCodePicker";
 import { InkBadge } from "../../components/InkBadge";
@@ -18,7 +18,7 @@ import { InkButton } from "../../components/InkButton";
 import { InkModal } from "../../components/InkModal";
 import { KryptLogo } from "../../components/KryptLogo";
 import { OtpInput } from "../../components/OtpInput";
-import { FontFamilies, inkShadow, Radii } from "../../constants/theme";
+import { FontFamilies, inkShadow, Radii, webNoOutline } from "../../constants/theme";
 import { useAppStore, useThemeColors } from "../../store/useAppStore";
 
 export default function LoginScreen() {
@@ -63,7 +63,16 @@ export default function LoginScreen() {
   const handleContinue = async () => {
     const ok = await loginWithOtp(phoneInput, authDraft.otp);
     if (ok) {
-      router.replace("/(tabs)");
+      const { postAuthRedirect, pendingConnectUsername, setPostAuthRedirect } =
+        useAppStore.getState();
+      if (pendingConnectUsername) {
+        router.replace("/(tabs)/discover");
+      } else if (postAuthRedirect) {
+        setPostAuthRedirect(null);
+        router.replace(postAuthRedirect as Href);
+      } else {
+        router.replace("/(tabs)");
+      }
     }
   };
 
@@ -348,6 +357,7 @@ const styles = StyleSheet.create({
     fontSize: 16,
     paddingHorizontal: 14,
     paddingVertical: 14,
+    ...webNoOutline,
   },
   otpHeader: {
     flexDirection: "row",

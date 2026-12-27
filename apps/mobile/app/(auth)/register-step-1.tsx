@@ -17,7 +17,7 @@ import { InkButton } from "../../components/InkButton";
 import { InkModal } from "../../components/InkModal";
 import { KryptLogo } from "../../components/KryptLogo";
 import { OtpInput } from "../../components/OtpInput";
-import { FontFamilies, inkShadow, Radii } from "../../constants/theme";
+import { FontFamilies, inkShadow, Radii, webNoOutline } from "../../constants/theme";
 import { useAppStore, useThemeColors } from "../../store/useAppStore";
 
 export default function RegisterStep1Screen() {
@@ -361,6 +361,7 @@ const styles = StyleSheet.create({
     fontSize: 16,
     paddingHorizontal: 14,
     paddingVertical: 13,
+    ...webNoOutline,
   },
   otpHeader: {
     flexDirection: "row",
