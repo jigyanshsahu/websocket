@@ -9,14 +9,15 @@ import {
   View,
 } from "react-native";
 import { MaterialIcons } from "@expo/vector-icons";
-import { useRouter } from "expo-router";
+import { Redirect, useRouter } from "expo-router";
 import { SafeAreaView } from "react-native-safe-area-context";
 import { Avatar } from "../components/Avatar";
 import { InkBadge } from "../components/InkBadge";
 import { InkButton } from "../components/InkButton";
 import { InkModal } from "../components/InkModal";
 import { SettingsActionRow, ToggleRow } from "../components/ToggleRow";
-import { FontFamilies, inkShadow, Radii } from "../constants/theme";
+import { FontFamilies, inkShadow, Radii, webNoOutline } from "../constants/theme";
+import { getNotificationPermission } from "../services/notifications";
 import { useAppStore, useThemeColors } from "../store/useAppStore";
 
 function pickWebImageDataUrl(): Promise<string | null> {
@@ -79,6 +80,7 @@ export default function SettingsScreen() {
 
   const profile = useAppStore((s) => s.profile);
   const isAuthenticated = useAppStore((s) => s.isAuthenticated);
+  const authHydrated = useAppStore((s) => s.authHydrated);
   const settings = useAppStore((s) => s.settings);
   const sessions = useAppStore((s) => s.sessions);
   const blockedUsers = useAppStore((s) => s.blockedUsers);
@@ -90,6 +92,12 @@ export default function SettingsScreen() {
   const unblockUser = useAppStore((s) => s.unblockUser);
   const toggleReadReceipts = useAppStore((s) => s.toggleReadReceipts);
   const toggleMessagePreviews = useAppStore((s) => s.toggleMessagePreviews);
+  const browserNotificationsEnabled = useAppStore(
+    (s) => s.browserNotificationsEnabled
+  );
+  const toggleBrowserNotifications = useAppStore(
+    (s) => s.toggleBrowserNotifications
+  );
   const setAppearance = useAppStore((s) => s.setAppearance);
   const updateProfile = useAppStore((s) => s.updateProfile);
   const resetCookies = useAppStore((s) => s.resetCookies);
@@ -133,6 +141,10 @@ export default function SettingsScreen() {
     }
     setDetailSheet(null);
   };
+
+  if (authHydrated && !isAuthenticated) {
+    return <Redirect href="/(auth)/login" />;
+  }
 
   return (
     <SafeAreaView
@@ -322,9 +334,21 @@ export default function SettingsScreen() {
             />
             <ToggleRow
               title="Message previews"
-              subtitle="Show message text in conversation list"
+              subtitle="Show message text in conversation list & notifications"
               value={settings.messagePreviews}
               onToggle={toggleMessagePreviews}
+            />
+            <ToggleRow
+              title="Browser notifications"
+              subtitle={
+                getNotificationPermission() === "denied"
+                  ? "Blocked in browser site settings"
+                  : getNotificationPermission() === "unsupported"
+                  ? "Web browser only"
+                  : "Alert when new messages or calls arrive"
+              }
+              value={browserNotificationsEnabled}
+              onToggle={() => void toggleBrowserNotifications()}
               showDivider={false}
             />
           </View>
@@ -846,6 +870,7 @@ const styles = StyleSheet.create({
     paddingVertical: 10,
     fontFamily: FontFamilies.body,
     fontSize: 14,
+    ...webNoOutline,
   },
   avatarErrorText: {
     fontFamily: FontFamilies.bodySemi,

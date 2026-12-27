@@ -10,16 +10,18 @@ import {
   View,
 } from "react-native";
 import { MaterialIcons } from "@expo/vector-icons";
-import { useLocalSearchParams, useRouter } from "expo-router";
+import { Redirect, useLocalSearchParams, useRouter } from "expo-router";
 import { SafeAreaView } from "react-native-safe-area-context";
 import { Avatar } from "../../components/Avatar";
+import { FileTransferCard } from "../../components/FileTransferCard";
 import { InkButton } from "../../components/InkButton";
 import { InkModal } from "../../components/InkModal";
 import { MessageBubble } from "../../components/MessageBubble";
 import { TypingIndicator } from "../../components/TypingIndicator";
-import { FontFamilies, inkShadow, Radii } from "../../constants/theme";
+import { FontFamilies, inkShadow, Radii, webNoOutline } from "../../constants/theme";
+import { webrtcTransferManager } from "../../services/webrtcTransfer";
 import { useAppStore, useThemeColors } from "../../store/useAppStore";
-import { Conversation } from "../../types";
+import { CallMode, Conversation } from "../../types";
 
 const QUICK_REACTIONS = [
   "🔥 Lit!",
@@ -35,6 +37,8 @@ export default function IndividualChatScreen() {
   const chatId = Array.isArray(id) ? id[0] : id || "";
 
   const conversations = useAppStore((s) => s.conversations);
+  const isAuthenticated = useAppStore((s) => s.isAuthenticated);
+  const authHydrated = useAppStore((s) => s.authHydrated);
   const messagesByChat = useAppStore((s) => s.messagesByChat);
   const messageHasMoreByChat = useAppStore((s) => s.messageHasMoreByChat);
   const loadingMoreByChat = useAppStore((s) => s.loadingMoreByChat);
@@ -51,6 +55,12 @@ export default function IndividualChatScreen() {
   const setActiveChatId = useAppStore((s) => s.setActiveChatId);
   const blockUser = useAppStore((s) => s.blockUser);
   const unblockUser = useAppStore((s) => s.unblockUser);
+  const fileTransfersByChat = useAppStore((s) => s.fileTransfersByChat);
+  const startFileTransfer = useAppStore((s) => s.startFileTransfer);
+  const acceptFileTransfer = useAppStore((s) => s.acceptFileTransfer);
+  const rejectFileTransfer = useAppStore((s) => s.rejectFileTransfer);
+  const cancelFileTransfer = useAppStore((s) => s.cancelFileTransfer);
+  const startCall = useAppStore((s) => s.startCall);
 
   const conversation: Conversation = useMemo(
     () =>
@@ -72,6 +82,7 @@ export default function IndividualChatScreen() {
   );
 
   const messages = messagesByChat[chatId] ?? [];
+  const transfers = fileTransfersByChat[chatId] ?? [];
   const hasMore = Boolean(messageHasMoreByChat[chatId]);
   const loadingMore = Boolean(loadingMoreByChat[chatId]);
   const isBlocked = Boolean(
@@ -79,11 +90,51 @@ export default function IndividualChatScreen() {
   );
 
   const [draft, setDraft] = useState("");
+  const [composerFocused, setComposerFocused] = useState(false);
   const [attachOpen, setAttachOpen] = useState(false);
   const [detailsOpen, setDetailsOpen] = useState(false);
+  const [rtcNotice, setRtcNotice] = useState<string | null>(null);
   const listRef = useRef<FlatList>(null);
   const typingTimeoutRef = useRef<ReturnType<typeof setTimeout> | null>(null);
   const lastTypingSentRef = useRef(0);
+
+  const handleStartCall = async (mode: CallMode) => {
+    setRtcNotice(null);
+    const res = await startCall(chatId, mode);
+    if (!res.ok) {
+      setRtcNotice(res.error || "Could not start call.");
+    }
+  };
+
+  const handlePickFileForP2p = () => {
+    setRtcNotice(null);
+    if (!conversation.peerId) return;
+    if (!conversation.online) {
+      setRtcNotice(`${conversation.name} must be online for direct P2P transfer.`);
+      return;
+    }
+    if (Platform.OS !== "web" || typeof document === "undefined") {
+      setRtcNotice("Direct P2P file transfer is currently supported on web.");
+      return;
+    }
+    if (!webrtcTransferManager.isSupported()) {
+      setRtcNotice("WebRTC is unavailable in this browser.");
+      return;
+    }
+    const input = document.createElement("input");
+    input.type = "file";
+    input.onchange = () => {
+      const file = input.files?.[0];
+      if (!file || !conversation.peerId) return;
+      setAttachOpen(false);
+      void startFileTransfer(chatId, conversation.peerId, file).then((res) => {
+        if (!res.ok) {
+          setRtcNotice(res.error || "Failed to offer file.");
+        }
+      });
+    };
+    input.click();
+  };
 
   useEffect(() => {
     setActiveChatId(chatId);
@@ -140,6 +191,10 @@ export default function IndividualChatScreen() {
     sendText(draft);
     setDraft("");
   };
+
+  if (authHydrated && !isAuthenticated) {
+    return <Redirect href="/(auth)/login" />;
+  }
 
   return (
     <SafeAreaView
@@ -220,24 +275,86 @@ export default function IndividualChatScreen() {
               </View>
             </View>
 
-            <Pressable
-              accessibilityRole="button"
-              accessibilityLabel="Conversation details"
-              onPress={() => setDetailsOpen(true)}
-              style={({ pressed }) => [
-                styles.iconCircle,
-                { backgroundColor: colors.surfaceContainer },
-                inkShadow("sm", colors.ink),
-                pressed && { transform: [{ scale: 0.94 }] },
+            <View style={styles.headerActions}>
+              {!isBlocked && conversation.peerId ? (
+                <>
+                  <Pressable
+                    accessibilityRole="button"
+                    accessibilityLabel="Audio call"
+                    onPress={() => void handleStartCall("audio")}
+                    style={({ pressed }) => [
+                      styles.iconCircle,
+                      { backgroundColor: colors.primaryFixed },
+                      inkShadow("sm", colors.ink),
+                      pressed && { transform: [{ scale: 0.94 }] },
+                    ]}
+                  >
+                    <MaterialIcons
+                      name="call"
+                      size={19}
+                      color={colors.onPrimaryFixed}
+                    />
+                  </Pressable>
+                  <Pressable
+                    accessibilityRole="button"
+                    accessibilityLabel="Video call"
+                    onPress={() => void handleStartCall("video")}
+                    style={({ pressed }) => [
+                      styles.iconCircle,
+                      { backgroundColor: colors.secondaryFixed },
+                      inkShadow("sm", colors.ink),
+                      pressed && { transform: [{ scale: 0.94 }] },
+                    ]}
+                  >
+                    <MaterialIcons
+                      name="videocam"
+                      size={19}
+                      color={colors.onSecondaryFixed}
+                    />
+                  </Pressable>
+                </>
+              ) : null}
+              <Pressable
+                accessibilityRole="button"
+                accessibilityLabel="Conversation details"
+                onPress={() => setDetailsOpen(true)}
+                style={({ pressed }) => [
+                  styles.iconCircle,
+                  { backgroundColor: colors.surfaceContainer },
+                  inkShadow("sm", colors.ink),
+                  pressed && { transform: [{ scale: 0.94 }] },
+                ]}
+              >
+                <MaterialIcons
+                  name="more-horiz"
+                  size={20}
+                  color={colors.onSurface}
+                />
+              </Pressable>
+            </View>
+          </View>
+
+          {rtcNotice ? (
+            <View
+              style={[
+                styles.rtcNoticeBanner,
+                { backgroundColor: colors.tertiaryFixed },
               ]}
             >
-              <MaterialIcons
-                name="more-horiz"
-                size={20}
-                color={colors.onSurface}
-              />
-            </Pressable>
-          </View>
+              <Text
+                style={[styles.rtcNoticeText, { color: colors.onTertiaryFixed }]}
+              >
+                {rtcNotice}
+              </Text>
+              <Pressable onPress={() => setRtcNotice(null)}>
+                <MaterialIcons
+                  name="close"
+                  size={16}
+                  color={colors.onTertiaryFixed}
+                />
+              </Pressable>
+            </View>
+          ) : null}
 
           {/* Thread */}
           <FlatList
@@ -331,15 +448,26 @@ export default function IndividualChatScreen() {
               );
             }}
             ListFooterComponent={
-              conversation.isTyping ? (
-                <View style={styles.typingWrap}>
-                  <TypingIndicator name={conversation.name} />
-                </View>
-              ) : undefined
+              <View style={styles.footerStack}>
+                {transfers.map((tx) => (
+                  <FileTransferCard
+                    key={tx.transferId}
+                    transfer={tx}
+                    onAccept={(tid) => void acceptFileTransfer(tid)}
+                    onReject={(tid) => rejectFileTransfer(tid)}
+                    onCancel={(tid) => cancelFileTransfer(tid)}
+                  />
+                ))}
+                {conversation.isTyping ? (
+                  <View style={styles.typingWrap}>
+                    <TypingIndicator name={conversation.name} />
+                  </View>
+                ) : null}
+              </View>
             }
           />
 
-          {/* Quick Reaction Tray */}
+          {/* Quick Reaction & P2P File Tray */}
           {attachOpen && !isBlocked ? (
             <View
               style={[
@@ -350,6 +478,30 @@ export default function IndividualChatScreen() {
                 },
               ]}
             >
+              <Pressable
+                onPress={handlePickFileForP2p}
+                style={({ pressed }) => [
+                  styles.attachChip,
+                  styles.p2pChip,
+                  { backgroundColor: colors.secondaryFixed },
+                  inkShadow("sm", colors.ink),
+                  pressed && { transform: [{ scale: 0.95 }] },
+                ]}
+              >
+                <MaterialIcons
+                  name="attach-file"
+                  size={15}
+                  color={colors.onSecondaryFixed}
+                />
+                <Text
+                  style={[
+                    styles.attachChipText,
+                    { color: colors.onSecondaryFixed },
+                  ]}
+                >
+                  Send File / 1GB Video (P2P)
+                </Text>
+              </Pressable>
               {QUICK_REACTIONS.map((item) => (
                 <Pressable
                   key={item}
@@ -442,12 +594,14 @@ export default function IndividualChatScreen() {
                 style={[
                   styles.inputPill,
                   { backgroundColor: colors.surfaceContainerLow },
-                  inkShadow("sm", colors.ink),
+                  inkShadow("sm", composerFocused ? colors.primary : colors.ink),
                 ]}
               >
                 <TextInput
                   value={draft}
                   onChangeText={handleDraftChange}
+                  onFocus={() => setComposerFocused(true)}
+                  onBlur={() => setComposerFocused(false)}
                   onSubmitEditing={handleActionPress}
                   returnKeyType="send"
                   placeholder="Write a message..."
@@ -674,6 +828,7 @@ const styles = StyleSheet.create({
     fontFamily: FontFamilies.body,
     fontSize: 14,
     padding: 0,
+    ...webNoOutline,
   },
   attachTray: {
     flexDirection: "row",
@@ -720,5 +875,32 @@ const styles = StyleSheet.create({
     flex: 1,
     fontFamily: FontFamilies.bodySemi,
     fontSize: 13,
+  },
+  headerActions: {
+    flexDirection: "row",
+    alignItems: "center",
+    gap: 8,
+  },
+  rtcNoticeBanner: {
+    flexDirection: "row",
+    alignItems: "center",
+    justifyContent: "space-between",
+    gap: 8,
+    paddingHorizontal: 16,
+    paddingVertical: 8,
+  },
+  rtcNoticeText: {
+    flex: 1,
+    fontFamily: FontFamilies.bodySemi,
+    fontSize: 12,
+  },
+  footerStack: {
+    gap: 10,
+    marginTop: 12,
+  },
+  p2pChip: {
+    flexDirection: "row",
+    alignItems: "center",
+    gap: 4,
   },
 });

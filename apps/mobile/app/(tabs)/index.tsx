@@ -15,7 +15,7 @@ import { ConversationRow } from "../../components/ConversationRow";
 import { InkButton } from "../../components/InkButton";
 import { InkModal } from "../../components/InkModal";
 import { TopAppBar } from "../../components/TopAppBar";
-import { FontFamilies, Radii } from "../../constants/theme";
+import { FontFamilies, Radii, webNoOutline } from "../../constants/theme";
 import { useDebounce } from "../../hooks/useDebounce";
 import { useAppStore, useThemeColors } from "../../store/useAppStore";
 
@@ -238,51 +238,64 @@ export default function ConversationsScreen() {
           </Text>
         ) : null}
         <View style={styles.composeList}>
-          {discoverContacts.map((contact) => (
-            <Pressable
-              key={contact.id}
-              onPress={async () => {
-                setComposeError(null);
-                try {
-                  const chatId = await ensureConversationForContact(contact);
-                  setComposeOpen(false);
-                  router.push(`/chat/${chatId}`);
-                } catch (err) {
-                  setComposeError(
-                    err instanceof Error
-                      ? err.message
-                      : "Could not start conversation"
-                  );
-                }
-              }}
-              style={({ pressed }) => [
-                styles.composeItem,
-                { backgroundColor: colors.surfaceContainerLow },
-                pressed && { opacity: 0.85 },
+          {discoverContacts.filter((c) => c.added).length === 0 ? (
+            <Text
+              style={[
+                styles.emptySub,
+                { color: colors.onSurfaceVariant, textAlign: "center", paddingVertical: 8 },
               ]}
             >
-              <Avatar uri={contact.avatar} name={contact.name} size={40} />
-              <View style={{ flex: 1, minWidth: 0 }}>
-                <Text
-                  style={[styles.composeName, { color: colors.onSurface }]}
-                  numberOfLines={1}
+              No connected contacts yet. Send or accept a connection request in Discover.
+            </Text>
+          ) : (
+            discoverContacts
+              .filter((c) => c.added)
+              .map((contact) => (
+                <Pressable
+                  key={contact.id}
+                  onPress={async () => {
+                    setComposeError(null);
+                    try {
+                      const chatId = await ensureConversationForContact(contact);
+                      setComposeOpen(false);
+                      router.push(`/chat/${chatId}`);
+                    } catch (err) {
+                      setComposeError(
+                        err instanceof Error
+                          ? err.message
+                          : "Could not start conversation"
+                      );
+                    }
+                  }}
+                  style={({ pressed }) => [
+                    styles.composeItem,
+                    { backgroundColor: colors.surfaceContainerLow },
+                    pressed && { opacity: 0.85 },
+                  ]}
                 >
-                  {contact.name}
-                </Text>
-                <Text
-                  style={[styles.composeHandle, { color: colors.secondary }]}
-                  numberOfLines={1}
-                >
-                  {contact.username}
-                </Text>
-              </View>
-              <MaterialIcons
-                name="arrow-forward"
-                size={18}
-                color={colors.primary}
-              />
-            </Pressable>
-          ))}
+                  <Avatar uri={contact.avatar} name={contact.name} size={40} />
+                  <View style={{ flex: 1, minWidth: 0 }}>
+                    <Text
+                      style={[styles.composeName, { color: colors.onSurface }]}
+                      numberOfLines={1}
+                    >
+                      {contact.name}
+                    </Text>
+                    <Text
+                      style={[styles.composeHandle, { color: colors.secondary }]}
+                      numberOfLines={1}
+                    >
+                      {contact.username}
+                    </Text>
+                  </View>
+                  <MaterialIcons
+                    name="arrow-forward"
+                    size={18}
+                    color={colors.primary}
+                  />
+                </Pressable>
+              ))
+          )}
         </View>
 
         <InkButton
@@ -361,6 +374,7 @@ const styles = StyleSheet.create({
     fontFamily: FontFamilies.body,
     fontSize: 14,
     padding: 0,
+    ...webNoOutline,
   },
   clearBtn: {
     width: 28,

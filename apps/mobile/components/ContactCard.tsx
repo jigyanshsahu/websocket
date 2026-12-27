@@ -8,10 +8,44 @@ import { Avatar } from "./Avatar";
 interface ContactCardProps {
   contact: DiscoverContact;
   onActionPress: () => void;
+  onDeclinePress?: () => void;
 }
 
-export function ContactCard({ contact, onActionPress }: ContactCardProps) {
+export function ContactCard({
+  contact,
+  onActionPress,
+  onDeclinePress,
+}: ContactCardProps) {
   const colors = useThemeColors();
+  const status =
+    contact.connectionStatus ?? (contact.added ? "connected" : "none");
+
+  const actionLabel =
+    status === "connected"
+      ? "Message"
+      : status === "outgoing_pending"
+      ? "Requested"
+      : status === "incoming_pending"
+      ? "Accept"
+      : "Add";
+
+  const actionBg =
+    status === "connected"
+      ? colors.secondaryFixed
+      : status === "outgoing_pending"
+      ? colors.surfaceContainerHigh
+      : status === "incoming_pending"
+      ? colors.secondaryContainer
+      : colors.primaryContainer;
+
+  const actionFg =
+    status === "connected"
+      ? colors.onSecondaryFixed
+      : status === "outgoing_pending"
+      ? colors.onSurfaceVariant
+      : status === "incoming_pending"
+      ? colors.onSecondaryContainer
+      : colors.onPrimary;
 
   return (
     <View
@@ -20,7 +54,12 @@ export function ContactCard({ contact, onActionPress }: ContactCardProps) {
         { backgroundColor: colors.surfaceContainerLow },
       ]}
     >
-      <Avatar uri={contact.avatar} name={contact.name} size={48} />
+      <Avatar
+        uri={contact.avatar}
+        name={contact.name}
+        size={48}
+        online={contact.online}
+      />
 
       <View style={styles.info}>
         <View style={styles.titleRow}>
@@ -45,32 +84,44 @@ export function ContactCard({ contact, onActionPress }: ContactCardProps) {
         </Text>
       </View>
 
-      <Pressable
-        accessibilityRole="button"
-        onPress={onActionPress}
-        style={({ pressed }) => [
-          styles.actionBtn,
-          {
-            backgroundColor: contact.added
-              ? colors.secondaryFixed
-              : colors.primaryContainer,
-          },
-          pressed && { transform: [{ scale: 0.95 }] },
-        ]}
-      >
-        <Text
-          style={[
-            styles.actionLabel,
-            {
-              color: contact.added
-                ? colors.onSecondaryFixed
-                : colors.onPrimary,
-            },
+      <View style={styles.btnGroup}>
+        {status === "incoming_pending" && onDeclinePress ? (
+          <Pressable
+            accessibilityRole="button"
+            onPress={onDeclinePress}
+            style={({ pressed }) => [
+              styles.actionBtn,
+              { backgroundColor: colors.tertiaryFixed },
+              pressed && { transform: [{ scale: 0.95 }] },
+            ]}
+          >
+            <Text
+              style={[styles.actionLabel, { color: colors.onTertiaryFixed }]}
+            >
+              Decline
+            </Text>
+          </Pressable>
+        ) : null}
+
+        <Pressable
+          accessibilityRole="button"
+          accessibilityLabel={
+            status === "outgoing_pending"
+              ? `Cancel request to ${contact.name}`
+              : actionLabel
+          }
+          onPress={onActionPress}
+          style={({ pressed }) => [
+            styles.actionBtn,
+            { backgroundColor: actionBg },
+            pressed && { transform: [{ scale: 0.95 }] },
           ]}
         >
-          {contact.added ? "Message" : "Add"}
-        </Text>
-      </Pressable>
+          <Text style={[styles.actionLabel, { color: actionFg }]}>
+            {actionLabel}
+          </Text>
+        </Pressable>
+      </View>
     </View>
   );
 }
@@ -110,9 +161,14 @@ const styles = StyleSheet.create({
     lineHeight: 16,
   },
   actionBtn: {
-    paddingHorizontal: 16,
+    paddingHorizontal: 14,
     paddingVertical: 7,
     borderRadius: Radii.full,
+  },
+  btnGroup: {
+    flexDirection: "row",
+    alignItems: "center",
+    gap: 6,
   },
   actionLabel: {
     fontFamily: FontFamilies.heading,

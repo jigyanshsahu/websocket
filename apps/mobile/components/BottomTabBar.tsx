@@ -52,6 +52,9 @@ export function BottomTabBar({
       0
     )
   );
+  const pendingIncomingCount = useAppStore(
+    (s) => s.pendingConnections.incoming.length
+  );
 
   return (
     <View
@@ -134,6 +137,23 @@ export function BottomTabBar({
                     ]}
                   >
                     {totalUnread > 99 ? "99+" : totalUnread}
+                  </Text>
+                </View>
+              ) : null}
+              {route.name === "discover" && pendingIncomingCount > 0 ? (
+                <View
+                  style={[
+                    styles.tabBadge,
+                    { backgroundColor: colors.tertiaryContainer },
+                  ]}
+                >
+                  <Text
+                    style={[
+                      styles.tabBadgeText,
+                      { color: colors.onTertiaryContainer },
+                    ]}
+                  >
+                    {pendingIncomingCount > 99 ? "99+" : pendingIncomingCount}
                   </Text>
                 </View>
               ) : null}

@@ -1,33 +1,71 @@
-import React, { ComponentRef, useCallback, useMemo, useRef, useState } from "react";
+import React, { ComponentRef, useCallback, useEffect, useMemo, useRef, useState } from "react";
 import {
   FlatList,
+  Platform,
   Pressable,
   StyleSheet,
   Text,
   TextInput,
   View,
 } from "react-native";
+import * as Clipboard from "expo-clipboard";
 import { MaterialIcons } from "@expo/vector-icons";
 import { useFocusEffect, useRouter } from "expo-router";
 import { SafeAreaView } from "react-native-safe-area-context";
 import { ContactCard } from "../../components/ContactCard";
 import { InkBadge } from "../../components/InkBadge";
+import { InkButton } from "../../components/InkButton";
+import { InkModal } from "../../components/InkModal";
 import { TopAppBar } from "../../components/TopAppBar";
-import { FontFamilies, Radii } from "../../constants/theme";
+import { FontFamilies, inkShadow, Radii, webNoOutline } from "../../constants/theme";
 import { useDebounce } from "../../hooks/useDebounce";
 import { useAppStore, useThemeColors } from "../../store/useAppStore";
 import { DiscoverContact } from "../../types";
+
+function extractConnectHandle(raw: string): string {
+  const trimmed = raw.trim();
+  if (!trimmed) return "";
+  try {
+    if (trimmed.includes("://") || trimmed.includes("?connect=")) {
+      const parsed = new URL(
+        trimmed.startsWith("http") ? trimmed : `https://krypt.local/${trimmed.replace(/^\/+/, "")}`
+      );
+      const param = parsed.searchParams.get("connect");
+      if (param) {
+        return param.trim().replace(/^@+/, "").toLowerCase();
+      }
+    }
+  } catch {
+    // Fall back to direct handle extraction
+  }
+  return trimmed.replace(/^@+/, "").toLowerCase();
+}
 
 export default function DiscoverScreen() {
   const router = useRouter();
   const colors = useThemeColors();
 
+  const profile = useAppStore((s) => s.profile);
   const contacts = useAppStore((s) => s.discoverContacts);
-  const toggleAddContact = useAppStore((s) => s.toggleAddContact);
+  const pendingConnections = useAppStore((s) => s.pendingConnections);
+  const sendConnectionRequest = useAppStore((s) => s.sendConnectionRequest);
+  const sendConnectionRequestByUsername = useAppStore(
+    (s) => s.sendConnectionRequestByUsername
+  );
+  const cancelConnectionRequest = useAppStore(
+    (s) => s.cancelConnectionRequest
+  );
+  const respondToConnectionRequest = useAppStore(
+    (s) => s.respondToConnectionRequest
+  );
   const ensureConversationForContact = useAppStore(
     (s) => s.ensureConversationForContact
   );
   const loadChatData = useAppStore((s) => s.loadChatData);
+  const pendingConnectUsername = useAppStore((s) => s.pendingConnectUsername);
+  const setPendingConnectUsername = useAppStore(
+    (s) => s.setPendingConnectUsername
+  );
 
   useFocusEffect(
     useCallback(() => {
@@ -36,14 +74,37 @@ export default function DiscoverScreen() {
   );
 
   const [query, setQuery] = useState("");
-  const [showQrToast, setShowQrToast] = useState(false);
+  const [inviteOpen, setInviteOpen] = useState(false);
+  const [inviteHandle, setInviteHandle] = useState("");
+  const [inviteStatus, setInviteStatus] = useState<{
+    type: "success" | "error";
+    text: string;
+  } | null>(null);
+  const [inviteSending, setInviteSending] = useState(false);
+  const [copiedInvite, setCopiedInvite] = useState(false);
   const [actionError, setActionError] = useState<string | null>(null);
   const debouncedQuery = useDebounce(query, 120);
   const inputRef = useRef<ComponentRef<typeof TextInput>>(null);
-  const toastTimer = useRef<ReturnType<typeof setTimeout> | null>(null);
+
+  useEffect(() => {
+    if (!pendingConnectUsername) return;
+    setQuery(pendingConnectUsername);
+    setInviteHandle(pendingConnectUsername);
+    setInviteStatus(null);
+    setInviteOpen(true);
+    setPendingConnectUsername(null);
+  }, [pendingConnectUsername, setPendingConnectUsername]);
+
+  const inviteLink = useMemo(() => {
+    const origin =
+      Platform.OS === "web" && typeof window !== "undefined"
+        ? window.location.origin
+        : "https://krypt.app";
+    return `${origin}/?connect=${encodeURIComponent(profile.username)}`;
+  }, [profile.username]);
 
   const filtered = useMemo(() => {
-    const q = debouncedQuery.trim().toLowerCase();
+    const q = debouncedQuery.trim().toLowerCase().replace(/^@/, "");
     if (!q) return contacts;
     return contacts.filter(
       (c) =>
@@ -53,18 +114,76 @@ export default function DiscoverScreen() {
     );
   }, [contacts, debouncedQuery]);
 
-  const handleQrPress = () => {
-    setShowQrToast(true);
-    if (toastTimer.current) clearTimeout(toastTimer.current);
-    toastTimer.current = setTimeout(() => setShowQrToast(false), 2200);
+  const handleCopyInvite = async () => {
+    await Clipboard.setStringAsync(inviteLink);
+    setCopiedInvite(true);
+    setTimeout(() => setCopiedInvite(false), 2000);
+  };
+
+  const handleSendInviteByHandle = async () => {
+    const clean = extractConnectHandle(inviteHandle);
+    if (clean.length < 3) {
+      setInviteStatus({
+        type: "error",
+        text: "Enter a valid @username or invite link.",
+      });
+      return;
+    }
+    setInviteSending(true);
+    setInviteStatus(null);
+    const res = await sendConnectionRequestByUsername(clean);
+    setInviteSending(false);
+    if (!res.ok) {
+      setInviteStatus({
+        type: "error",
+        text: res.error || "Could not send connection request.",
+      });
+      return;
+    }
+    setInviteStatus({
+      type: "success",
+      text:
+        res.status === "connected"
+          ? `Connected with @${clean}!`
+          : `Connection request sent to @${clean}.`,
+    });
+    setInviteHandle("");
   };
 
   const handleContactAction = async (contact: DiscoverContact) => {
     setActionError(null);
-    if (!contact.added) {
-      await toggleAddContact(contact.id);
+    const status =
+      contact.connectionStatus ?? (contact.added ? "connected" : "none");
+
+    if (status === "none") {
+      const res = await sendConnectionRequest(contact.id);
+      if (!res.ok) {
+        setActionError(res.error || "Could not send connection request");
+      }
       return;
     }
+
+    if (status === "outgoing_pending" && contact.pendingRequestId) {
+      const res = await cancelConnectionRequest(contact.pendingRequestId);
+      if (!res.ok) {
+        setActionError(res.error || "Could not cancel request");
+      }
+      return;
+    }
+
+    if (status === "incoming_pending" && contact.pendingRequestId) {
+      const res = await respondToConnectionRequest(
+        contact.pendingRequestId,
+        "accept"
+      );
+      if (!res.ok) {
+        setActionError(res.error || "Could not accept request");
+      } else if (res.conversationId) {
+        router.push(`/chat/${res.conversationId}`);
+      }
+      return;
+    }
+
     try {
       const chatId = await ensureConversationForContact(contact);
       router.push(`/chat/${chatId}`);
@@ -72,6 +191,18 @@ export default function DiscoverScreen() {
       setActionError(
         err instanceof Error ? err.message : "Could not open conversation"
       );
+    }
+  };
+
+  const handleDeclineContact = async (contact: DiscoverContact) => {
+    if (!contact.pendingRequestId) return;
+    setActionError(null);
+    const res = await respondToConnectionRequest(
+      contact.pendingRequestId,
+      "decline"
+    );
+    if (!res.ok) {
+      setActionError(res.error || "Could not decline request");
     }
   };
 
@@ -147,8 +278,11 @@ export default function DiscoverScreen() {
 
                 <Pressable
                   accessibilityRole="button"
-                  accessibilityLabel="Scan QR Code"
-                  onPress={handleQrPress}
+                  accessibilityLabel="Invite or connect by handle"
+                  onPress={() => {
+                    setInviteStatus(null);
+                    setInviteOpen(true);
+                  }}
                   style={({ pressed }) => [
                     styles.qrBtn,
                     { backgroundColor: colors.secondaryFixed },
@@ -156,7 +290,7 @@ export default function DiscoverScreen() {
                   ]}
                 >
                   <MaterialIcons
-                    name="qr-code-scanner"
+                    name="qr-code-2"
                     size={22}
                     color={colors.onSecondaryFixed}
                   />
@@ -168,9 +302,11 @@ export default function DiscoverScreen() {
                 <Text
                   style={[styles.sectionTitle, { color: colors.onSurface }]}
                 >
-                  Suggested contacts
+                  {pendingConnections.incoming.length > 0
+                    ? `People & Requests (${pendingConnections.incoming.length} pending)`
+                    : "Suggested contacts"}
                 </Text>
-                <InkBadge label="Curated" tone="primaryFixed" />
+                <InkBadge label="Connections" tone="primaryFixed" />
               </View>
             </View>
           }
@@ -178,9 +314,31 @@ export default function DiscoverScreen() {
           renderItem={({ item }) => (
             <ContactCard
               contact={item}
-              onActionPress={() => handleContactAction(item)}
+              onActionPress={() => void handleContactAction(item)}
+              onDeclinePress={() => void handleDeclineContact(item)}
             />
           )}
+          ListEmptyComponent={
+            <View
+              style={[
+                styles.emptyCard,
+                { backgroundColor: colors.surfaceContainerLow },
+              ]}
+            >
+              <Text style={[styles.emptyTitle, { color: colors.onSurface }]}>
+                {debouncedQuery.trim()
+                  ? "No matching people"
+                  : "No other accounts yet"}
+              </Text>
+              <Text
+                style={[styles.emptySub, { color: colors.onSurfaceVariant }]}
+              >
+                {debouncedQuery.trim()
+                  ? "Try a different @username or invite them via link."
+                  : "Share your invite link so friends can connect."}
+              </Text>
+            </View>
+          }
         />
 
         {actionError ? (
@@ -194,19 +352,93 @@ export default function DiscoverScreen() {
               {actionError}
             </Text>
           </View>
-        ) : showQrToast ? (
-          <View
-            style={[
-              styles.toast,
-              { backgroundColor: colors.tertiaryContainer },
-            ]}
-          >
-            <Text style={[styles.toastText, { color: colors.onTertiary }]}>
-              Camera ready for QR code scan
-            </Text>
-          </View>
         ) : null}
       </View>
+
+      <InkModal
+        visible={inviteOpen}
+        title="Invite & Connect"
+        badge="HANDLE / LINK"
+        onClose={() => setInviteOpen(false)}
+      >
+        <View style={styles.inviteBlock}>
+          <Text style={[styles.inviteLabel, { color: colors.primary }]}>
+            YOUR INVITE LINK
+          </Text>
+          <View
+            style={[
+              styles.inviteLinkBox,
+              { backgroundColor: colors.surfaceContainerLow },
+            ]}
+          >
+            <Text
+              style={[styles.inviteLinkText, { color: colors.onSurface }]}
+              numberOfLines={1}
+            >
+              {inviteLink}
+            </Text>
+          </View>
+          <InkButton
+            label={
+              copiedInvite
+                ? "Copied invite link!"
+                : `Copy link (@${profile.username})`
+            }
+            variant="softPurple"
+            size="md"
+            onPress={() => void handleCopyInvite()}
+            fullWidth
+          />
+        </View>
+
+        <View style={styles.inviteBlock}>
+          <Text style={[styles.inviteLabel, { color: colors.secondary }]}>
+            CONNECT BY @USERNAME OR LINK
+          </Text>
+          <TextInput
+            value={inviteHandle}
+            onChangeText={(val) => {
+              setInviteHandle(val);
+              setInviteStatus(null);
+            }}
+            placeholder="@username or paste invite link"
+            placeholderTextColor={colors.outline}
+            autoCapitalize="none"
+            autoCorrect={false}
+            style={[
+              styles.inviteInput,
+              {
+                backgroundColor: colors.surfaceContainerLow,
+                color: colors.onSurface,
+              },
+              inkShadow("sm", colors.ink),
+            ]}
+          />
+          {inviteStatus ? (
+            <Text
+              style={[
+                styles.inviteFeedback,
+                {
+                  color:
+                    inviteStatus.type === "error"
+                      ? colors.error
+                      : colors.primary,
+                },
+              ]}
+            >
+              {inviteStatus.text}
+            </Text>
+          ) : null}
+          <InkButton
+            label={inviteSending ? "Sending..." : "Send Connection Request"}
+            variant="primary"
+            size="md"
+            disabled={inviteSending}
+            onPress={() => void handleSendInviteByHandle()}
+            fullWidth
+          />
+        </View>
+      </InkModal>
     </SafeAreaView>
   );
 }
@@ -256,6 +488,7 @@ const styles = StyleSheet.create({
     fontFamily: FontFamilies.body,
     fontSize: 14,
     padding: 0,
+    ...webNoOutline,
   },
   clearBtn: {
     width: 24,
@@ -293,5 +526,49 @@ const styles = StyleSheet.create({
   toastText: {
     fontFamily: FontFamilies.heading,
     fontSize: 12,
+  },
+  emptyCard: {
+    borderRadius: Radii.xl,
+    padding: 24,
+    alignItems: "center",
+    gap: 6,
+  },
+  emptyTitle: {
+    fontFamily: FontFamilies.bodyBold,
+    fontSize: 15,
+  },
+  emptySub: {
+    fontFamily: FontFamilies.body,
+    fontSize: 13,
+    textAlign: "center",
+  },
+  inviteBlock: {
+    gap: 8,
+  },
+  inviteLabel: {
+    fontFamily: FontFamilies.heading,
+    fontSize: 11,
+    letterSpacing: 0.5,
+  },
+  inviteLinkBox: {
+    borderRadius: Radii.xl,
+    paddingHorizontal: 14,
+    paddingVertical: 10,
+  },
+  inviteLinkText: {
+    fontFamily: FontFamilies.body,
+    fontSize: 13,
+  },
+  inviteInput: {
+    borderRadius: Radii.xl,
+    paddingHorizontal: 14,
+    paddingVertical: 11,
+    fontFamily: FontFamilies.body,
+    fontSize: 14,
+    ...webNoOutline,
+  },
+  inviteFeedback: {
+    fontFamily: FontFamilies.bodySemi,
+    fontSize: 13,
   },
 });
