@@ -31,6 +31,12 @@ export interface Conversation {
   isBlockedByPeer?: boolean;
 }
 
+export type ConnectionStatus =
+  | "none"
+  | "outgoing_pending"
+  | "incoming_pending"
+  | "connected";
+
 export interface DiscoverContact {
   id: string;
   name: string;
@@ -38,7 +44,83 @@ export interface DiscoverContact {
   bio: string;
   avatar: string;
   added: boolean;
+  connectionStatus?: ConnectionStatus;
+  pendingRequestId?: string;
   online?: boolean;
+}
+
+export interface PendingConnectionRequest {
+  id: string;
+  requesterId: string;
+  recipientId: string;
+  status: string;
+  createdAt: string;
+  peer: {
+    id: string;
+    name: string;
+    username: string;
+    bio: string;
+    avatar: string;
+    online: boolean;
+  };
+}
+
+export interface IceServerConfig {
+  urls: string | string[];
+  username?: string;
+  credential?: string;
+}
+
+export type FileTransferStatus =
+  | "offering"
+  | "pending_accept"
+  | "connecting"
+  | "transferring"
+  | "completed"
+  | "rejected"
+  | "cancelled"
+  | "failed";
+
+export interface FileTransferItem {
+  transferId: string;
+  conversationId: string;
+  peerId: string;
+  direction: "send" | "receive";
+  name: string;
+  size: number;
+  mimeType: string;
+  bytesTransferred: number;
+  speedBytesPerSec: number;
+  status: FileTransferStatus;
+  errorMessage?: string;
+  downloadUrl?: string;
+  savedToDisk?: boolean;
+  createdAt: string;
+}
+
+export type CallMode = "audio" | "video";
+
+export type CallStatus =
+  | "idle"
+  | "outgoing"
+  | "incoming"
+  | "connecting"
+  | "connected";
+
+export interface ActiveCallState {
+  callId: string;
+  conversationId: string;
+  peerId: string;
+  peerName: string;
+  peerUsername: string;
+  peerAvatar: string;
+  mode: CallMode;
+  status: CallStatus;
+  muted: boolean;
+  cameraEnabled: boolean;
+  p2pDataReady: boolean;
+  startedAt?: number;
+  errorMessage?: string;
 }
 
 export interface UserSettingsPayload {

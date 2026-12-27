@@ -1,10 +1,20 @@
-import { Message, UserProfile } from "../types";
+import {
+  CallMode,
+  Message,
+  PendingConnectionRequest,
+  UserProfile,
+} from "../types";
 import { resolveWsUrl } from "./api";
 import { COOKIE_KEYS, cookies } from "./cookies";
 
 export type SocketEvent =
   | { type: "connectionChange"; connected: boolean }
-  | { type: "authenticated"; user: UserProfile; onlineUserIds: string[] }
+  | {
+      type: "authenticated";
+      user: UserProfile;
+      socketId?: string;
+      onlineUserIds: string[];
+    }
   | { type: "message"; conversationId: string; message: Message }
   | { type: "typing"; conversationId: string; userId: string; isTyping: boolean }
   | { type: "presence"; userId: string; online: boolean; lastSeen?: string }
@@ -19,6 +29,130 @@ export type SocketEvent =
       conversationId: string;
       recipientId: string;
       messageIds: string[];
+    }
+  | {
+      type: "connection:request";
+      request: PendingConnectionRequest;
+    }
+  | {
+      type: "connection:accepted";
+      requestId: string;
+      peerId: string;
+      conversation?: unknown;
+    }
+  | {
+      type: "connection:declined";
+      requestId: string;
+      peerId: string;
+    }
+  | {
+      type: "connection:cancelled";
+      requestId: string;
+      peerId: string;
+    }
+  | {
+      type: "rtc:call-invite";
+      conversationId: string;
+      callId: string;
+      mode: CallMode;
+      fromUserId: string;
+      fromSocketId?: string;
+    }
+  | {
+      type: "rtc:call-accept";
+      conversationId: string;
+      callId: string;
+      fromUserId: string;
+      fromSocketId?: string;
+    }
+  | {
+      type: "rtc:call-reject";
+      conversationId: string;
+      callId: string;
+      reason?: string;
+      fromUserId: string;
+      fromSocketId?: string;
+    }
+  | {
+      type: "rtc:call-hangup";
+      conversationId: string;
+      callId: string;
+      fromUserId: string;
+      fromSocketId?: string;
+    }
+  | {
+      type: "rtc:call-claimed";
+      conversationId: string;
+      callId: string;
+      acceptedBySocketId?: string;
+    }
+  | {
+      type: "rtc:offer";
+      conversationId: string;
+      callId?: string;
+      transferId?: string;
+      purpose: "call" | "file";
+      sdp: unknown;
+      fromUserId: string;
+      fromSocketId?: string;
+    }
+  | {
+      type: "rtc:answer";
+      conversationId: string;
+      callId?: string;
+      transferId?: string;
+      purpose: "call" | "file";
+      sdp: unknown;
+      fromUserId: string;
+      fromSocketId?: string;
+    }
+  | {
+      type: "rtc:ice";
+      conversationId: string;
+      callId?: string;
+      transferId?: string;
+      purpose: "call" | "file";
+      candidate: unknown;
+      fromUserId: string;
+      fromSocketId?: string;
+    }
+  | {
+      type: "rtc:file-offer";
+      conversationId: string;
+      transferId: string;
+      name: string;
+      size: number;
+      mimeType: string;
+      fromUserId: string;
+      fromSocketId?: string;
+    }
+  | {
+      type: "rtc:file-accept";
+      conversationId: string;
+      transferId: string;
+      fromUserId: string;
+      fromSocketId?: string;
+    }
+  | {
+      type: "rtc:file-reject";
+      conversationId: string;
+      transferId: string;
+      fromUserId: string;
+      fromSocketId?: string;
+    }
+  | {
+      type: "rtc:file-cancel";
+      conversationId: string;
+      transferId: string;
+      fromUserId: string;
+      fromSocketId?: string;
+    }
+  | {
+      type: "rtc:error";
+      conversationId?: string;
+      callId?: string;
+      transferId?: string;
+      message: string;
     }
   | {
       type: "error";
@@ -188,6 +322,10 @@ class SocketService {
       conversationId,
       sendReadReceipt,
     });
+  }
+
+  sendSignal(payload: Record<string, unknown>): boolean {
+    return this.sendJson(payload);
   }
 
   onEvent(listener: SocketListener) {

@@ -5,17 +5,29 @@ import {
   INITIAL_SETTINGS,
 } from "../constants/mockData";
 import { Colors, ThemePalette } from "../constants/theme";
-import { ApiError, apiService } from "../services/api";
+import { ApiError, apiService, setUnauthorizedHandler } from "../services/api";
 import { COOKIE_KEYS, cookies } from "../services/cookies";
-import { SocketEvent, socketService } from "../services/socket";
 import {
+  getNotificationPermission,
+  isDocumentHidden,
+  requestNotificationPermission,
+  showBrowserNotification,
+} from "../services/notifications";
+import { SocketEvent, socketService } from "../services/socket";
+import { webrtcCallManager } from "../services/webrtcCall";
+import { webrtcTransferManager } from "../services/webrtcTransfer";
+import {
+  ActiveCallState,
   AppearanceMode,
   AppSettings,
   BlockedUser,
+  CallMode,
   Conversation,
   CountryCode,
   DiscoverContact,
+  FileTransferItem,
   Message,
+  PendingConnectionRequest,
   UserProfile,
   UserSession,
 } from "../types";
@@ -102,6 +114,49 @@ interface AppState {
 
   discoverContacts: DiscoverContact[];
   toggleAddContact: (contactId: string) => Promise<void>;
+  pendingConnections: {
+    incoming: PendingConnectionRequest[];
+    outgoing: PendingConnectionRequest[];
+  };
+  loadPendingConnections: () => Promise<void>;
+  sendConnectionRequest: (
+    targetUserId: string
+  ) => Promise<{ ok: boolean; error?: string }>;
+  sendConnectionRequestByUsername: (
+    username: string
+  ) => Promise<{ ok: boolean; status?: string; error?: string }>;
+  cancelConnectionRequest: (
+    requestId: string
+  ) => Promise<{ ok: boolean; error?: string }>;
+  respondToConnectionRequest: (
+    requestId: string,
+    action: "accept" | "decline"
+  ) => Promise<{ ok: boolean; conversationId?: string; error?: string }>;
+  pendingConnectUsername: string | null;
+  setPendingConnectUsername: (username: string | null) => void;
+  postAuthRedirect: string | null;
+  setPostAuthRedirect: (path: string | null) => void;
+
+  fileTransfersByChat: Record<string, FileTransferItem[]>;
+  startFileTransfer: (
+    chatId: string,
+    peerId: string,
+    file: File
+  ) => Promise<{ ok: boolean; error?: string }>;
+  acceptFileTransfer: (transferId: string) => Promise<void>;
+  rejectFileTransfer: (transferId: string) => void;
+  cancelFileTransfer: (transferId: string) => void;
+
+  activeCall: ActiveCallState | null;
+  startCall: (
+    chatId: string,
+    mode: CallMode
+  ) => Promise<{ ok: boolean; error?: string }>;
+
+  browserNotificationsEnabled: boolean;
+  toggleBrowserNotifications: () => Promise<void>;
+  pendingNotificationChatId: string | null;
+  clearPendingNotificationChatId: () => void;
 
   settings: AppSettings;
   toggleReadReceipts: () => void;
@@ -523,16 +578,34 @@ export const useAppStore = create<AppState>((set, get) => ({
   messageCursorByChat: {},
   loadingMoreByChat: {},
   discoverContacts: [],
+  pendingConnections: { incoming: [], outgoing: [] },
+  fileTransfersByChat: {},
+  activeCall: null,
+  browserNotificationsEnabled: false,
+  pendingNotificationChatId: null,
+  clearPendingNotificationChatId: () => set({ pendingNotificationChatId: null }),
+  pendingConnectUsername: null,
+  setPendingConnectUsername: (pendingConnectUsername) =>
+    set({ pendingConnectUsername }),
+  postAuthRedirect: null,
+  setPostAuthRedirect: (postAuthRedirect) => set({ postAuthRedirect }),
 
   loadChatData: async () => {
     if (!get().isAuthenticated) return;
     set({ chatLoading: true });
     try {
-      const [conversations, discoverContacts] = await Promise.all([
-        apiService.fetchConversations(),
-        apiService.fetchDiscoverContacts(),
-      ]);
-      set({ conversations, discoverContacts, chatLoading: false });
+      const [conversations, discoverContacts, pendingConnections] =
+        await Promise.all([
+          apiService.fetchConversations(),
+          apiService.fetchDiscoverContacts(),
+          apiService.fetchPendingConnections(),
+        ]);
+      set({
+        conversations,
+        discoverContacts,
+        pendingConnections,
+        chatLoading: false,
+      });
     } catch {
       set({ chatLoading: false });
     }
@@ -823,6 +896,220 @@ export const useAppStore = create<AppState>((set, get) => ({
     }
   },
 
+  loadPendingConnections: async () => {
+    if (!get().isAuthenticated) return;
+    try {
+      const pendingConnections = await apiService.fetchPendingConnections();
+      set({ pendingConnections });
+    } catch {
+      // Ignore transient errors
+    }
+  },
+
+  sendConnectionRequest: async (targetUserId) => {
+    try {
+      const res = await apiService.sendConnectionRequest(targetUserId);
+      set((state) => ({
+        discoverContacts: state.discoverContacts.map((c) =>
+          c.id === targetUserId
+            ? {
+                ...c,
+                added: res.status === "connected",
+                connectionStatus:
+                  res.status === "connected"
+                    ? "connected"
+                    : "outgoing_pending",
+                pendingRequestId: res.request?.id,
+              }
+            : c
+        ),
+      }));
+      void get().loadPendingConnections();
+      if (res.status === "connected") {
+        void get().loadChatData();
+      }
+      return { ok: true };
+    } catch (err) {
+      return {
+        ok: false,
+        error:
+          err instanceof Error
+            ? err.message
+            : "Could not send connection request",
+      };
+    }
+  },
+
+  sendConnectionRequestByUsername: async (username) => {
+    try {
+      const res = await apiService.sendConnectionRequest({ username });
+      void get().loadChatData();
+      return { ok: true, status: res.status };
+    } catch (err) {
+      return {
+        ok: false,
+        error:
+          err instanceof Error
+            ? err.message
+            : "Could not send connection request",
+      };
+    }
+  },
+
+  cancelConnectionRequest: async (requestId) => {
+    try {
+      const res = await apiService.cancelConnectionRequest(requestId);
+      set((state) => ({
+        pendingConnections: {
+          incoming: state.pendingConnections.incoming.filter(
+            (r) => r.id !== requestId
+          ),
+          outgoing: state.pendingConnections.outgoing.filter(
+            (r) => r.id !== requestId
+          ),
+        },
+        discoverContacts: state.discoverContacts.map((c) =>
+          c.id === res.recipientId || c.pendingRequestId === requestId
+            ? {
+                ...c,
+                added: false,
+                connectionStatus: "none",
+                pendingRequestId: undefined,
+              }
+            : c
+        ),
+      }));
+      return { ok: true };
+    } catch (err) {
+      return {
+        ok: false,
+        error:
+          err instanceof Error
+            ? err.message
+            : "Could not cancel connection request",
+      };
+    }
+  },
+
+  respondToConnectionRequest: async (requestId, action) => {
+    try {
+      const res = await apiService.respondToConnectionRequest(
+        requestId,
+        action
+      );
+      set((state) => ({
+        pendingConnections: {
+          incoming: state.pendingConnections.incoming.filter(
+            (r) => r.id !== requestId
+          ),
+          outgoing: state.pendingConnections.outgoing.filter(
+            (r) => r.id !== requestId
+          ),
+        },
+        discoverContacts: state.discoverContacts.map((c) =>
+          c.id === res.requesterId
+            ? {
+                ...c,
+                added: action === "accept",
+                connectionStatus:
+                  action === "accept" ? "connected" : "none",
+                pendingRequestId: undefined,
+              }
+            : c
+        ),
+      }));
+      if (action === "accept") {
+        void get().loadChatData();
+      }
+      return { ok: true, conversationId: res.conversation?.id };
+    } catch (err) {
+      return {
+        ok: false,
+        error:
+          err instanceof Error
+            ? err.message
+            : "Could not respond to request",
+      };
+    }
+  },
+
+  startFileTransfer: async (chatId, peerId, file) => {
+    try {
+      const item = await webrtcTransferManager.startFileSend({
+        conversationId: chatId,
+        peerId,
+        file,
+      });
+      set((state) => ({
+        fileTransfersByChat: {
+          ...state.fileTransfersByChat,
+          [chatId]: [...(state.fileTransfersByChat[chatId] ?? []), item],
+        },
+      }));
+      return { ok: true };
+    } catch (err) {
+      return {
+        ok: false,
+        error:
+          err instanceof Error ? err.message : "Failed to start file transfer",
+      };
+    }
+  },
+
+  acceptFileTransfer: async (transferId) => {
+    await webrtcTransferManager.acceptIncomingTransfer(transferId);
+  },
+
+  rejectFileTransfer: (transferId) => {
+    webrtcTransferManager.rejectIncomingTransfer(transferId);
+  },
+
+  cancelFileTransfer: (transferId) => {
+    webrtcTransferManager.cancelTransfer(transferId);
+  },
+
+  startCall: async (chatId, mode) => {
+    const conv = get().conversations.find((c) => c.id === chatId);
+    if (!conv || !conv.peerId) {
+      return { ok: false, error: "Peer details not available for call." };
+    }
+    if (conv.isBlockedByMe || conv.isBlockedByPeer) {
+      return { ok: false, error: "Calls are disabled for blocked users." };
+    }
+    if (!conv.online) {
+      return { ok: false, error: `${conv.name} is currently offline.` };
+    }
+    try {
+      await webrtcCallManager.startCall({
+        conversationId: chatId,
+        peerId: conv.peerId,
+        peerName: conv.name,
+        peerUsername: conv.username,
+        peerAvatar: conv.avatar,
+        mode,
+      });
+      return { ok: true };
+    } catch (err) {
+      return {
+        ok: false,
+        error: err instanceof Error ? err.message : "Could not start call",
+      };
+    }
+  },
+
+  toggleBrowserNotifications: async () => {
+    const current = get().browserNotificationsEnabled;
+    if (!current) {
+      const perm = await requestNotificationPermission();
+      const enabled = perm === "granted";
+      cookies.set(COOKIE_KEYS.browserNotifications, String(enabled));
+      set({ browserNotificationsEnabled: enabled });
+      return;
+    }
+    cookies.set(COOKIE_KEYS.browserNotifications, "false");
+    set({ browserNotificationsEnabled: false });
+  },
+
   settings: INITIAL_SETTINGS,
   toggleReadReceipts: () => {
     const nextVal = !get().settings.readReceipts;
@@ -868,12 +1155,20 @@ export const useAppStore = create<AppState>((set, get) => ({
     const messagePreviews = cookies.get(COOKIE_KEYS.messagePreviews);
     const displayName = cookies.get(COOKIE_KEYS.displayName);
     const username = cookies.get(COOKIE_KEYS.username);
+    const browserNotifRaw = cookies.get(COOKIE_KEYS.browserNotifications);
     const slideRaw = cookies.get(COOKIE_KEYS.onboardingSlide);
     const slideNum = slideRaw ? Number(slideRaw) : NaN;
+    const permGranted = getNotificationPermission() === "granted";
 
     set((state) => ({
       cookieConsent:
         consent === "accepted" || consent === "essential" ? consent : null,
+      browserNotificationsEnabled:
+        browserNotifRaw === "true"
+          ? permGranted
+          : browserNotifRaw === "false"
+          ? false
+          : permGranted,
       onboardingSlide:
         Number.isInteger(slideNum) && slideNum >= 0 && slideNum <= 2
           ? slideNum
@@ -915,15 +1210,42 @@ export const useAppStore = create<AppState>((set, get) => ({
       registrationToken: null,
       wsConnected: false,
       activeChatId: null,
+      postAuthRedirect: null,
       onboardingSlide: 0,
       profile: CURRENT_USER,
       conversations: [],
       messagesByChat: {},
       discoverContacts: [],
+      pendingConnections: { incoming: [], outgoing: [] },
+      sessions: [],
+      blockedUsers: [],
+      fileTransfersByChat: {},
       settings: INITIAL_SETTINGS,
     });
   },
 }));
+
+setUnauthorizedHandler(() => {
+  const current = useAppStore.getState();
+  if (!current.isAuthenticated) return;
+  socketService.disconnect();
+  cookies.remove(COOKIE_KEYS.authToken);
+  useAppStore.setState({
+    isAuthenticated: false,
+    authHydrated: true,
+    authToken: null,
+    registrationToken: null,
+    wsConnected: false,
+    activeChatId: null,
+    conversations: [],
+    messagesByChat: {},
+    discoverContacts: [],
+    pendingConnections: { incoming: [], outgoing: [] },
+    sessions: [],
+    blockedUsers: [],
+    fileTransfersByChat: {},
+  });
+});
 
 // Subscribe store once to live WebSocket events
 socketService.onEvent((event: SocketEvent) => {
@@ -1049,8 +1371,29 @@ socketService.onEvent((event: SocketEvent) => {
     if (!hasConversation) {
       void useAppStore.getState().loadChatData();
     }
-    if (!message.isOwn && isViewingThisChat) {
+    if (!message.isOwn && isViewingThisChat && !isDocumentHidden()) {
       useAppStore.getState().markChatRead(conversationId);
+    }
+    if (
+      !message.isOwn &&
+      state.browserNotificationsEnabled &&
+      (!isViewingThisChat || isDocumentHidden())
+    ) {
+      const conv = useAppStore
+        .getState()
+        .conversations.find((c) => c.id === conversationId);
+      const senderTitle = conv?.name || "New message";
+      const body = state.settings.messagePreviews
+        ? `${conv?.username ? `${conv.username}: ` : ""}${message.text}`
+        : "New private message";
+      showBrowserNotification({
+        title: senderTitle,
+        body,
+        tag: `krypt-msg-${conversationId}`,
+        onClick: () => {
+          useAppStore.setState({ pendingNotificationChatId: conversationId });
+        },
+      });
     }
     return;
   }
@@ -1117,7 +1460,129 @@ socketService.onEvent((event: SocketEvent) => {
         },
       };
     });
+    return;
   }
+
+  if (
+    event.type === "connection:request" ||
+    event.type === "connection:accepted" ||
+    event.type === "connection:declined" ||
+    event.type === "connection:cancelled"
+  ) {
+    void useAppStore.getState().loadChatData();
+    if (event.type === "connection:request" && state.browserNotificationsEnabled) {
+      showBrowserNotification({
+        title: "New connection request",
+        body: `${event.request.peer.name} (${event.request.peer.username}) wants to connect`,
+        tag: `krypt-conn-${event.request.id}`,
+      });
+    }
+    return;
+  }
+
+  if (event.type === "rtc:file-offer") {
+    const item = webrtcTransferManager.registerIncomingOffer(event);
+    useAppStore.setState((prev) => ({
+      fileTransfersByChat: {
+        ...prev.fileTransfersByChat,
+        [event.conversationId]: [
+          ...(prev.fileTransfersByChat[event.conversationId] ?? []),
+          item,
+        ],
+      },
+    }));
+    if (state.browserNotificationsEnabled && isDocumentHidden()) {
+      showBrowserNotification({
+        title: "Incoming file transfer",
+        body: `${event.name} (${Math.max(1, Math.round(event.size / (1024 * 1024)))} MB)`,
+        tag: `krypt-file-${event.transferId}`,
+        onClick: () => {
+          useAppStore.setState({ pendingNotificationChatId: event.conversationId });
+        },
+      });
+    }
+    return;
+  }
+
+  if (
+    event.type === "rtc:file-accept" ||
+    event.type === "rtc:file-reject" ||
+    event.type === "rtc:file-cancel" ||
+    (event.type === "rtc:error" && event.transferId) ||
+    ((event.type === "rtc:offer" ||
+      event.type === "rtc:answer" ||
+      event.type === "rtc:ice") &&
+      event.purpose === "file")
+  ) {
+    void webrtcTransferManager.handleSignal(event);
+    return;
+  }
+
+  if (event.type === "rtc:call-invite") {
+    const conv = state.conversations.find((c) => c.id === event.conversationId);
+    const contact = state.discoverContacts.find((c) => c.id === event.fromUserId);
+    const peerName = conv?.name || contact?.name || "KRYPT Contact";
+    const peerUsername = conv?.username || contact?.username || "";
+    const peerAvatar = conv?.avatar || contact?.avatar || "";
+
+    const acceptedForRing = webrtcCallManager.receiveInvite({
+      callId: event.callId,
+      conversationId: event.conversationId,
+      peerId: event.fromUserId,
+      peerName,
+      peerUsername,
+      peerAvatar,
+      mode: event.mode,
+      fromSocketId: event.fromSocketId,
+    });
+
+    if (acceptedForRing && state.browserNotificationsEnabled && isDocumentHidden()) {
+      showBrowserNotification({
+        title: `Incoming ${event.mode} call`,
+        body: `${peerName} is calling you on KRYPT`,
+        tag: `krypt-call-${event.callId}`,
+        requireInteraction: true,
+      });
+    }
+    return;
+  }
+
+  if (
+    event.type === "rtc:call-accept" ||
+    event.type === "rtc:call-reject" ||
+    event.type === "rtc:call-hangup" ||
+    event.type === "rtc:call-claimed" ||
+    (event.type === "rtc:error" && event.callId) ||
+    ((event.type === "rtc:offer" ||
+      event.type === "rtc:answer" ||
+      event.type === "rtc:ice") &&
+      event.purpose === "call")
+  ) {
+    void webrtcCallManager.handleSignal(event);
+  }
+});
+
+webrtcTransferManager.onUpdate((patch) => {
+  useAppStore.setState((prev) => {
+    const nextByChat: Record<string, FileTransferItem[]> = {};
+    let changed = false;
+    for (const [chatId, list] of Object.entries(prev.fileTransfersByChat)) {
+      const idx = list.findIndex((t) => t.transferId === patch.transferId);
+      if (idx >= 0) {
+        changed = true;
+        const nextList = [...list];
+        nextList[idx] = { ...nextList[idx], ...patch };
+        nextByChat[chatId] = nextList;
+      } else {
+        nextByChat[chatId] = list;
+      }
+    }
+    return changed ? { fileTransfersByChat: nextByChat } : {};
+  });
+});
+
+webrtcCallManager.onCallState((activeCall) => {
+  useAppStore.setState({ activeCall });
 });
 
 export function useThemeColors(): ThemePalette {

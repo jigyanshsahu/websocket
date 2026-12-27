@@ -5,8 +5,10 @@ import {
   BlockedUser,
   Conversation,
   DiscoverContact,
+  IceServerConfig,
   Message,
   MessagesPageResponse,
+  PendingConnectionRequest,
   RequestOtpResponse,
   UsernameCheckResponse,
   UserProfile,
@@ -68,6 +70,12 @@ export class ApiError extends Error {
   }
 }
 
+let onUnauthorizedCallback: (() => void) | null = null;
+
+export function setUnauthorizedHandler(handler: (() => void) | null) {
+  onUnauthorizedCallback = handler;
+}
+
 async function apiFetch<T>(
   path: string,
   options: RequestInit & { token?: string | null; timeoutMs?: number } = {}
@@ -101,6 +109,15 @@ async function apiFetch<T>(
 
     const body = await response.json().catch(() => ({}));
     if (!response.ok) {
+      if (
+        response.status === 401 &&
+        onUnauthorizedCallback &&
+        !path.startsWith("/api/auth/login") &&
+        !path.startsWith("/api/auth/register") &&
+        !path.startsWith("/api/auth/request-otp")
+      ) {
+        onUnauthorizedCallback();
+      }
       throw new ApiError(
         typeof body?.error === "string"
           ? body.error
@@ -256,6 +273,63 @@ export const apiService = {
       `/api/contacts/${encodeURIComponent(userId)}/toggle`,
       { method: "POST" }
     );
+  },
+
+  fetchPendingConnections() {
+    return apiFetch<{
+      incoming: PendingConnectionRequest[];
+      outgoing: PendingConnectionRequest[];
+    }>("/api/connections/pending");
+  },
+
+  sendConnectionRequest(
+    target: string | { targetUserId?: string; username?: string }
+  ) {
+    const body =
+      typeof target === "string" ? { targetUserId: target } : target;
+    return apiFetch<{
+      status: string;
+      created?: boolean;
+      request?: { id: string; requesterId: string; recipientId: string };
+      conversation?: Conversation | null;
+    }>("/api/connections/request", {
+      method: "POST",
+      body: JSON.stringify(body),
+    });
+  },
+
+  cancelConnectionRequest(requestId: string) {
+    return apiFetch<{
+      status: string;
+      requestId: string;
+      requesterId: string;
+      recipientId: string;
+    }>(`/api/connections/${encodeURIComponent(requestId)}`, {
+      method: "DELETE",
+    });
+  },
+
+  respondToConnectionRequest(
+    requestId: string,
+    action: "accept" | "decline"
+  ) {
+    return apiFetch<{
+      status: string;
+      requestId: string;
+      requesterId: string;
+      recipientId: string;
+      conversation?: Conversation | null;
+    }>(`/api/connections/${encodeURIComponent(requestId)}/respond`, {
+      method: "POST",
+      body: JSON.stringify({ action }),
+    });
+  },
+
+  async fetchIceConfig(): Promise<IceServerConfig[]> {
+    const res = await apiFetch<{ iceServers: IceServerConfig[] }>(
+      "/api/webrtc/ice-config"
+    );
+    return res.iceServers;
   },
 
   async createDirectConversation(targetUserId: string): Promise<Conversation> {
