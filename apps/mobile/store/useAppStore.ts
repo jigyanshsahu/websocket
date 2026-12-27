@@ -11,11 +11,13 @@ import { SocketEvent, socketService } from "../services/socket";
 import {
   AppearanceMode,
   AppSettings,
+  BlockedUser,
   Conversation,
   CountryCode,
   DiscoverContact,
   Message,
   UserProfile,
+  UserSession,
 } from "../types";
 
 export type CookieConsent = "accepted" | "essential" | null;
@@ -66,7 +68,18 @@ interface AppState {
   logout: () => Promise<void>;
 
   profile: UserProfile;
-  updateProfile: (patch: Partial<UserProfile>) => Promise<void>;
+  updateProfile: (
+    patch: Partial<UserProfile>
+  ) => Promise<{ ok: boolean; error?: string }>;
+
+  sessions: UserSession[];
+  blockedUsers: BlockedUser[];
+  loadSessions: () => Promise<void>;
+  revokeSession: (sessionId: string) => Promise<boolean>;
+  revokeOtherSessions: () => Promise<void>;
+  loadBlockedUsers: () => Promise<void>;
+  blockUser: (userId: string) => Promise<{ ok: boolean; error?: string }>;
+  unblockUser: (userId: string) => Promise<{ ok: boolean; error?: string }>;
 
   wsConnected: boolean;
   chatLoading: boolean;
@@ -74,9 +87,14 @@ interface AppState {
   setActiveChatId: (chatId: string | null) => void;
   conversations: Conversation[];
   messagesByChat: Record<string, Message[]>;
+  messageHasMoreByChat: Record<string, boolean>;
+  messageCursorByChat: Record<string, string | null>;
+  loadingMoreByChat: Record<string, boolean>;
   loadChatData: () => Promise<void>;
   loadConversationMessages: (chatId: string) => Promise<void>;
-  sendMessage: (chatId: string, text: string) => void;
+  loadEarlierMessages: (chatId: string) => Promise<void>;
+  sendMessage: (chatId: string, text: string, existingClientMsgId?: string) => void;
+  retryMessage: (chatId: string, clientMsgId: string) => void;
   setTyping: (chatId: string, isTyping: boolean) => void;
   clearChatMessages: (chatId: string) => Promise<void>;
   markChatRead: (chatId: string) => void;
@@ -97,6 +115,33 @@ interface AppState {
 }
 
 const typingClearTimers = new Map<string, ReturnType<typeof setTimeout>>();
+const pendingMessageTimers = new Map<string, ReturnType<typeof setTimeout>>();
+
+function clearPendingMessageTimer(clientMsgId?: string) {
+  if (!clientMsgId) return;
+  const timer = pendingMessageTimers.get(clientMsgId);
+  if (timer) {
+    clearTimeout(timer);
+    pendingMessageTimers.delete(clientMsgId);
+  }
+}
+
+function resolveSyncedSettings(
+  user: UserProfile,
+  current: AppSettings
+): AppSettings {
+  const next: AppSettings = user.settings
+    ? {
+        appearance: user.settings.appearance,
+        readReceipts: user.settings.readReceipts,
+        messagePreviews: user.settings.messagePreviews,
+      }
+    : current;
+  cookies.set(COOKIE_KEYS.appearance, next.appearance);
+  cookies.set(COOKIE_KEYS.readReceipts, String(next.readReceipts));
+  cookies.set(COOKIE_KEYS.messagePreviews, String(next.messagePreviews));
+  return next;
+}
 
 function mergeMessageList(existing: Message[], incoming: Message): Message[] {
   const idx = existing.findIndex(
@@ -110,6 +155,12 @@ function mergeMessageList(existing: Message[], incoming: Message): Message[] {
     return next;
   }
   return [...existing, incoming];
+}
+
+function prependMessageList(existing: Message[], older: Message[]): Message[] {
+  const seenIds = new Set(existing.map((m) => m.id));
+  const uniqueOlder = older.filter((m) => !seenIds.has(m.id));
+  return [...uniqueOlder, ...existing];
 }
 
 export const useAppStore = create<AppState>((set, get) => ({
@@ -163,12 +214,13 @@ export const useAppStore = create<AppState>((set, get) => ({
       const { user } = await apiService.getMe(savedToken);
       cookies.set(COOKIE_KEYS.displayName, user.name);
       cookies.set(COOKIE_KEYS.username, user.username);
-      set({
+      set((state) => ({
         isAuthenticated: true,
         authHydrated: true,
         authToken: savedToken,
         profile: { ...CURRENT_USER, ...user },
-      });
+        settings: resolveSyncedSettings(user, state.settings),
+      }));
       socketService.connect(savedToken);
       void get().loadChatData();
     } catch (err) {
@@ -225,14 +277,15 @@ export const useAppStore = create<AppState>((set, get) => ({
       cookies.set(COOKIE_KEYS.authToken, token);
       cookies.set(COOKIE_KEYS.displayName, user.name);
       cookies.set(COOKIE_KEYS.username, user.username);
-      set({
+      set((state) => ({
         authLoading: false,
         isAuthenticated: true,
         authHydrated: true,
         authToken: token,
         demoOtpHint: null,
         profile: { ...CURRENT_USER, ...user },
-      });
+        settings: resolveSyncedSettings(user, state.settings),
+      }));
       socketService.connect(token);
       void get().loadChatData();
       return true;
@@ -298,6 +351,7 @@ export const useAppStore = create<AppState>((set, get) => ({
         registrationToken: null,
         authDraft: { ...state.authDraft, fullName, username },
         profile: { ...CURRENT_USER, ...user },
+        settings: resolveSyncedSettings(user, state.settings),
       }));
       socketService.connect(token);
       void get().loadChatData();
@@ -330,7 +384,12 @@ export const useAppStore = create<AppState>((set, get) => ({
       activeChatId: null,
       conversations: [],
       messagesByChat: {},
+      messageHasMoreByChat: {},
+      messageCursorByChat: {},
+      loadingMoreByChat: {},
       discoverContacts: [],
+      sessions: [],
+      blockedUsers: [],
     });
   },
 
@@ -343,13 +402,18 @@ export const useAppStore = create<AppState>((set, get) => ({
           name: patch.name,
           username: patch.username,
           bio: patch.bio,
+          avatar: patch.avatar,
         });
         cookies.set(COOKIE_KEYS.displayName, user.name);
         cookies.set(COOKIE_KEYS.username, user.username);
         set((state) => ({ profile: { ...state.profile, ...user } }));
-        return;
-      } catch {
-        // Fall through to local update if offline
+        return { ok: true };
+      } catch (err) {
+        return {
+          ok: false,
+          error:
+            err instanceof Error ? err.message : "Failed to update profile",
+        };
       }
     }
     set((state) => {
@@ -358,6 +422,95 @@ export const useAppStore = create<AppState>((set, get) => ({
       cookies.set(COOKIE_KEYS.username, nextProfile.username);
       return { profile: nextProfile };
     });
+    return { ok: true };
+  },
+
+  sessions: [],
+  blockedUsers: [],
+  loadSessions: async () => {
+    if (!get().isAuthenticated) return;
+    try {
+      const sessions = await apiService.fetchSessions();
+      set((state) => ({
+        sessions,
+        profile: { ...state.profile, activeSessionsCount: sessions.length },
+      }));
+    } catch {
+      // Ignore transient network errors
+    }
+  },
+  revokeSession: async (sessionId) => {
+    try {
+      await apiService.revokeSession(sessionId);
+      set((state) => {
+        const next = state.sessions.filter((s) => s.id !== sessionId);
+        return {
+          sessions: next,
+          profile: { ...state.profile, activeSessionsCount: next.length },
+        };
+      });
+      return true;
+    } catch {
+      return false;
+    }
+  },
+  revokeOtherSessions: async () => {
+    try {
+      await apiService.revokeOtherSessions();
+      await get().loadSessions();
+    } catch {
+      // Ignore transient errors
+    }
+  },
+  loadBlockedUsers: async () => {
+    if (!get().isAuthenticated) return;
+    try {
+      const blockedUsers = await apiService.fetchBlockedUsers();
+      set((state) => ({
+        blockedUsers,
+        profile: { ...state.profile, blockedCount: blockedUsers.length },
+      }));
+    } catch {
+      // Ignore transient errors
+    }
+  },
+  blockUser: async (userId) => {
+    try {
+      const res = await apiService.blockUser(userId);
+      set((state) => ({
+        profile: { ...state.profile, blockedCount: res.blockedCount },
+        conversations: state.conversations.map((c) =>
+          c.peerId === userId ? { ...c, isBlockedByMe: true } : c
+        ),
+        discoverContacts: state.discoverContacts.filter((c) => c.id !== userId),
+      }));
+      void get().loadBlockedUsers();
+      return { ok: true };
+    } catch (err) {
+      return {
+        ok: false,
+        error: err instanceof Error ? err.message : "Failed to block user",
+      };
+    }
+  },
+  unblockUser: async (userId) => {
+    try {
+      const res = await apiService.unblockUser(userId);
+      set((state) => ({
+        profile: { ...state.profile, blockedCount: res.blockedCount },
+        blockedUsers: state.blockedUsers.filter((u) => u.id !== userId),
+        conversations: state.conversations.map((c) =>
+          c.peerId === userId ? { ...c, isBlockedByMe: false } : c
+        ),
+      }));
+      void get().loadChatData();
+      return { ok: true };
+    } catch (err) {
+      return {
+        ok: false,
+        error: err instanceof Error ? err.message : "Failed to unblock user",
+      };
+    }
   },
 
   wsConnected: false,
@@ -366,6 +519,9 @@ export const useAppStore = create<AppState>((set, get) => ({
   setActiveChatId: (activeChatId) => set({ activeChatId }),
   conversations: [],
   messagesByChat: {},
+  messageHasMoreByChat: {},
+  messageCursorByChat: {},
+  loadingMoreByChat: {},
   discoverContacts: [],
 
   loadChatData: async () => {
@@ -385,19 +541,84 @@ export const useAppStore = create<AppState>((set, get) => ({
   loadConversationMessages: async (chatId) => {
     if (!get().isAuthenticated || !chatId) return;
     try {
-      const messages = await apiService.fetchMessages(chatId);
-      set((state) => ({
-        messagesByChat: {
-          ...state.messagesByChat,
-          [chatId]: messages,
-        },
-      }));
+      const page = await apiService.fetchMessages(chatId, { limit: 30 });
+      set((state) => {
+        const existingFailed = (state.messagesByChat[chatId] ?? []).filter(
+          (m) => m.status === "failed"
+        );
+        const serverIds = new Set(page.messages.map((m) => m.id));
+        const merged = [
+          ...page.messages,
+          ...existingFailed.filter((m) => !serverIds.has(m.id)),
+        ];
+        return {
+          messagesByChat: {
+            ...state.messagesByChat,
+            [chatId]: merged,
+          },
+          messageHasMoreByChat: {
+            ...state.messageHasMoreByChat,
+            [chatId]: page.hasMore,
+          },
+          messageCursorByChat: {
+            ...state.messageCursorByChat,
+            [chatId]: page.nextCursor,
+          },
+        };
+      });
     } catch {
       // Keep existing local messages on transient error
     }
   },
 
-  sendMessage: (chatId, text) => {
+  loadEarlierMessages: async (chatId) => {
+    const state = get();
+    if (
+      !state.isAuthenticated ||
+      !chatId ||
+      state.loadingMoreByChat[chatId] ||
+      !state.messageHasMoreByChat[chatId]
+    ) {
+      return;
+    }
+    const cursor = state.messageCursorByChat[chatId];
+    if (!cursor) return;
+
+    set((prev) => ({
+      loadingMoreByChat: { ...prev.loadingMoreByChat, [chatId]: true },
+    }));
+
+    try {
+      const page = await apiService.fetchMessages(chatId, {
+        before: cursor,
+        limit: 30,
+      });
+      set((prev) => ({
+        messagesByChat: {
+          ...prev.messagesByChat,
+          [chatId]: prependMessageList(
+            prev.messagesByChat[chatId] ?? [],
+            page.messages
+          ),
+        },
+        messageHasMoreByChat: {
+          ...prev.messageHasMoreByChat,
+          [chatId]: page.hasMore,
+        },
+        messageCursorByChat: {
+          ...prev.messageCursorByChat,
+          [chatId]: page.nextCursor,
+        },
+        loadingMoreByChat: { ...prev.loadingMoreByChat, [chatId]: false },
+      }));
+    } catch {
+      set((prev) => ({
+        loadingMoreByChat: { ...prev.loadingMoreByChat, [chatId]: false },
+      }));
+    }
+  },
+
+  sendMessage: (chatId, text, existingClientMsgId) => {
     const trimmed = text.trim();
     if (!trimmed) return;
 
@@ -406,9 +627,9 @@ export const useAppStore = create<AppState>((set, get) => ({
       hour: "2-digit",
       minute: "2-digit",
     });
-    const clientMsgId = `c-${Date.now()}-${Math.random()
-      .toString(36)
-      .slice(2, 7)}`;
+    const clientMsgId =
+      existingClientMsgId ||
+      `c-${Date.now()}-${Math.random().toString(36).slice(2, 7)}`;
 
     const optimisticMsg: Message = {
       id: clientMsgId,
@@ -418,7 +639,7 @@ export const useAppStore = create<AppState>((set, get) => ({
       text: trimmed,
       timestamp: timeStr,
       isOwn: true,
-      status: "sent",
+      status: "sending",
     };
 
     set((state) => {
@@ -431,6 +652,7 @@ export const useAppStore = create<AppState>((set, get) => ({
               lastMessage: trimmed,
               timestamp: timeStr,
               unread: false,
+              unreadCount: 0,
             },
             ...state.conversations.filter((c) => c.id !== chatId),
           ]
@@ -439,31 +661,71 @@ export const useAppStore = create<AppState>((set, get) => ({
       return {
         messagesByChat: {
           ...state.messagesByChat,
-          [chatId]: [...existing, optimisticMsg],
+          [chatId]: mergeMessageList(existing, optimisticMsg),
         },
         conversations: updatedConvs,
       };
     });
 
+    const markFailed = (errorMessage: string) => {
+      clearPendingMessageTimer(clientMsgId);
+      set((state) => ({
+        messagesByChat: {
+          ...state.messagesByChat,
+          [chatId]: (state.messagesByChat[chatId] ?? []).map((m) =>
+            m.clientMsgId === clientMsgId || m.id === clientMsgId
+              ? { ...m, status: "failed", errorMessage }
+              : m
+          ),
+        },
+      }));
+    };
+
     const sentOverWs = socketService.sendMessage(chatId, trimmed, clientMsgId);
-    if (!sentOverWs) {
-      void apiService
-        .sendMessageHttp(chatId, trimmed, clientMsgId)
-        .then((saved) => {
-          set((state) => ({
-            messagesByChat: {
-              ...state.messagesByChat,
-              [chatId]: mergeMessageList(
-                state.messagesByChat[chatId] ?? [],
-                saved
-              ),
-            },
-          }));
-        })
-        .catch(() => {
-          // Leave optimistic item if request failed
-        });
+    if (sentOverWs) {
+      clearPendingMessageTimer(clientMsgId);
+      pendingMessageTimers.set(
+        clientMsgId,
+        setTimeout(() => {
+          pendingMessageTimers.delete(clientMsgId);
+          const current = (get().messagesByChat[chatId] ?? []).find(
+            (m) => m.clientMsgId === clientMsgId || m.id === clientMsgId
+          );
+          if (current && current.status === "sending") {
+            markFailed("Delivery timed out. Tap to retry.");
+          }
+        }, 8000)
+      );
+      return;
     }
+
+    void apiService
+      .sendMessageHttp(chatId, trimmed, clientMsgId)
+      .then((saved) => {
+        clearPendingMessageTimer(clientMsgId);
+        set((state) => ({
+          messagesByChat: {
+            ...state.messagesByChat,
+            [chatId]: mergeMessageList(
+              state.messagesByChat[chatId] ?? [],
+              saved
+            ),
+          },
+        }));
+      })
+      .catch((err) => {
+        markFailed(
+          err instanceof Error ? err.message : "Failed to send. Tap to retry."
+        );
+      });
+  },
+
+  retryMessage: (chatId, clientMsgId) => {
+    const target = (get().messagesByChat[chatId] ?? []).find(
+      (m) => m.clientMsgId === clientMsgId || m.id === clientMsgId
+    );
+    if (!target) return;
+    get().sendMessage(chatId, target.text, target.clientMsgId || target.id);
   },
 
   setTyping: (chatId, isTyping) => {
@@ -476,6 +738,14 @@ export const useAppStore = create<AppState>((set, get) => ({
         ...state.messagesByChat,
         [chatId]: [],
       },
+      messageHasMoreByChat: {
+        ...state.messageHasMoreByChat,
+        [chatId]: false,
+      },
+      messageCursorByChat: {
+        ...state.messageCursorByChat,
+        [chatId]: null,
+      },
       conversations: state.conversations.map((conv) =>
         conv.id === chatId
           ? {
@@ -483,6 +753,7 @@ export const useAppStore = create<AppState>((set, get) => ({
               lastMessage: "No messages yet",
               timestamp: "Now",
               unread: false,
+              unreadCount: 0,
             }
           : conv
       ),
@@ -498,7 +769,7 @@ export const useAppStore = create<AppState>((set, get) => ({
     const sendReceipt = get().settings.readReceipts;
     set((state) => ({
       conversations: state.conversations.map((conv) =>
-        conv.id === chatId ? { ...conv, unread: false } : conv
+        conv.id === chatId ? { ...conv, unread: false, unreadCount: 0 } : conv
       ),
     }));
     const sentWs = socketService.sendMarkRead(chatId, sendReceipt);
@@ -553,33 +824,40 @@ export const useAppStore = create<AppState>((set, get) => ({
   },
 
   settings: INITIAL_SETTINGS,
-  toggleReadReceipts: () =>
-    set((state) => {
-      const nextVal = !state.settings.readReceipts;
-      cookies.set(COOKIE_KEYS.readReceipts, String(nextVal));
-      return {
-        settings: {
-          ...state.settings,
-          readReceipts: nextVal,
-        },
-      };
-    }),
-  toggleMessagePreviews: () =>
-    set((state) => {
-      const nextVal = !state.settings.messagePreviews;
-      cookies.set(COOKIE_KEYS.messagePreviews, String(nextVal));
-      return {
-        settings: {
-          ...state.settings,
-          messagePreviews: nextVal,
-        },
-      };
-    }),
+  toggleReadReceipts: () => {
+    const nextVal = !get().settings.readReceipts;
+    cookies.set(COOKIE_KEYS.readReceipts, String(nextVal));
+    set((state) => ({
+      settings: {
+        ...state.settings,
+        readReceipts: nextVal,
+      },
+    }));
+    if (get().isAuthenticated) {
+      void apiService.updateMe({ readReceipts: nextVal }).catch(() => {});
+    }
+  },
+  toggleMessagePreviews: () => {
+    const nextVal = !get().settings.messagePreviews;
+    cookies.set(COOKIE_KEYS.messagePreviews, String(nextVal));
+    set((state) => ({
+      settings: {
+        ...state.settings,
+        messagePreviews: nextVal,
+      },
+    }));
+    if (get().isAuthenticated) {
+      void apiService.updateMe({ messagePreviews: nextVal }).catch(() => {});
+    }
+  },
   setAppearance: (appearance) => {
     cookies.set(COOKIE_KEYS.appearance, appearance);
     set((state) => ({
       settings: { ...state.settings, appearance },
     }));
+    if (get().isAuthenticated) {
+      void apiService.updateMe({ appearance }).catch(() => {});
+    }
   },
 
   cookieConsent: null,
@@ -727,6 +1005,7 @@ socketService.onEvent((event: SocketEvent) => {
 
   if (event.type === "message") {
     const { conversationId, message } = event;
+    clearPendingMessageTimer(message.clientMsgId);
     const isViewingThisChat = state.activeChatId === conversationId;
     const hasConversation = state.conversations.some(
       (c) => c.id === conversationId
@@ -739,13 +1018,19 @@ socketService.onEvent((event: SocketEvent) => {
       const targetConv = prev.conversations.find(
         (c) => c.id === conversationId
       );
+      const nextUnread = !message.isOwn && !isViewingThisChat;
+      const nextUnreadCount = nextUnread
+        ? (targetConv?.unreadCount ?? 0) + 1
+        : 0;
+
       const updatedConvs = targetConv
         ? [
             {
               ...targetConv,
               lastMessage: message.text,
               timestamp: message.timestamp,
-              unread: !message.isOwn && !isViewingThisChat,
+              unread: nextUnread,
+              unreadCount: nextUnreadCount,
               isTyping: message.isOwn ? targetConv.isTyping : false,
             },
             ...prev.conversations.filter((c) => c.id !== conversationId),
@@ -770,6 +1055,30 @@ socketService.onEvent((event: SocketEvent) => {
     return;
   }
 
+  if (event.type === "deliveryReceipt") {
+    const { conversationId, recipientId, messageIds } = event;
+    if (recipientId === state.profile.id) return;
+    const idSet = new Set(messageIds);
+
+    useAppStore.setState((prev) => {
+      const msgs = prev.messagesByChat[conversationId];
+      if (!msgs) return {};
+      return {
+        messagesByChat: {
+          ...prev.messagesByChat,
+          [conversationId]: msgs.map((m) =>
+            m.isOwn &&
+            m.status !== "read" &&
+            (idSet.size === 0 || idSet.has(m.id))
+              ? { ...m, status: "delivered" }
+              : m
+          ),
+        },
+      };
+    });
+    return;
+  }
+
   if (event.type === "readReceipt") {
     const { conversationId, readerId, messageIds } = event;
     if (readerId === state.profile.id) return;
@@ -784,6 +1093,25 @@ socketService.onEvent((event: SocketEvent) => {
           [conversationId]: msgs.map((m) =>
             m.isOwn && (idSet.size === 0 || idSet.has(m.id))
               ? { ...m, status: "read" }
+              : m
+          ),
+        },
+      };
+    });
+    return;
+  }
+
+  if (event.type === "error" && event.conversationId && event.clientMsgId) {
+    clearPendingMessageTimer(event.clientMsgId);
+    useAppStore.setState((prev) => {
+      const msgs = prev.messagesByChat[event.conversationId!];
+      if (!msgs) return {};
+      return {
+        messagesByChat: {
+          ...prev.messagesByChat,
+          [event.conversationId!]: msgs.map((m) =>
+            m.clientMsgId === event.clientMsgId || m.id === event.clientMsgId
+              ? { ...m, status: "failed", errorMessage: event.message }
               : m
           ),
         },

@@ -14,7 +14,18 @@ export type SocketEvent =
       readerId: string;
       messageIds: string[];
     }
-  | { type: "error"; message: string };
+  | {
+      type: "deliveryReceipt";
+      conversationId: string;
+      recipientId: string;
+      messageIds: string[];
+    }
+  | {
+      type: "error";
+      message: string;
+      conversationId?: string;
+      clientMsgId?: string;
+    };
 
 type SocketListener = (event: SocketEvent) => void;
 

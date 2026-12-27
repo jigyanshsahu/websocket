@@ -1,4 +1,4 @@
-export type MessageStatus = "sent" | "delivered" | "read";
+export type MessageStatus = "sending" | "sent" | "delivered" | "read" | "failed";
 
 export interface Message {
   id: string;
@@ -10,6 +10,7 @@ export interface Message {
   createdAt?: string;
   isOwn: boolean;
   status?: MessageStatus;
+  errorMessage?: string;
 }
 
 export interface Conversation {
@@ -21,10 +22,13 @@ export interface Conversation {
   lastMessage: string;
   timestamp: string;
   unread: boolean;
+  unreadCount?: number;
   unreadAccent?: "secondary" | "tertiary";
   online: boolean;
   lastSeen?: string;
   isTyping?: boolean;
+  isBlockedByMe?: boolean;
+  isBlockedByPeer?: boolean;
 }
 
 export interface DiscoverContact {
@@ -37,6 +41,12 @@ export interface DiscoverContact {
   online?: boolean;
 }
 
+export interface UserSettingsPayload {
+  appearance: AppearanceMode;
+  readReceipts: boolean;
+  messagePreviews: boolean;
+}
+
 export interface UserProfile {
   id: string;
   phone?: string;
@@ -44,9 +54,32 @@ export interface UserProfile {
   username: string;
   bio: string;
   avatar: string;
-  verifiedDevices: number;
-  passcodeLabel: string;
   blockedCount: number;
+  activeSessionsCount: number;
+  settings?: UserSettingsPayload;
+}
+
+export interface UserSession {
+  id: string;
+  deviceLabel: string;
+  userAgent: string;
+  createdAt: string;
+  lastSeenAt: string;
+  isCurrent: boolean;
+}
+
+export interface BlockedUser {
+  id: string;
+  name: string;
+  username: string;
+  avatar: string;
+  blockedAt: string;
+}
+
+export interface MessagesPageResponse {
+  messages: Message[];
+  hasMore: boolean;
+  nextCursor: string | null;
 }
 
 export interface RequestOtpResponse {
@@ -85,7 +118,4 @@ export interface AppSettings {
   readReceipts: boolean;
   messagePreviews: boolean;
   appearance: AppearanceMode;
-  blockedUsersCount: number;
-  activeDevicesCount: number;
-  e2eeVerified: boolean;
 }

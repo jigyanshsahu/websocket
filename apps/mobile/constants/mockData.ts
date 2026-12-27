@@ -28,11 +28,9 @@ export const CURRENT_USER: UserProfile = {
   name: "Clara Vance",
   username: "claravance",
   bio: "Bookbinder & typographer. Quietly reading in Lisbon.",
-  avatar:
-    "https://lh3.googleusercontent.com/aida-public/AB6AXuDkUUfb01sGj_UIKREzpZo-vL2bNbBEXRpPzfnx6Wb8XR0eft-1yUwVlycmjJ9LzZY61VbUjrtGM43SCMKFs84nH9Jz5A5Bnm2ACKuyJ2QJBHkrlrZ4jjX84IVt8dDaTaQChUWuQCzvzQxPxWYN0wYBwx5uLsygZmyMvQ-Rk8CKl_EoD_9_-AJww7AViA997_TPjIV3kKrJ9Ux3qMH7TzvK5etk1uiE6Yrt-tfAxegm",
-  verifiedDevices: 2,
-  passcodeLabel: "Face ID & 6-digit PIN",
+  avatar: "",
   blockedCount: 0,
+  activeSessionsCount: 1,
 };
 
 export const INITIAL_CONVERSATIONS: Conversation[] = [
@@ -246,9 +244,6 @@ export const INITIAL_DISCOVER_CONTACTS: DiscoverContact[] = [
 
 export const INITIAL_SETTINGS: AppSettings = {
   readReceipts: true,
-  messagePreviews: false,
+  messagePreviews: true,
   appearance: "light",
-  blockedUsersCount: 3,
-  activeDevicesCount: 2,
-  e2eeVerified: true,
 };

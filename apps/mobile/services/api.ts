@@ -1,12 +1,16 @@
 import { Platform } from "react-native";
 import {
+  AppearanceMode,
   AuthResponse,
+  BlockedUser,
   Conversation,
   DiscoverContact,
   Message,
+  MessagesPageResponse,
   RequestOtpResponse,
   UsernameCheckResponse,
   UserProfile,
+  UserSession,
   VerifyRegisterOtpResponse,
 } from "../types";
 import { COOKIE_KEYS, cookies } from "./cookies";
@@ -169,7 +173,15 @@ export const apiService = {
     });
   },
 
-  updateMe(patch: { name?: string; username?: string; bio?: string }) {
+  updateMe(patch: {
+    name?: string;
+    username?: string;
+    bio?: string;
+    avatar?: string;
+    appearance?: AppearanceMode;
+    readReceipts?: boolean;
+    messagePreviews?: boolean;
+  }) {
     return apiFetch<{ user: UserProfile }>("/api/auth/me", {
       method: "PATCH",
       body: JSON.stringify(patch),
@@ -180,6 +192,48 @@ export const apiService = {
     return apiFetch<{ ok: boolean }>("/api/auth/logout", {
       method: "POST",
     });
+  },
+
+  async fetchSessions(): Promise<UserSession[]> {
+    const res = await apiFetch<{ sessions: UserSession[] }>(
+      "/api/auth/sessions"
+    );
+    return res.sessions;
+  },
+
+  revokeSession(sessionId: string) {
+    return apiFetch<{ ok: boolean }>(
+      `/api/auth/sessions/${encodeURIComponent(sessionId)}`,
+      { method: "DELETE" }
+    );
+  },
+
+  revokeOtherSessions() {
+    return apiFetch<{ ok: boolean; revokedCount: number }>(
+      "/api/auth/sessions/revoke-others",
+      { method: "POST" }
+    );
+  },
+
+  async fetchBlockedUsers(): Promise<BlockedUser[]> {
+    const res = await apiFetch<{ blockedUsers: BlockedUser[] }>(
+      "/api/users/blocked"
+    );
+    return res.blockedUsers;
+  },
+
+  blockUser(userId: string) {
+    return apiFetch<{ blocked: boolean; blockedCount: number }>(
+      `/api/users/${encodeURIComponent(userId)}/block`,
+      { method: "POST" }
+    );
+  },
+
+  unblockUser(userId: string) {
+    return apiFetch<{ blocked: boolean; blockedCount: number }>(
+      `/api/users/${encodeURIComponent(userId)}/block`,
+      { method: "DELETE" }
+    );
   },
 
   async fetchConversations(): Promise<Conversation[]> {
@@ -215,11 +269,17 @@ export const apiService = {
     return res.conversation;
   },
 
-  async fetchMessages(conversationId: string): Promise<Message[]> {
-    const res = await apiFetch<{ messages: Message[] }>(
-      `/api/conversations/${encodeURIComponent(conversationId)}/messages`
+  async fetchMessages(
+    conversationId: string,
+    opts?: { before?: string | null; limit?: number }
+  ): Promise<MessagesPageResponse> {
+    const params = new URLSearchParams();
+    if (opts?.before) params.set("before", opts.before);
+    if (opts?.limit) params.set("limit", String(opts.limit));
+    const qs = params.toString() ? `?${params.toString()}` : "";
+    return apiFetch<MessagesPageResponse>(
+      `/api/conversations/${encodeURIComponent(conversationId)}/messages${qs}`
     );
-    return res.messages;
   },
 
   async sendMessageHttp(
