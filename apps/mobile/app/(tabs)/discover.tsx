@@ -1,4 +1,4 @@
-import React, { ComponentRef, useMemo, useRef, useState } from "react";
+import React, { ComponentRef, useCallback, useMemo, useRef, useState } from "react";
 import {
   FlatList,
   Pressable,
@@ -8,7 +8,7 @@ import {
   View,
 } from "react-native";
 import { MaterialIcons } from "@expo/vector-icons";
-import { useRouter } from "expo-router";
+import { useFocusEffect, useRouter } from "expo-router";
 import { SafeAreaView } from "react-native-safe-area-context";
 import { ContactCard } from "../../components/ContactCard";
 import { InkBadge } from "../../components/InkBadge";
@@ -26,6 +26,13 @@ export default function DiscoverScreen() {
   const toggleAddContact = useAppStore((s) => s.toggleAddContact);
   const ensureConversationForContact = useAppStore(
     (s) => s.ensureConversationForContact
+  );
+  const loadChatData = useAppStore((s) => s.loadChatData);
+
+  useFocusEffect(
+    useCallback(() => {
+      void loadChatData();
+    }, [loadChatData])
   );
 
   const [query, setQuery] = useState("");
@@ -51,13 +58,17 @@ export default function DiscoverScreen() {
     toastTimer.current = setTimeout(() => setShowQrToast(false), 2200);
   };
 
-  const handleContactAction = (contact: DiscoverContact) => {
+  const handleContactAction = async (contact: DiscoverContact) => {
     if (!contact.added) {
-      toggleAddContact(contact.id);
+      await toggleAddContact(contact.id);
       return;
     }
-    const chatId = ensureConversationForContact(contact);
-    router.push(`/chat/${chatId}`);
+    try {
+      const chatId = await ensureConversationForContact(contact);
+      router.push(`/chat/${chatId}`);
+    } catch {
+      // Ignore errors if offline
+    }
   };
 
   return (

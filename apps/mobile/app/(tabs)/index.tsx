@@ -1,4 +1,4 @@
-import React, { ComponentRef, useMemo, useRef, useState } from "react";
+import React, { ComponentRef, useCallback, useMemo, useRef, useState } from "react";
 import {
   FlatList,
   Pressable,
@@ -8,7 +8,7 @@ import {
   View,
 } from "react-native";
 import { MaterialIcons } from "@expo/vector-icons";
-import { useRouter } from "expo-router";
+import { useFocusEffect, useRouter } from "expo-router";
 import { SafeAreaView } from "react-native-safe-area-context";
 import { Avatar } from "../../components/Avatar";
 import { ConversationRow } from "../../components/ConversationRow";
@@ -28,6 +28,13 @@ export default function ConversationsScreen() {
     (s) => s.ensureConversationForContact
   );
   const markChatRead = useAppStore((s) => s.markChatRead);
+  const loadChatData = useAppStore((s) => s.loadChatData);
+
+  useFocusEffect(
+    useCallback(() => {
+      void loadChatData();
+    }, [loadChatData])
+  );
 
   const [query, setQuery] = useState("");
   const [searchFocused, setSearchFocused] = useState(false);
@@ -158,12 +165,14 @@ export default function ConversationsScreen() {
               ]}
             >
               <Text style={[styles.emptyTitle, { color: colors.onSurface }]}>
-                No matches found
+                {isSearching ? "No matches found" : "No conversations yet"}
               </Text>
               <Text
                 style={[styles.emptySub, { color: colors.onSurfaceVariant }]}
               >
-                Try another name, @username, or keyword.
+                {isSearching
+                  ? "Try another name, @username, or keyword."
+                  : "Tap + or visit Discover to start chatting."}
               </Text>
             </View>
           }
@@ -198,10 +207,14 @@ export default function ConversationsScreen() {
           {discoverContacts.map((contact) => (
             <Pressable
               key={contact.id}
-              onPress={() => {
-                const chatId = ensureConversationForContact(contact);
-                setComposeOpen(false);
-                router.push(`/chat/${chatId}`);
+              onPress={async () => {
+                try {
+                  const chatId = await ensureConversationForContact(contact);
+                  setComposeOpen(false);
+                  router.push(`/chat/${chatId}`);
+                } catch {
+                  // Ignore errors if offline
+                }
               }}
               style={({ pressed }) => [
                 styles.composeItem,

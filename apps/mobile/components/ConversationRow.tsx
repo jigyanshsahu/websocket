@@ -86,17 +86,20 @@ export function ConversationRow({
             style={[
               styles.preview,
               {
-                color: conversation.unread
+                color: conversation.isTyping
+                  ? colors.primary
+                  : conversation.unread
                   ? colors.onSurface
                   : colors.onSurfaceVariant,
-                fontFamily: conversation.unread
-                  ? FontFamilies.bodySemi
-                  : FontFamilies.body,
+                fontFamily:
+                  conversation.isTyping || conversation.unread
+                    ? FontFamilies.bodySemi
+                    : FontFamilies.body,
               },
             ]}
             numberOfLines={1}
           >
-            {conversation.lastMessage}
+            {conversation.isTyping ? "Typing..." : conversation.lastMessage}
           </Text>
 
           {conversation.unread ? (

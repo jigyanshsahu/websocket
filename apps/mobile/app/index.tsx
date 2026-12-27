@@ -1,5 +1,6 @@
 import React, { ComponentRef, useEffect, useRef, useState } from "react";
 import {
+  ActivityIndicator,
   Animated,
   Easing,
   NativeScrollEvent,
@@ -13,11 +14,12 @@ import {
   View,
 } from "react-native";
 import { MaterialIcons } from "@expo/vector-icons";
-import { useRouter } from "expo-router";
+import { Redirect, useRouter } from "expo-router";
 import { SafeAreaView } from "react-native-safe-area-context";
 import { Avatar } from "../components/Avatar";
 import { InkBadge } from "../components/InkBadge";
 import { InkButton } from "../components/InkButton";
+import { KryptLogo } from "../components/KryptLogo";
 import { ONBOARDING_AVATARS } from "../constants/mockData";
 import { FontFamilies, inkShadow, Radii } from "../constants/theme";
 import { useAppStore, useThemeColors } from "../store/useAppStore";
@@ -56,6 +58,8 @@ export default function OnboardingLandingScreen() {
 
   const activeSlide = useAppStore((s) => s.onboardingSlide);
   const setActiveSlide = useAppStore((s) => s.setOnboardingSlide);
+  const isAuthenticated = useAppStore((s) => s.isAuthenticated);
+  const authHydrated = useAppStore((s) => s.authHydrated);
   const scrollRef = useRef<ComponentRef<typeof ScrollView>>(null);
   const [selectedEmoji, setSelectedEmoji] = useState<string | null>(null);
 
@@ -146,6 +150,29 @@ export default function OnboardingLandingScreen() {
     router.push("/(auth)/register-step-1");
   };
 
+  if (!authHydrated) {
+    return (
+      <SafeAreaView
+        style={[
+          styles.safe,
+          {
+            backgroundColor: colors.background,
+            alignItems: "center",
+            justifyContent: "center",
+            gap: 16,
+          },
+        ]}
+      >
+        <KryptLogo size={68} inked />
+        <ActivityIndicator size="large" color={colors.primary} />
+      </SafeAreaView>
+    );
+  }
+
+  if (isAuthenticated) {
+    return <Redirect href="/(tabs)" />;
+  }
+
   return (
     <SafeAreaView
       style={[styles.safe, { backgroundColor: colors.secondaryFixed }]}
@@ -158,19 +185,7 @@ export default function OnboardingLandingScreen() {
           {/* Top Header */}
           <View style={styles.header}>
             <View style={styles.brandRow}>
-              <View
-                style={[
-                  styles.brandIcon,
-                  { backgroundColor: colors.primaryContainer },
-                  inkShadow("sm", colors.ink),
-                ]}
-              >
-                <MaterialIcons
-                  name="chat-bubble"
-                  size={18}
-                  color={colors.onPrimary}
-                />
-              </View>
+              <KryptLogo size={38} inked />
               <Text style={[styles.brandName, { color: colors.onSurface }]}>
                 KRYPT
               </Text>
@@ -701,13 +716,6 @@ const styles = StyleSheet.create({
     flexDirection: "row",
     alignItems: "center",
     gap: 10,
-  },
-  brandIcon: {
-    width: 36,
-    height: 36,
-    borderRadius: 12,
-    alignItems: "center",
-    justifyContent: "center",
   },
   brandName: {
     fontFamily: FontFamilies.display,

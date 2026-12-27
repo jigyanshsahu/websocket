@@ -1,29 +1,185 @@
-// Placeholder WebSocket service layer — ready to connect to the backend WS server later.
-// No live socket connections are established while operating in mock UI mode.
+import { Message, UserProfile } from "../types";
+import { resolveWsUrl } from "./api";
+import { COOKIE_KEYS, cookies } from "./cookies";
 
-type MessageListener = (payload: { senderId: string; message: string }) => void;
+export type SocketEvent =
+  | { type: "connectionChange"; connected: boolean }
+  | { type: "authenticated"; user: UserProfile; onlineUserIds: string[] }
+  | { type: "message"; conversationId: string; message: Message }
+  | { type: "typing"; conversationId: string; userId: string; isTyping: boolean }
+  | { type: "presence"; userId: string; online: boolean; lastSeen?: string }
+  | {
+      type: "readReceipt";
+      conversationId: string;
+      readerId: string;
+      messageIds: string[];
+    }
+  | { type: "error"; message: string };
+
+type SocketListener = (event: SocketEvent) => void;
 
 class SocketService {
+  private ws: WebSocket | null = null;
   private connected = false;
-  private listeners = new Set<MessageListener>();
+  private shouldReconnect = false;
+  private reconnectAttempts = 0;
+  private reconnectTimer: ReturnType<typeof setTimeout> | null = null;
+  private tokenOverride: string | null | undefined = undefined;
+  private listeners = new Set<SocketListener>();
 
-  connect(_url?: string) {
-    this.connected = false;
+  private emit(event: SocketEvent) {
+    this.listeners.forEach((listener) => {
+      try {
+        listener(event);
+      } catch {
+        // Isolate subscriber errors
+      }
+    });
+  }
+
+  private clearReconnectTimer() {
+    if (this.reconnectTimer) {
+      clearTimeout(this.reconnectTimer);
+      this.reconnectTimer = null;
+    }
+  }
+
+  connect(token?: string | null) {
+    this.tokenOverride = token;
+    this.shouldReconnect = true;
+    this.clearReconnectTimer();
+
+    if (
+      this.ws &&
+      (this.ws.readyState === WebSocket.OPEN ||
+        this.ws.readyState === WebSocket.CONNECTING)
+    ) {
+      return;
+    }
+
+    const activeToken =
+      this.tokenOverride ?? cookies.get(COOKIE_KEYS.authToken);
+    const url = resolveWsUrl(activeToken);
+
+    try {
+      const socket = new WebSocket(url);
+      this.ws = socket;
+
+      socket.onopen = () => {
+        if (this.ws !== socket) return;
+        this.connected = true;
+        this.reconnectAttempts = 0;
+        this.emit({ type: "connectionChange", connected: true });
+      };
+
+      socket.onmessage = (evt) => {
+        if (this.ws !== socket) return;
+        try {
+          const data = JSON.parse(String(evt.data));
+          if (data && typeof data.type === "string") {
+            this.emit(data as SocketEvent);
+          }
+        } catch {
+          // Ignore malformed frame
+        }
+      };
+
+      socket.onerror = () => {
+        // Close handler manages state and reconnect
+      };
+
+      socket.onclose = () => {
+        if (this.ws !== socket) return;
+        this.ws = null;
+        if (this.connected) {
+          this.connected = false;
+          this.emit({ type: "connectionChange", connected: false });
+        }
+        if (this.shouldReconnect) {
+          const delay = Math.min(1000 * 2 ** this.reconnectAttempts, 10000);
+          this.reconnectAttempts += 1;
+          this.clearReconnectTimer();
+          this.reconnectTimer = setTimeout(() => {
+            if (this.shouldReconnect) {
+              this.connect(this.tokenOverride);
+            }
+          }, delay);
+        }
+      };
+    } catch {
+      this.connected = false;
+    }
   }
 
   disconnect() {
-    this.connected = false;
+    this.shouldReconnect = false;
+    this.reconnectAttempts = 0;
+    this.clearReconnectTimer();
+    if (this.ws) {
+      const existing = this.ws;
+      this.ws = null;
+      try {
+        existing.close();
+      } catch {
+        // Ignore close errors
+      }
+    }
+    if (this.connected) {
+      this.connected = false;
+      this.emit({ type: "connectionChange", connected: false });
+    }
   }
 
   isConnected() {
-    return this.connected;
+    return (
+      this.connected &&
+      this.ws !== null &&
+      this.ws.readyState === WebSocket.OPEN
+    );
   }
 
-  sendPrivateMessage(_targetId: string, _message: string) {
-    // Stubbed for UI-only mode
+  private sendJson(payload: Record<string, unknown>): boolean {
+    if (!this.ws || this.ws.readyState !== WebSocket.OPEN) {
+      return false;
+    }
+    try {
+      this.ws.send(JSON.stringify(payload));
+      return true;
+    } catch {
+      return false;
+    }
   }
 
-  onMessage(listener: MessageListener) {
+  sendMessage(
+    conversationId: string,
+    text: string,
+    clientMsgId?: string
+  ): boolean {
+    return this.sendJson({
+      type: "sendMessage",
+      conversationId,
+      text,
+      clientMsgId,
+    });
+  }
+
+  sendTyping(conversationId: string, isTyping: boolean) {
+    this.sendJson({
+      type: "typing",
+      conversationId,
+      isTyping,
+    });
+  }
+
+  sendMarkRead(conversationId: string, sendReadReceipt: boolean): boolean {
+    return this.sendJson({
+      type: "markRead",
+      conversationId,
+      sendReadReceipt,
+    });
+  }
+
+  onEvent(listener: SocketListener) {
     this.listeners.add(listener);
     return () => {
       this.listeners.delete(listener);

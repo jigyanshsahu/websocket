@@ -1,4 +1,4 @@
-import React, { useMemo, useRef, useState } from "react";
+import React, { useEffect, useMemo, useRef, useState } from "react";
 import {
   FlatList,
   KeyboardAvoidingView,
@@ -36,20 +36,27 @@ export default function IndividualChatScreen() {
   const conversations = useAppStore((s) => s.conversations);
   const messagesByChat = useAppStore((s) => s.messagesByChat);
   const sendMessage = useAppStore((s) => s.sendMessage);
+  const setTyping = useAppStore((s) => s.setTyping);
   const clearChatMessages = useAppStore((s) => s.clearChatMessages);
+  const loadConversationMessages = useAppStore(
+    (s) => s.loadConversationMessages
+  );
+  const loadChatData = useAppStore((s) => s.loadChatData);
+  const markChatRead = useAppStore((s) => s.markChatRead);
+  const setActiveChatId = useAppStore((s) => s.setActiveChatId);
 
   const conversation = useMemo(
     () =>
       conversations.find((c) => c.id === chatId) ?? {
         id: chatId,
-        name: "Elena Vance",
-        username: "@elena.v",
+        name: "Conversation",
+        username: "",
         avatar: "",
         lastMessage: "",
         timestamp: "Now",
         unread: false,
-        online: true,
-        isTyping: true,
+        online: false,
+        isTyping: false,
       },
     [conversations, chatId]
   );
@@ -60,10 +67,53 @@ export default function IndividualChatScreen() {
   const [detailsOpen, setDetailsOpen] = useState(false);
   const [recording, setRecording] = useState(false);
   const listRef = useRef<FlatList>(null);
+  const typingTimeoutRef = useRef<ReturnType<typeof setTimeout> | null>(null);
+  const lastTypingSentRef = useRef(0);
+
+  useEffect(() => {
+    setActiveChatId(chatId);
+    void loadConversationMessages(chatId);
+    markChatRead(chatId);
+    if (!conversations.some((c) => c.id === chatId)) {
+      void loadChatData();
+    }
+
+    return () => {
+      if (typingTimeoutRef.current) {
+        clearTimeout(typingTimeoutRef.current);
+      }
+      setTyping(chatId, false);
+      setActiveChatId(null);
+    };
+  }, [chatId]);
 
   const hasText = draft.trim().length > 0;
 
+  const handleDraftChange = (text: string) => {
+    setDraft(text);
+    const nonEmpty = text.trim().length > 0;
+    const now = Date.now();
+    if (nonEmpty) {
+      if (now - lastTypingSentRef.current > 1200) {
+        setTyping(chatId, true);
+        lastTypingSentRef.current = now;
+      }
+      if (typingTimeoutRef.current) clearTimeout(typingTimeoutRef.current);
+      typingTimeoutRef.current = setTimeout(() => {
+        setTyping(chatId, false);
+        lastTypingSentRef.current = 0;
+      }, 1800);
+    } else {
+      if (typingTimeoutRef.current) clearTimeout(typingTimeoutRef.current);
+      setTyping(chatId, false);
+      lastTypingSentRef.current = 0;
+    }
+  };
+
   const sendText = (text: string) => {
+    if (typingTimeoutRef.current) clearTimeout(typingTimeoutRef.current);
+    setTyping(chatId, false);
+    lastTypingSentRef.current = 0;
     sendMessage(chatId, text);
     setTimeout(() => {
       listRef.current?.scrollToEnd({ animated: true });
@@ -334,7 +384,7 @@ export default function IndividualChatScreen() {
             >
               <TextInput
                 value={draft}
-                onChangeText={setDraft}
+                onChangeText={handleDraftChange}
                 onSubmitEditing={handleActionPress}
                 returnKeyType="send"
                 placeholder={
@@ -410,7 +460,7 @@ export default function IndividualChatScreen() {
           variant="softPink"
           size="md"
           onPress={() => {
-            clearChatMessages(chatId);
+            void clearChatMessages(chatId);
             setDetailsOpen(false);
           }}
           fullWidth

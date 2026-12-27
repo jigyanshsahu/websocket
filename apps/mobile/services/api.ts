@@ -1,13 +1,9 @@
 import { Platform } from "react-native";
 import {
-  CURRENT_USER,
-  INITIAL_CONVERSATIONS,
-  INITIAL_DISCOVER_CONTACTS,
-} from "../constants/mockData";
-import {
   AuthResponse,
   Conversation,
   DiscoverContact,
+  Message,
   RequestOtpResponse,
   UsernameCheckResponse,
   UserProfile,
@@ -34,6 +30,32 @@ function resolveApiBaseUrl(): string {
   return "http://localhost:3000";
 }
 
+export function resolveWsUrl(token?: string | null): string {
+  const envWs = process.env.EXPO_PUBLIC_WS_URL;
+  let base: string;
+
+  if (envWs) {
+    base = envWs.replace(/\/$/, "");
+  } else if (Platform.OS === "web" && typeof window !== "undefined") {
+    const wsProto = window.location.protocol === "https:" ? "wss:" : "ws:";
+    if (!__DEV__) {
+      base = `${wsProto}//${window.location.host}/ws`;
+    } else {
+      base = `${wsProto}//${window.location.hostname}:3000/ws`;
+    }
+  } else if (Platform.OS === "android") {
+    base = "ws://10.0.2.2:3000/ws";
+  } else {
+    base = "ws://localhost:3000/ws";
+  }
+
+  if (token) {
+    const sep = base.includes("?") ? "&" : "?";
+    return `${base}${sep}token=${encodeURIComponent(token)}`;
+  }
+  return base;
+}
+
 export class ApiError extends Error {
   status: number;
   constructor(message: string, status: number) {
@@ -44,36 +66,49 @@ export class ApiError extends Error {
 
 async function apiFetch<T>(
   path: string,
-  options: RequestInit & { token?: string | null } = {}
+  options: RequestInit & { token?: string | null; timeoutMs?: number } = {}
 ): Promise<T> {
   const baseUrl = resolveApiBaseUrl();
   const token = options.token ?? cookies.get(COOKIE_KEYS.authToken);
+  const { timeoutMs = 8000, token: _token, ...fetchOptions } = options;
 
   const headers: Record<string, string> = {
     "Content-Type": "application/json",
-    ...(options.headers as Record<string, string> | undefined),
+    ...(fetchOptions.headers as Record<string, string> | undefined),
   };
   if (token) {
     headers.Authorization = `Bearer ${token}`;
   }
 
-  const response = await fetch(`${baseUrl}${path}`, {
-    ...options,
-    headers,
-    credentials: "include",
-  });
+  const controller =
+    typeof AbortController !== "undefined" ? new AbortController() : null;
+  const timer =
+    controller && timeoutMs > 0
+      ? setTimeout(() => controller.abort(), timeoutMs)
+      : null;
 
-  const body = await response.json().catch(() => ({}));
-  if (!response.ok) {
-    throw new ApiError(
-      typeof body?.error === "string"
-        ? body.error
-        : `Request failed (${response.status})`,
-      response.status
-    );
+  try {
+    const response = await fetch(`${baseUrl}${path}`, {
+      ...fetchOptions,
+      headers,
+      credentials: "include",
+      signal: controller?.signal ?? fetchOptions.signal,
+    });
+
+    const body = await response.json().catch(() => ({}));
+    if (!response.ok) {
+      throw new ApiError(
+        typeof body?.error === "string"
+          ? body.error
+          : `Request failed (${response.status})`,
+        response.status
+      );
+    }
+
+    return body as T;
+  } finally {
+    if (timer) clearTimeout(timer);
   }
-
-  return body as T;
 }
 
 export const apiService = {
@@ -128,7 +163,10 @@ export const apiService = {
   },
 
   getMe(token?: string | null) {
-    return apiFetch<{ user: UserProfile }>("/api/auth/me", { token });
+    return apiFetch<{ user: UserProfile }>("/api/auth/me", {
+      token,
+      timeoutMs: 4000,
+    });
   },
 
   updateMe(patch: { name?: string; username?: string; bio?: string }) {
@@ -144,20 +182,77 @@ export const apiService = {
     });
   },
 
-  async fetchProfile(): Promise<UserProfile> {
-    try {
-      const { user } = await this.getMe();
-      return user;
-    } catch {
-      return CURRENT_USER;
-    }
-  },
-
   async fetchConversations(): Promise<Conversation[]> {
-    return Promise.resolve(INITIAL_CONVERSATIONS);
+    const res = await apiFetch<{ conversations: Conversation[] }>(
+      "/api/conversations"
+    );
+    return res.conversations;
   },
 
-  async fetchDiscoverContacts(): Promise<DiscoverContact[]> {
-    return Promise.resolve(INITIAL_DISCOVER_CONTACTS);
+  async fetchDiscoverContacts(query = ""): Promise<DiscoverContact[]> {
+    const qs = query ? `?q=${encodeURIComponent(query)}` : "";
+    const res = await apiFetch<{ contacts: DiscoverContact[] }>(
+      `/api/users/discover${qs}`
+    );
+    return res.contacts;
+  },
+
+  toggleContact(userId: string) {
+    return apiFetch<{ added: boolean }>(
+      `/api/contacts/${encodeURIComponent(userId)}/toggle`,
+      { method: "POST" }
+    );
+  },
+
+  async createDirectConversation(targetUserId: string): Promise<Conversation> {
+    const res = await apiFetch<{ conversation: Conversation }>(
+      "/api/conversations/direct",
+      {
+        method: "POST",
+        body: JSON.stringify({ targetUserId }),
+      }
+    );
+    return res.conversation;
+  },
+
+  async fetchMessages(conversationId: string): Promise<Message[]> {
+    const res = await apiFetch<{ messages: Message[] }>(
+      `/api/conversations/${encodeURIComponent(conversationId)}/messages`
+    );
+    return res.messages;
+  },
+
+  async sendMessageHttp(
+    conversationId: string,
+    text: string,
+    clientMsgId?: string
+  ): Promise<Message> {
+    const res = await apiFetch<{ message: Message }>(
+      `/api/conversations/${encodeURIComponent(conversationId)}/messages`,
+      {
+        method: "POST",
+        body: JSON.stringify({ text, clientMsgId }),
+      }
+    );
+    return res.message;
+  },
+
+  markConversationRead(conversationId: string, sendReadReceipt: boolean) {
+    return apiFetch<{ ok: boolean; updatedIds: string[] }>(
+      `/api/conversations/${encodeURIComponent(conversationId)}/read`,
+      {
+        method: "POST",
+        body: JSON.stringify({ sendReadReceipt }),
+      }
+    );
+  },
+
+  clearConversationMessages(conversationId: string) {
+    return apiFetch<{ ok: boolean }>(
+      `/api/conversations/${encodeURIComponent(conversationId)}/messages`,
+      {
+        method: "DELETE",
+      }
+    );
   },
 };

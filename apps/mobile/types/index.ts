@@ -2,15 +2,19 @@ export type MessageStatus = "sent" | "delivered" | "read";
 
 export interface Message {
   id: string;
+  conversationId?: string;
   senderId: string;
+  clientMsgId?: string;
   text: string;
   timestamp: string;
+  createdAt?: string;
   isOwn: boolean;
   status?: MessageStatus;
 }
 
 export interface Conversation {
   id: string;
+  peerId?: string;
   name: string;
   username: string;
   avatar: string;
@@ -30,6 +34,7 @@ export interface DiscoverContact {
   bio: string;
   avatar: string;
   added: boolean;
+  online?: boolean;
 }
 
 export interface UserProfile {

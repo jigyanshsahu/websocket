@@ -2,14 +2,12 @@ import { create } from "zustand";
 import {
   COUNTRY_CODES,
   CURRENT_USER,
-  INITIAL_CONVERSATIONS,
-  INITIAL_DISCOVER_CONTACTS,
-  INITIAL_MESSAGES,
   INITIAL_SETTINGS,
 } from "../constants/mockData";
 import { Colors, ThemePalette } from "../constants/theme";
-import { apiService } from "../services/api";
+import { ApiError, apiService } from "../services/api";
 import { COOKIE_KEYS, cookies } from "../services/cookies";
+import { SocketEvent, socketService } from "../services/socket";
 import {
   AppearanceMode,
   AppSettings,
@@ -42,30 +40,50 @@ interface AppState {
 
   authToken: string | null;
   isAuthenticated: boolean;
+  authHydrated: boolean;
   authLoading: boolean;
   authError: string | null;
   demoOtpHint: string | null;
   registrationToken: string | null;
   clearAuthFeedback: () => void;
   hydrateAuthSession: () => Promise<void>;
-  requestOtp: (mode: "login" | "register", phoneOverride?: string) => Promise<boolean>;
-  loginWithOtp: (phoneOverride?: string, otpOverride?: string[]) => Promise<boolean>;
-  verifyRegisterStep1: (phoneOverride?: string, otpOverride?: string[]) => Promise<boolean>;
-  completeRegistration: (fullName: string, username: string) => Promise<boolean>;
+  requestOtp: (
+    mode: "login" | "register",
+    phoneOverride?: string
+  ) => Promise<boolean>;
+  loginWithOtp: (
+    phoneOverride?: string,
+    otpOverride?: string[]
+  ) => Promise<boolean>;
+  verifyRegisterStep1: (
+    phoneOverride?: string,
+    otpOverride?: string[]
+  ) => Promise<boolean>;
+  completeRegistration: (
+    fullName: string,
+    username: string
+  ) => Promise<boolean>;
   logout: () => Promise<void>;
 
   profile: UserProfile;
   updateProfile: (patch: Partial<UserProfile>) => Promise<void>;
 
+  wsConnected: boolean;
+  chatLoading: boolean;
+  activeChatId: string | null;
+  setActiveChatId: (chatId: string | null) => void;
   conversations: Conversation[];
   messagesByChat: Record<string, Message[]>;
+  loadChatData: () => Promise<void>;
+  loadConversationMessages: (chatId: string) => Promise<void>;
   sendMessage: (chatId: string, text: string) => void;
-  clearChatMessages: (chatId: string) => void;
+  setTyping: (chatId: string, isTyping: boolean) => void;
+  clearChatMessages: (chatId: string) => Promise<void>;
   markChatRead: (chatId: string) => void;
-  ensureConversationForContact: (contact: DiscoverContact) => string;
+  ensureConversationForContact: (contact: DiscoverContact) => Promise<string>;
 
   discoverContacts: DiscoverContact[];
-  toggleAddContact: (contactId: string) => void;
+  toggleAddContact: (contactId: string) => Promise<void>;
 
   settings: AppSettings;
   toggleReadReceipts: () => void;
@@ -78,12 +96,21 @@ interface AppState {
   resetCookies: () => void;
 }
 
-const MOCK_REPLIES = [
-  "Got it! Let me take a quick look and follow right up.",
-  "Sounds good to me — see you on the next draft.",
-  "Love that idea ✨ Let's lock it in.",
-  "Received and noted!",
-];
+const typingClearTimers = new Map<string, ReturnType<typeof setTimeout>>();
+
+function mergeMessageList(existing: Message[], incoming: Message): Message[] {
+  const idx = existing.findIndex(
+    (m) =>
+      m.id === incoming.id ||
+      (incoming.clientMsgId && m.clientMsgId === incoming.clientMsgId)
+  );
+  if (idx >= 0) {
+    const next = [...existing];
+    next[idx] = incoming;
+    return next;
+  }
+  return [...existing, incoming];
+}
 
 export const useAppStore = create<AppState>((set, get) => ({
   onboardingSlide: 0,
@@ -97,7 +124,7 @@ export const useAppStore = create<AppState>((set, get) => ({
     phoneNumber: "",
     otp: ["", "", "", "", "", ""],
     fullName: "",
-    username: "claravance",
+    username: "",
   },
   setAuthCountry: (country) =>
     set((state) => ({ authDraft: { ...state.authDraft, country } })),
@@ -123,6 +150,7 @@ export const useAppStore = create<AppState>((set, get) => ({
 
   authToken: null,
   isAuthenticated: false,
+  authHydrated: false,
   authLoading: false,
   authError: null,
   demoOtpHint: null,
@@ -137,14 +165,22 @@ export const useAppStore = create<AppState>((set, get) => ({
       cookies.set(COOKIE_KEYS.username, user.username);
       set({
         isAuthenticated: true,
+        authHydrated: true,
         authToken: savedToken,
         profile: { ...CURRENT_USER, ...user },
       });
-    } catch {
-      if (savedToken) {
+      socketService.connect(savedToken);
+      void get().loadChatData();
+    } catch (err) {
+      if (
+        savedToken &&
+        err instanceof ApiError &&
+        (err.status === 401 || err.status === 403)
+      ) {
         cookies.remove(COOKIE_KEYS.authToken);
       }
-      set({ isAuthenticated: false, authToken: null });
+      socketService.disconnect();
+      set({ isAuthenticated: false, authHydrated: true, authToken: null });
     }
   },
 
@@ -167,7 +203,9 @@ export const useAppStore = create<AppState>((set, get) => ({
       set({
         authLoading: false,
         authError:
-          err instanceof Error ? err.message : "Failed to send verification code",
+          err instanceof Error
+            ? err.message
+            : "Failed to send verification code",
       });
       return false;
     }
@@ -190,10 +228,13 @@ export const useAppStore = create<AppState>((set, get) => ({
       set({
         authLoading: false,
         isAuthenticated: true,
+        authHydrated: true,
         authToken: token,
         demoOtpHint: null,
         profile: { ...CURRENT_USER, ...user },
       });
+      socketService.connect(token);
+      void get().loadChatData();
       return true;
     } catch (err) {
       set({
@@ -252,17 +293,19 @@ export const useAppStore = create<AppState>((set, get) => ({
       set((state) => ({
         authLoading: false,
         isAuthenticated: true,
+        authHydrated: true,
         authToken: token,
         registrationToken: null,
         authDraft: { ...state.authDraft, fullName, username },
         profile: { ...CURRENT_USER, ...user },
       }));
+      socketService.connect(token);
+      void get().loadChatData();
       return true;
     } catch (err) {
       set({
         authLoading: false,
-        authError:
-          err instanceof Error ? err.message : "Registration failed",
+        authError: err instanceof Error ? err.message : "Registration failed",
       });
       return false;
     }
@@ -274,13 +317,20 @@ export const useAppStore = create<AppState>((set, get) => ({
     } catch {
       // Clear local session regardless of network state
     }
+    socketService.disconnect();
     cookies.remove(COOKIE_KEYS.authToken);
     set({
       isAuthenticated: false,
+      authHydrated: true,
       authToken: null,
       registrationToken: null,
       demoOtpHint: null,
       authError: null,
+      wsConnected: false,
+      activeChatId: null,
+      conversations: [],
+      messagesByChat: {},
+      discoverContacts: [],
     });
   },
 
@@ -310,8 +360,42 @@ export const useAppStore = create<AppState>((set, get) => ({
     });
   },
 
-  conversations: INITIAL_CONVERSATIONS,
-  messagesByChat: INITIAL_MESSAGES,
+  wsConnected: false,
+  chatLoading: false,
+  activeChatId: null,
+  setActiveChatId: (activeChatId) => set({ activeChatId }),
+  conversations: [],
+  messagesByChat: {},
+  discoverContacts: [],
+
+  loadChatData: async () => {
+    if (!get().isAuthenticated) return;
+    set({ chatLoading: true });
+    try {
+      const [conversations, discoverContacts] = await Promise.all([
+        apiService.fetchConversations(),
+        apiService.fetchDiscoverContacts(),
+      ]);
+      set({ conversations, discoverContacts, chatLoading: false });
+    } catch {
+      set({ chatLoading: false });
+    }
+  },
+
+  loadConversationMessages: async (chatId) => {
+    if (!get().isAuthenticated || !chatId) return;
+    try {
+      const messages = await apiService.fetchMessages(chatId);
+      set((state) => ({
+        messagesByChat: {
+          ...state.messagesByChat,
+          [chatId]: messages,
+        },
+      }));
+    } catch {
+      // Keep existing local messages on transient error
+    }
+  },
 
   sendMessage: (chatId, text) => {
     const trimmed = text.trim();
@@ -322,10 +406,15 @@ export const useAppStore = create<AppState>((set, get) => ({
       hour: "2-digit",
       minute: "2-digit",
     });
+    const clientMsgId = `c-${Date.now()}-${Math.random()
+      .toString(36)
+      .slice(2, 7)}`;
 
-    const newMsg: Message = {
-      id: `m-${Date.now()}`,
-      senderId: "me",
+    const optimisticMsg: Message = {
+      id: clientMsgId,
+      conversationId: chatId,
+      senderId: get().profile.id,
+      clientMsgId,
       text: trimmed,
       timestamp: timeStr,
       isOwn: true,
@@ -334,69 +423,54 @@ export const useAppStore = create<AppState>((set, get) => ({
 
     set((state) => {
       const existing = state.messagesByChat[chatId] ?? [];
+      const targetConv = state.conversations.find((c) => c.id === chatId);
+      const updatedConvs = targetConv
+        ? [
+            {
+              ...targetConv,
+              lastMessage: trimmed,
+              timestamp: timeStr,
+              unread: false,
+            },
+            ...state.conversations.filter((c) => c.id !== chatId),
+          ]
+        : state.conversations;
+
       return {
         messagesByChat: {
           ...state.messagesByChat,
-          [chatId]: [...existing, newMsg],
+          [chatId]: [...existing, optimisticMsg],
         },
-        conversations: state.conversations.map((conv) =>
-          conv.id === chatId
-            ? {
-                ...conv,
-                lastMessage: trimmed,
-                timestamp: timeStr,
-                unread: false,
-                isTyping: true,
-              }
-            : conv
-        ),
+        conversations: updatedConvs,
       };
     });
 
-    // Simulate a brief 1-to-1 typing indicator & reply in mock mode
-    setTimeout(() => {
-      const replyTime = new Date().toLocaleTimeString([], {
-        hour: "2-digit",
-        minute: "2-digit",
-      });
-      const replyText =
-        MOCK_REPLIES[Math.floor(Math.random() * MOCK_REPLIES.length)];
-      const replyMsg: Message = {
-        id: `m-reply-${Date.now()}`,
-        senderId: chatId,
-        text: replyText,
-        timestamp: replyTime,
-        isOwn: false,
-      };
-
-      set((state) => {
-        const current = state.messagesByChat[chatId] ?? [];
-        return {
-          messagesByChat: {
-            ...state.messagesByChat,
-            [chatId]: [
-              ...current.map((m) =>
-                m.id === newMsg.id ? { ...m, status: "read" as const } : m
+    const sentOverWs = socketService.sendMessage(chatId, trimmed, clientMsgId);
+    if (!sentOverWs) {
+      void apiService
+        .sendMessageHttp(chatId, trimmed, clientMsgId)
+        .then((saved) => {
+          set((state) => ({
+            messagesByChat: {
+              ...state.messagesByChat,
+              [chatId]: mergeMessageList(
+                state.messagesByChat[chatId] ?? [],
+                saved
               ),
-              replyMsg,
-            ],
-          },
-          conversations: state.conversations.map((conv) =>
-            conv.id === chatId
-              ? {
-                  ...conv,
-                  lastMessage: replyText,
-                  timestamp: replyTime,
-                  isTyping: false,
-                }
-              : conv
-          ),
-        };
-      });
-    }, 1100);
+            },
+          }));
+        })
+        .catch(() => {
+          // Leave optimistic item if request failed
+        });
+    }
   },
 
-  clearChatMessages: (chatId) =>
+  setTyping: (chatId, isTyping) => {
+    socketService.sendTyping(chatId, isTyping);
+  },
+
+  clearChatMessages: async (chatId) => {
     set((state) => ({
       messagesByChat: {
         ...state.messagesByChat,
@@ -404,52 +478,79 @@ export const useAppStore = create<AppState>((set, get) => ({
       },
       conversations: state.conversations.map((conv) =>
         conv.id === chatId
-          ? { ...conv, lastMessage: "No messages yet", timestamp: "Now" }
+          ? {
+              ...conv,
+              lastMessage: "No messages yet",
+              timestamp: "Now",
+              unread: false,
+            }
           : conv
       ),
-    })),
+    }));
+    try {
+      await apiService.clearConversationMessages(chatId);
+    } catch {
+      // Ignore network errors
+    }
+  },
 
-  markChatRead: (chatId) =>
+  markChatRead: (chatId) => {
+    const sendReceipt = get().settings.readReceipts;
     set((state) => ({
       conversations: state.conversations.map((conv) =>
         conv.id === chatId ? { ...conv, unread: false } : conv
       ),
-    })),
-
-  ensureConversationForContact: (contact) => {
-    const { conversations, messagesByChat } = get();
-    const existing = conversations.find((c) => c.id === contact.id);
-    if (existing) return existing.id;
-
-    const newConv: Conversation = {
-      id: contact.id,
-      name: contact.name,
-      username: contact.username,
-      avatar: contact.avatar,
-      lastMessage: "Start an encrypted conversation",
-      timestamp: "Now",
-      unread: false,
-      online: true,
-      isTyping: false,
-    };
-
-    set({
-      conversations: [newConv, ...conversations],
-      messagesByChat: {
-        ...messagesByChat,
-        [contact.id]: messagesByChat[contact.id] ?? [],
-      },
-    });
-    return contact.id;
+    }));
+    const sentWs = socketService.sendMarkRead(chatId, sendReceipt);
+    if (!sentWs) {
+      void apiService.markConversationRead(chatId, sendReceipt).catch(() => {});
+    }
   },
 
-  discoverContacts: INITIAL_DISCOVER_CONTACTS,
-  toggleAddContact: (contactId) =>
+  ensureConversationForContact: async (contact) => {
+    const existing = get().conversations.find(
+      (c) => c.peerId === contact.id || c.id === contact.id
+    );
+    if (existing) return existing.id;
+
+    const conv = await apiService.createDirectConversation(contact.id);
+    set((state) => {
+      const already = state.conversations.some((c) => c.id === conv.id);
+      return {
+        conversations: already
+          ? state.conversations
+          : [conv, ...state.conversations],
+        messagesByChat: {
+          ...state.messagesByChat,
+          [conv.id]: state.messagesByChat[conv.id] ?? [],
+        },
+      };
+    });
+    return conv.id;
+  },
+
+  toggleAddContact: async (contactId) => {
     set((state) => ({
       discoverContacts: state.discoverContacts.map((c) =>
         c.id === contactId ? { ...c, added: !c.added } : c
       ),
-    })),
+    }));
+    try {
+      const res = await apiService.toggleContact(contactId);
+      set((state) => ({
+        discoverContacts: state.discoverContacts.map((c) =>
+          c.id === contactId ? { ...c, added: res.added } : c
+        ),
+      }));
+    } catch {
+      // Revert on failure
+      set((state) => ({
+        discoverContacts: state.discoverContacts.map((c) =>
+          c.id === contactId ? { ...c, added: !c.added } : c
+        ),
+      }));
+    }
+  },
 
   settings: INITIAL_SETTINGS,
   toggleReadReceipts: () =>
@@ -526,18 +627,170 @@ export const useAppStore = create<AppState>((set, get) => ({
     set({ cookieConsent: consent });
   },
   resetCookies: () => {
+    socketService.disconnect();
     Object.values(COOKIE_KEYS).forEach((key) => cookies.remove(key));
     set({
       cookieConsent: null,
       isAuthenticated: false,
+      authHydrated: true,
       authToken: null,
       registrationToken: null,
+      wsConnected: false,
+      activeChatId: null,
       onboardingSlide: 0,
       profile: CURRENT_USER,
+      conversations: [],
+      messagesByChat: {},
+      discoverContacts: [],
       settings: INITIAL_SETTINGS,
     });
   },
 }));
+
+// Subscribe store once to live WebSocket events
+socketService.onEvent((event: SocketEvent) => {
+  const state = useAppStore.getState();
+
+  if (event.type === "connectionChange") {
+    useAppStore.setState({ wsConnected: event.connected });
+    return;
+  }
+
+  if (event.type === "authenticated") {
+    const onlineSet = new Set(event.onlineUserIds);
+    useAppStore.setState((prev) => ({
+      conversations: prev.conversations.map((conv) => ({
+        ...conv,
+        online: conv.peerId ? onlineSet.has(conv.peerId) : conv.online,
+        lastSeen:
+          conv.peerId && onlineSet.has(conv.peerId) ? undefined : conv.lastSeen,
+      })),
+      discoverContacts: prev.discoverContacts.map((c) => ({
+        ...c,
+        online: onlineSet.has(c.id),
+      })),
+    }));
+    return;
+  }
+
+  if (event.type === "presence") {
+    useAppStore.setState((prev) => ({
+      conversations: prev.conversations.map((conv) =>
+        conv.peerId === event.userId
+          ? {
+              ...conv,
+              online: event.online,
+              lastSeen: event.online
+                ? undefined
+                : event.lastSeen || conv.lastSeen,
+              isTyping: event.online ? conv.isTyping : false,
+            }
+          : conv
+      ),
+      discoverContacts: prev.discoverContacts.map((c) =>
+        c.id === event.userId ? { ...c, online: event.online } : c
+      ),
+    }));
+    return;
+  }
+
+  if (event.type === "typing") {
+    const existingTimer = typingClearTimers.get(event.conversationId);
+    if (existingTimer) {
+      clearTimeout(existingTimer);
+      typingClearTimers.delete(event.conversationId);
+    }
+
+    useAppStore.setState((prev) => ({
+      conversations: prev.conversations.map((conv) =>
+        conv.id === event.conversationId
+          ? { ...conv, isTyping: event.isTyping }
+          : conv
+      ),
+    }));
+
+    if (event.isTyping) {
+      const timer = setTimeout(() => {
+        typingClearTimers.delete(event.conversationId);
+        useAppStore.setState((prev) => ({
+          conversations: prev.conversations.map((conv) =>
+            conv.id === event.conversationId
+              ? { ...conv, isTyping: false }
+              : conv
+          ),
+        }));
+      }, 3500);
+      typingClearTimers.set(event.conversationId, timer);
+    }
+    return;
+  }
+
+  if (event.type === "message") {
+    const { conversationId, message } = event;
+    const isViewingThisChat = state.activeChatId === conversationId;
+    const hasConversation = state.conversations.some(
+      (c) => c.id === conversationId
+    );
+
+    useAppStore.setState((prev) => {
+      const currentMsgs = prev.messagesByChat[conversationId] ?? [];
+      const nextMsgs = mergeMessageList(currentMsgs, message);
+
+      const targetConv = prev.conversations.find(
+        (c) => c.id === conversationId
+      );
+      const updatedConvs = targetConv
+        ? [
+            {
+              ...targetConv,
+              lastMessage: message.text,
+              timestamp: message.timestamp,
+              unread: !message.isOwn && !isViewingThisChat,
+              isTyping: message.isOwn ? targetConv.isTyping : false,
+            },
+            ...prev.conversations.filter((c) => c.id !== conversationId),
+          ]
+        : prev.conversations;
+
+      return {
+        messagesByChat: {
+          ...prev.messagesByChat,
+          [conversationId]: nextMsgs,
+        },
+        conversations: updatedConvs,
+      };
+    });
+
+    if (!hasConversation) {
+      void useAppStore.getState().loadChatData();
+    }
+    if (!message.isOwn && isViewingThisChat) {
+      useAppStore.getState().markChatRead(conversationId);
+    }
+    return;
+  }
+
+  if (event.type === "readReceipt") {
+    const { conversationId, readerId, messageIds } = event;
+    if (readerId === state.profile.id) return;
+    const idSet = new Set(messageIds);
+
+    useAppStore.setState((prev) => {
+      const msgs = prev.messagesByChat[conversationId];
+      if (!msgs) return {};
+      return {
+        messagesByChat: {
+          ...prev.messagesByChat,
+          [conversationId]: msgs.map((m) =>
+            m.isOwn && (idSet.size === 0 || idSet.has(m.id))
+              ? { ...m, status: "read" }
+              : m
+          ),
+        },
+      };
+    });
+  }
+});
 
 export function useThemeColors(): ThemePalette {
   const appearance = useAppStore((s) => s.settings.appearance);
