@@ -70,6 +70,90 @@ export function mapMessageRow(row, viewerUserId) {
     };
 }
 
+export async function isBlockedBetween(userId, peerId) {
+    if (!isUuid(userId) || !isUuid(peerId) || userId === peerId) {
+        return { blockedByMe: false, blockedByPeer: false, anyBlocked: false };
+    }
+    const { rows } = await query(
+        `
+        SELECT blocker_id, blocked_id
+        FROM blocked_users
+        WHERE (blocker_id = $1 AND blocked_id = $2)
+           OR (blocker_id = $2 AND blocked_id = $1);
+        `,
+        [userId, peerId]
+    );
+    const blockedByMe = rows.some((r) => r.blocker_id === userId);
+    const blockedByPeer = rows.some((r) => r.blocker_id === peerId);
+    return {
+        blockedByMe,
+        blockedByPeer,
+        anyBlocked: blockedByMe || blockedByPeer,
+    };
+}
+
+export async function listBlockedUsers(userId) {
+    const { rows } = await query(
+        `
+        SELECT u.id, u.name, u.username, u.avatar, b.created_at AS blocked_at
+        FROM blocked_users b
+        JOIN users u ON u.id = b.blocked_id
+        WHERE b.blocker_id = $1
+        ORDER BY b.created_at DESC;
+        `,
+        [userId]
+    );
+    return rows.map((row) => ({
+        id: row.id,
+        name: row.name,
+        username: `@${row.username}`,
+        avatar: row.avatar || "",
+        blockedAt: new Date(row.blocked_at).toISOString(),
+    }));
+}
+
+export async function blockUser(blockerId, targetUserId) {
+    if (!isUuid(targetUserId) || blockerId === targetUserId) {
+        return { error: "Invalid user to block", status: 400 };
+    }
+    const { rows: targetRows } = await query(
+        "SELECT id FROM users WHERE id = $1 LIMIT 1;",
+        [targetUserId]
+    );
+    if (targetRows.length === 0) {
+        return { error: "User not found", status: 404 };
+    }
+
+    await query(
+        `
+        INSERT INTO blocked_users (blocker_id, blocked_id)
+        VALUES ($1, $2)
+        ON CONFLICT DO NOTHING;
+        `,
+        [blockerId, targetUserId]
+    );
+    const { rows: countRows } = await query(
+        "SELECT COUNT(*)::int AS count FROM blocked_users WHERE blocker_id = $1;",
+        [blockerId]
+    );
+    return { blocked: true, blockedCount: countRows[0]?.count ?? 0 };
+}
+
+export async function unblockUser(blockerId, targetUserId) {
+    if (!isUuid(targetUserId) || blockerId === targetUserId) {
+        return { error: "Invalid user to unblock", status: 400 };
+    }
+    await query(
+        "DELETE FROM blocked_users WHERE blocker_id = $1 AND blocked_id = $2;",
+        [blockerId, targetUserId]
+    );
+    const { rows: countRows } = await query(
+        "SELECT COUNT(*)::int AS count FROM blocked_users WHERE blocker_id = $1;",
+        [blockerId]
+    );
+    return { blocked: false, blockedCount: countRows[0]?.count ?? 0 };
+}
+
 export async function getDiscoverUsers(currentUserId, searchQuery = "") {
     const q = String(searchQuery || "").trim();
     const pattern = `%${q}%`;
@@ -86,6 +170,12 @@ export async function getDiscoverUsers(currentUserId, searchQuery = "") {
         LEFT JOIN user_contacts uc
             ON uc.owner_id = $1 AND uc.contact_id = u.id
         WHERE u.id <> $1
+          AND NOT EXISTS (
+              SELECT 1
+              FROM blocked_users b
+              WHERE (b.blocker_id = $1 AND b.blocked_id = u.id)
+                 OR (b.blocker_id = u.id AND b.blocked_id = $1)
+          )
           AND ($2 = '' OR u.name ILIKE $3 OR u.username ILIKE $3 OR u.bio ILIKE $3)
         ORDER BY (uc.contact_id IS NOT NULL) DESC, u.created_at ASC;
         `,
@@ -172,7 +262,23 @@ export async function listUserConversations(userId) {
             latest.id AS latest_id,
             latest.sender_id AS latest_sender_id,
             latest.body AS latest_body,
-            latest.created_at AS latest_created_at
+            latest.created_at AS latest_created_at,
+            EXISTS (
+                SELECT 1 FROM blocked_users b
+                WHERE b.blocker_id = $1 AND b.blocked_id = peer.id
+            ) AS is_blocked_by_me,
+            EXISTS (
+                SELECT 1 FROM blocked_users b
+                WHERE b.blocker_id = peer.id AND b.blocked_id = $1
+            ) AS is_blocked_by_peer,
+            COALESCE((
+                SELECT COUNT(*)::int
+                FROM messages m2
+                WHERE m2.conversation_id = c.id
+                  AND m2.sender_id <> $1
+                  AND (me_cp.cleared_at IS NULL OR m2.created_at > me_cp.cleared_at)
+                  AND (me_cp.last_read_at IS NULL OR m2.created_at > me_cp.last_read_at)
+            ), 0) AS unread_count
         FROM conversation_participants me_cp
         JOIN conversations c
             ON c.id = me_cp.conversation_id
@@ -197,12 +303,8 @@ export async function listUserConversations(userId) {
     return rows.map((row) => {
         const online = isAuthUserOnline(row.peer_id);
         const hasLatest = Boolean(row.latest_id);
-        const unread = Boolean(
-            hasLatest &&
-                row.latest_sender_id !== userId &&
-                (!row.last_read_at ||
-                    new Date(row.latest_created_at) > new Date(row.last_read_at))
-        );
+        const unreadCount = Number(row.unread_count ?? 0);
+        const unread = unreadCount > 0;
 
         return {
             id: row.conversation_id,
@@ -219,10 +321,13 @@ export async function listUserConversations(userId) {
                 row.latest_created_at || row.conversation_updated_at
             ),
             unread,
+            unreadCount,
             unreadAccent: "secondary",
             online,
             lastSeen: online ? undefined : formatLastSeen(row.peer_last_seen_at),
             isTyping: false,
+            isBlockedByMe: Boolean(row.is_blocked_by_me),
+            isBlockedByPeer: Boolean(row.is_blocked_by_peer),
         };
     });
 }
@@ -243,6 +348,16 @@ export async function getOrCreateDirectConversation(userId, targetUserId) {
     );
     if (targetRows.length === 0) {
         return { error: "Target user not found", status: 404 };
+    }
+
+    const blockStatus = await isBlockedBetween(userId, targetUserId);
+    if (blockStatus.anyBlocked) {
+        return {
+            error: blockStatus.blockedByMe
+                ? "Unblock this user before starting a conversation"
+                : "Conversation unavailable",
+            status: 403,
+        };
     }
 
     const directKey = [userId, targetUserId].sort().join("::");
@@ -277,7 +392,50 @@ export async function getOrCreateDirectConversation(userId, targetUserId) {
     return { conversation };
 }
 
-export async function getConversationMessages(conversationId, userId) {
+export async function markIncomingDeliveredForUser(
+    userId,
+    conversationId = null
+) {
+    if (!isUuid(userId)) return [];
+    if (conversationId && !isUuid(conversationId)) return [];
+
+    const { rows } = await query(
+        `
+        UPDATE messages m
+        SET status = 'delivered'
+        FROM conversation_participants cp
+        WHERE cp.conversation_id = m.conversation_id
+          AND cp.user_id = $1
+          AND ($2::uuid IS NULL OR m.conversation_id = $2::uuid)
+          AND m.sender_id <> $1
+          AND m.status = 'sent'
+        RETURNING m.id, m.conversation_id, m.sender_id;
+        `,
+        [userId, conversationId]
+    );
+
+    const grouped = new Map();
+    for (const row of rows) {
+        const key = `${row.conversation_id}::${row.sender_id}`;
+        let entry = grouped.get(key);
+        if (!entry) {
+            entry = {
+                conversationId: row.conversation_id,
+                senderId: row.sender_id,
+                messageIds: [],
+            };
+            grouped.set(key, entry);
+        }
+        entry.messageIds.push(row.id);
+    }
+    return Array.from(grouped.values());
+}
+
+export async function getConversationMessages(
+    conversationId,
+    userId,
+    { before = null, limit = 30 } = {}
+) {
     if (!isUuid(conversationId)) {
         return { error: "Invalid conversation id", status: 400 };
     }
@@ -295,20 +453,60 @@ export async function getConversationMessages(conversationId, userId) {
         return { error: "Conversation not found", status: 404 };
     }
 
+    const deliveredUpdates = await markIncomingDeliveredForUser(
+        userId,
+        conversationId
+    );
+
+    const safeLimit = Math.min(Math.max(Number(limit) || 30, 1), 100);
     const clearedAt = cpRows[0].cleared_at;
+
+    let cursorCreatedAt = null;
+    let cursorId = null;
+    if (before && isUuid(before)) {
+        const { rows: cursorRows } = await query(
+            `
+            SELECT id, created_at
+            FROM messages
+            WHERE id = $1 AND conversation_id = $2
+            LIMIT 1;
+            `,
+            [before, conversationId]
+        );
+        if (cursorRows.length > 0) {
+            cursorCreatedAt = cursorRows[0].created_at;
+            cursorId = cursorRows[0].id;
+        }
+    } else if (typeof before === "string" && before.trim()) {
+        const parsed = new Date(before);
+        if (!Number.isNaN(parsed.getTime())) {
+            cursorCreatedAt = parsed;
+        }
+    }
+
     const { rows } = await query(
         `
         SELECT id, conversation_id, sender_id, client_msg_id, body, status, created_at
         FROM messages
         WHERE conversation_id = $1
           AND ($2::timestamptz IS NULL OR created_at > $2::timestamptz)
-        ORDER BY created_at ASC
-        LIMIT 250;
+          AND (
+              $3::timestamptz IS NULL
+              OR created_at < $3::timestamptz
+              OR ($4::uuid IS NOT NULL AND created_at = $3::timestamptz AND id < $4::uuid)
+          )
+        ORDER BY created_at DESC, id DESC
+        LIMIT $5;
         `,
-        [conversationId, clearedAt]
+        [conversationId, clearedAt, cursorCreatedAt, cursorId, safeLimit + 1]
     );
 
-    return { messages: rows.map((r) => mapMessageRow(r, userId)) };
+    const hasMore = rows.length > safeLimit;
+    const pageRows = (hasMore ? rows.slice(0, safeLimit) : rows).reverse();
+    const messages = pageRows.map((r) => mapMessageRow(r, userId));
+    const nextCursor = hasMore && messages.length > 0 ? messages[0].id : null;
+
+    return { messages, hasMore, nextCursor, deliveredUpdates };
 }
 
 export async function createMessage({
@@ -335,6 +533,16 @@ export async function createMessage({
         return { error: "Conversation not found", status: 404 };
     }
 
+    const blockStatus = await isBlockedBetween(senderId, access.peerId);
+    if (blockStatus.anyBlocked) {
+        return {
+            error: blockStatus.blockedByMe
+                ? "You blocked this user. Unblock them to send messages."
+                : "Message could not be delivered because this user is unavailable.",
+            status: 403,
+        };
+    }
+
     const messageId = crypto.randomUUID();
     const initialStatus = recipientOnline ? "delivered" : "sent";
     const cleanClientMsgId =
@@ -346,10 +554,32 @@ export async function createMessage({
         `
         INSERT INTO messages (id, conversation_id, sender_id, client_msg_id, body, status)
         VALUES ($1, $2, $3, $4, $5, $6)
+        ON CONFLICT (conversation_id, sender_id, client_msg_id)
+        WHERE client_msg_id IS NOT NULL
+        DO NOTHING
         RETURNING *;
         `,
         [messageId, conversationId, senderId, cleanClientMsgId, cleanText, initialStatus]
     );
+
+    if (rows.length === 0 && cleanClientMsgId) {
+        const { rows: existingRows } = await query(
+            `
+            SELECT *
+            FROM messages
+            WHERE conversation_id = $1 AND sender_id = $2 AND client_msg_id = $3
+            LIMIT 1;
+            `,
+            [conversationId, senderId, cleanClientMsgId]
+        );
+        if (existingRows.length > 0) {
+            return {
+                row: existingRows[0],
+                peerId: access.peerId,
+                deduplicated: true,
+            };
+        }
+    }
 
     await query("UPDATE conversations SET updated_at = NOW() WHERE id = $1;", [
         conversationId,
@@ -366,6 +596,7 @@ export async function createMessage({
     return {
         row: rows[0],
         peerId: access.peerId,
+        deduplicated: false,
     };
 }
 

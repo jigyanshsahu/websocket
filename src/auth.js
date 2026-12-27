@@ -16,10 +16,34 @@ function mapUserRow(row) {
         username: row.username,
         bio: row.bio,
         avatar: row.avatar,
-        verifiedDevices: row.verified_devices,
-        passcodeLabel: row.passcode_label,
-        blockedCount: row.blocked_count,
+        appearance: row.appearance === "dark" ? "dark" : "light",
+        readReceipts: row.read_receipts !== false,
+        messagePreviews: row.message_previews !== false,
+        blockedCount: Number(row.blocked_count ?? 0),
+        activeSessionsCount: Number(row.active_sessions_count ?? 1),
     };
+}
+
+export function parseDeviceLabel(userAgent = "") {
+    const ua = String(userAgent || "");
+    if (!ua) return "Unknown Device";
+    if (/krypt/i.test(ua)) return "KRYPT Client";
+
+    let browser = "Browser";
+    if (/edg\//i.test(ua)) browser = "Edge";
+    else if (/chrome|crios/i.test(ua)) browser = "Chrome";
+    else if (/firefox|fxios/i.test(ua)) browser = "Firefox";
+    else if (/safari/i.test(ua)) browser = "Safari";
+    else if (/node/i.test(ua)) browser = "Node Client";
+
+    let os = "";
+    if (/iphone|ipad/i.test(ua)) os = "iOS";
+    else if (/android/i.test(ua)) os = "Android";
+    else if (/windows/i.test(ua)) os = "Windows";
+    else if (/mac os x|macintosh/i.test(ua)) os = "macOS";
+    else if (/linux/i.test(ua)) os = "Linux";
+
+    return os ? `${browser} on ${os}` : browser;
 }
 
 export function normalizePhone(countryCode = "+1", rawPhone = "") {
@@ -163,12 +187,34 @@ export function extractToken(req) {
 }
 
 export async function findUserById(userId) {
-    const { rows } = await query("SELECT * FROM users WHERE id = $1 LIMIT 1", [userId]);
+    const { rows } = await query(
+        `
+        SELECT
+            u.*,
+            (SELECT COUNT(*)::int FROM blocked_users b WHERE b.blocker_id = u.id) AS blocked_count,
+            (SELECT COUNT(*)::int FROM user_sessions s WHERE s.user_id = u.id AND s.revoked_at IS NULL) AS active_sessions_count
+        FROM users u
+        WHERE u.id = $1
+        LIMIT 1;
+        `,
+        [userId]
+    );
     return mapUserRow(rows[0]);
 }
 
 export async function findUserByPhone(phone) {
-    const { rows } = await query("SELECT * FROM users WHERE phone = $1 LIMIT 1", [phone]);
+    const { rows } = await query(
+        `
+        SELECT
+            u.*,
+            (SELECT COUNT(*)::int FROM blocked_users b WHERE b.blocker_id = u.id) AS blocked_count,
+            (SELECT COUNT(*)::int FROM user_sessions s WHERE s.user_id = u.id AND s.revoked_at IS NULL) AS active_sessions_count
+        FROM users u
+        WHERE u.phone = $1
+        LIMIT 1;
+        `,
+        [phone]
+    );
     return mapUserRow(rows[0]);
 }
 
@@ -220,12 +266,19 @@ export async function updateUser(userId, patch) {
     const existing = await findUserById(userId);
     if (!existing) return null;
 
-    const nextName =
-        typeof patch.name === "string" && patch.name.trim()
-            ? patch.name.trim()
-            : existing.name;
+    let nextName = existing.name;
+    if (typeof patch.name === "string") {
+        const trimmedName = patch.name.trim();
+        if (trimmedName.length < 2) {
+            return { error: "Display name must be at least 2 characters" };
+        }
+        nextName = trimmedName.slice(0, 120);
+    }
+
     const nextBio =
-        typeof patch.bio === "string" ? patch.bio.trim() : existing.bio;
+        typeof patch.bio === "string"
+            ? patch.bio.trim().slice(0, 280)
+            : existing.bio;
     let nextUsername = existing.username;
 
     if (typeof patch.username === "string") {
@@ -240,17 +293,80 @@ export async function updateUser(userId, patch) {
         nextUsername = clean;
     }
 
+    let nextAppearance = existing.appearance;
+    if (patch.appearance !== undefined) {
+        if (patch.appearance !== "light" && patch.appearance !== "dark") {
+            return { error: "Invalid appearance mode" };
+        }
+        nextAppearance = patch.appearance;
+    }
+
+    let nextReadReceipts = existing.readReceipts;
+    if (patch.readReceipts !== undefined) {
+        nextReadReceipts = Boolean(patch.readReceipts);
+    }
+
+    let nextMessagePreviews = existing.messagePreviews;
+    if (patch.messagePreviews !== undefined) {
+        nextMessagePreviews = Boolean(patch.messagePreviews);
+    }
+
+    let nextAvatar = existing.avatar;
+    if (patch.avatar !== undefined) {
+        if (typeof patch.avatar !== "string") {
+            return { error: "Invalid profile picture value" };
+        }
+        const trimmedAvatar = patch.avatar.trim();
+        if (trimmedAvatar === "") {
+            nextAvatar = "";
+        } else if (/^https?:\/\//i.test(trimmedAvatar)) {
+            if (trimmedAvatar.length > 2048) {
+                return { error: "Profile picture URL is too long" };
+            }
+            nextAvatar = trimmedAvatar;
+        } else if (
+            /^data:image\/(?:png|jpe?g|webp|gif);base64,[A-Za-z0-9+/=]+$/i.test(
+                trimmedAvatar
+            )
+        ) {
+            if (trimmedAvatar.length > 350_000) {
+                return { error: "Profile picture image is too large" };
+            }
+            nextAvatar = trimmedAvatar;
+        } else {
+            return {
+                error: "Profile picture must be an image upload or http(s) URL",
+            };
+        }
+    }
+
     try {
-        const { rows } = await query(
+        await query(
             `
             UPDATE users
-            SET name = $2, username = $3, bio = $4, updated_at = NOW()
-            WHERE id = $1
-            RETURNING *;
+            SET
+                name = $2,
+                username = $3,
+                bio = $4,
+                appearance = $5,
+                read_receipts = $6,
+                message_previews = $7,
+                avatar = $8,
+                updated_at = NOW()
+            WHERE id = $1;
             `,
-            [userId, nextName, nextUsername, nextBio]
+            [
+                userId,
+                nextName,
+                nextUsername,
+                nextBio,
+                nextAppearance,
+                nextReadReceipts,
+                nextMessagePreviews,
+                nextAvatar,
+            ]
         );
-        return { user: mapUserRow(rows[0]) };
+        return { user: await findUserById(userId) };
     } catch (err) {
         if (err && err.code === "23505") {
             return { error: "Username is already taken" };
@@ -259,23 +375,121 @@ export async function updateUser(userId, patch) {
     }
 }
 
+export async function createSession(userId, req = null) {
+    const sessionId = crypto.randomUUID();
+    const userAgent = String(req?.headers?.["user-agent"] || "").slice(0, 500);
+    const deviceLabel = parseDeviceLabel(userAgent);
+
+    await query(
+        `
+        INSERT INTO user_sessions (id, user_id, device_label, user_agent)
+        VALUES ($1, $2, $3, $4);
+        `,
+        [sessionId, userId, deviceLabel, userAgent]
+    );
+
+    const token = signToken({ type: "session", sub: userId, jti: sessionId });
+    return { token, sessionId };
+}
+
+export async function verifySessionToken(token) {
+    const payload = verifyToken(token);
+    if (!payload || payload.type !== "session" || !payload.sub || !payload.jti) {
+        return null;
+    }
+
+    const { rows: sessRows } = await query(
+        `
+        SELECT id, user_id, last_seen_at, revoked_at
+        FROM user_sessions
+        WHERE id = $1 AND user_id = $2
+        LIMIT 1;
+        `,
+        [payload.jti, payload.sub]
+    );
+    const session = sessRows[0];
+    if (!session || session.revoked_at) {
+        return null;
+    }
+
+    const lastSeenMs = session.last_seen_at
+        ? new Date(session.last_seen_at).getTime()
+        : 0;
+    if (Date.now() - lastSeenMs > 30_000) {
+        query("UPDATE user_sessions SET last_seen_at = NOW() WHERE id = $1;", [
+            session.id,
+        ]).catch(() => {});
+    }
+
+    const user = await findUserById(payload.sub);
+    if (!user) return null;
+
+    return { user, payload };
+}
+
+export async function listUserSessions(userId, currentSessionId = null) {
+    const { rows } = await query(
+        `
+        SELECT id, device_label, user_agent, created_at, last_seen_at
+        FROM user_sessions
+        WHERE user_id = $1 AND revoked_at IS NULL
+        ORDER BY (id = $2) DESC, last_seen_at DESC;
+        `,
+        [userId, currentSessionId]
+    );
+
+    return rows.map((row) => ({
+        id: row.id,
+        deviceLabel: row.device_label,
+        userAgent: row.user_agent,
+        createdAt: new Date(row.created_at).toISOString(),
+        lastSeenAt: new Date(row.last_seen_at).toISOString(),
+        isCurrent: Boolean(currentSessionId && row.id === currentSessionId),
+    }));
+}
+
+export async function revokeSession(sessionId, userId) {
+    const { rowCount } = await query(
+        `
+        UPDATE user_sessions
+        SET revoked_at = NOW()
+        WHERE id = $1 AND user_id = $2 AND revoked_at IS NULL;
+        `,
+        [sessionId, userId]
+    );
+    if (rowCount > 0) {
+        revokedTokenIds.add(sessionId);
+    }
+    return rowCount > 0;
+}
+
+export async function revokeOtherSessions(userId, currentSessionId) {
+    const { rows } = await query(
+        `
+        UPDATE user_sessions
+        SET revoked_at = NOW()
+        WHERE user_id = $1
+          AND ($2::uuid IS NULL OR id <> $2::uuid)
+          AND revoked_at IS NULL
+        RETURNING id;
+        `,
+        [userId, currentSessionId || null]
+    );
+    rows.forEach((r) => revokedTokenIds.add(r.id));
+    return rows.length;
+}
+
 export async function requireAuth(req, res, next) {
     try {
         const token = extractToken(req);
-        const payload = verifyToken(token);
-        if (!payload || payload.type !== "session" || !payload.sub) {
+        const verified = await verifySessionToken(token);
+        if (!verified) {
             res.status(401).json({ error: "Authentication required" });
             return;
         }
 
-        const user = await findUserById(payload.sub);
-        if (!user) {
-            res.status(401).json({ error: "User session no longer exists" });
-            return;
-        }
-
-        req.user = user;
-        req.tokenPayload = payload;
+        req.user = verified.user;
+        req.tokenPayload = verified.payload;
         next();
     } catch (err) {
         next(err);
@@ -333,9 +547,17 @@ export function verifyOtpChallenge(phone, rawCode) {
     return { ok: true };
 }
 
-export function revokeToken(payload) {
+export async function revokeToken(payload) {
     if (payload?.jti) {
         revokedTokenIds.add(payload.jti);
+        await query(
+            `
+            UPDATE user_sessions
+            SET revoked_at = NOW()
+            WHERE id = $1 AND revoked_at IS NULL;
+            `,
+            [payload.jti]
+        ).catch(() => {});
     }
 }
 
@@ -347,8 +569,12 @@ export function toPublicUser(user) {
         username: user.username,
         bio: user.bio,
         avatar: user.avatar,
-        verifiedDevices: user.verifiedDevices,
-        passcodeLabel: user.passcodeLabel,
-        blockedCount: user.blockedCount,
+        blockedCount: Number(user.blockedCount ?? 0),
+        activeSessionsCount: Number(user.activeSessionsCount ?? 1),
+        settings: {
+            appearance: user.appearance === "dark" ? "dark" : "light",
+            readReceipts: user.readReceipts !== false,
+            messagePreviews: user.messagePreviews !== false,
+        },
     };
 }

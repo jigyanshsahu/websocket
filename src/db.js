@@ -34,6 +34,9 @@ export async function initDb() {
             verified_devices INTEGER NOT NULL DEFAULT 1,
             passcode_label VARCHAR(64) NOT NULL DEFAULT '6-digit PIN',
             blocked_count INTEGER NOT NULL DEFAULT 0,
+            appearance VARCHAR(16) NOT NULL DEFAULT 'light',
+            read_receipts BOOLEAN NOT NULL DEFAULT TRUE,
+            message_previews BOOLEAN NOT NULL DEFAULT TRUE,
             last_seen_at TIMESTAMPTZ,
             created_at TIMESTAMPTZ NOT NULL DEFAULT NOW(),
             updated_at TIMESTAMPTZ NOT NULL DEFAULT NOW()
@@ -42,7 +45,42 @@ export async function initDb() {
 
     await pool.query(`
         ALTER TABLE users
-        ADD COLUMN IF NOT EXISTS last_seen_at TIMESTAMPTZ;
+        ADD COLUMN IF NOT EXISTS last_seen_at TIMESTAMPTZ,
+        ADD COLUMN IF NOT EXISTS appearance VARCHAR(16) NOT NULL DEFAULT 'light',
+        ADD COLUMN IF NOT EXISTS read_receipts BOOLEAN NOT NULL DEFAULT TRUE,
+        ADD COLUMN IF NOT EXISTS message_previews BOOLEAN NOT NULL DEFAULT TRUE;
+    `);
+
+    await pool.query(`
+        CREATE TABLE IF NOT EXISTS user_sessions (
+            id UUID PRIMARY KEY,
+            user_id UUID NOT NULL REFERENCES users(id) ON DELETE CASCADE,
+            device_label VARCHAR(120) NOT NULL DEFAULT 'Web Browser',
+            user_agent TEXT NOT NULL DEFAULT '',
+            created_at TIMESTAMPTZ NOT NULL DEFAULT NOW(),
+            last_seen_at TIMESTAMPTZ NOT NULL DEFAULT NOW(),
+            revoked_at TIMESTAMPTZ
+        );
+    `);
+
+    await pool.query(`
+        CREATE INDEX IF NOT EXISTS idx_user_sessions_user_active
+        ON user_sessions (user_id, last_seen_at DESC)
+        WHERE revoked_at IS NULL;
+    `);
+
+    await pool.query(`
+        CREATE TABLE IF NOT EXISTS blocked_users (
+            blocker_id UUID NOT NULL REFERENCES users(id) ON DELETE CASCADE,
+            blocked_id UUID NOT NULL REFERENCES users(id) ON DELETE CASCADE,
+            created_at TIMESTAMPTZ NOT NULL DEFAULT NOW(),
+            PRIMARY KEY (blocker_id, blocked_id)
+        );
+    `);
+
+    await pool.query(`
+        CREATE INDEX IF NOT EXISTS idx_blocked_users_blocked
+        ON blocked_users (blocked_id);
     `);
 
     await pool.query(`
@@ -90,6 +128,12 @@ export async function initDb() {
         ON messages (conversation_id, created_at ASC);
     `);
 
+    await pool.query(`
+        CREATE UNIQUE INDEX IF NOT EXISTS idx_messages_client_msg_id
+        ON messages (conversation_id, sender_id, client_msg_id)
+        WHERE client_msg_id IS NOT NULL;
+    `);
+
     // Seed demo accounts idempotently so 1-user and 2-user login/discovery work out of the box
     const seededUsers = [
         [
@@ -98,7 +142,7 @@ export async function initDb() {
             "Clara Vance",
             "claravance",
             "Bookbinder & typographer. Quietly reading in Lisbon.",
-            "https://lh3.googleusercontent.com/aida-public/AB6AXuDkUUfb01sGj_UIKREzpZo-vL2bNbBEXRpPzfnx6Wb8XR0eft-1yUwVlycmjJ9LzZY61VbUjrtGM43SCMKFs84nH9Jz5A5Bnm2ACKuyJ2QJBHkrlrZ4jjX84IVt8dDaTaQChUWuQCzvzQxPxWYN0wYBwx5uLsygZmyMvQ-Rk8CKl_EoD_9_-AJww7AViA997_TPjIV3kKrJ9Ux3qMH7TzvK5etk1uiE6Yrt-tfAxegm",
+            "",
             2,
             "Face ID & 6-digit PIN",
             0,
@@ -109,7 +153,7 @@ export async function initDb() {
             "Elena Rostova",
             "elena.v",
             "Editorial director & film photographer.",
-            "https://lh3.googleusercontent.com/aida-public/AB6AXuC_QuAX2qM70-h5Q1VKYYUfqXUB6ugj9zEKpTBROXyVPHi0LR090Iy0n0iIJ4KmnGoG4lUA2qfAoUkvTl0Y4sIJhI-VmiYrElAihHsRK1WLBhXkkCVd8E8VrHW427EbeDkBkuTTXN8c_prcwWTLWc_giHZ228tHsQ9RsMJnaMNy7nS34DYhbOFO3z-U9vFuzQmmrZDtzR5W8KUE2uNx-OGQClSNAJ49N7lYO2EdpSDn",
+            "",
             1,
             "6-digit PIN",
             0,
@@ -120,7 +164,7 @@ export async function initDb() {
             "Sora Takahashi",
             "sorat",
             "Type designer & ceramicist.",
-            "https://lh3.googleusercontent.com/aida-public/AB6AXuBHPxeqUh3giSkStdmegv6qRe8qQHQuM8EcSKkgkkutiCI7dAy2tA6ThaKE_8LecijjAIvz5VgDMi-b7A0lp4QagphhomwLspEF8SCSI4STAkkWPKE3r1XxwnCNHzupRIMroYNIwOOtYoYck3YxSDRDTqsDifGOdwjxnCXW54XAngEqhrug6bta1_XRSxQKIcur1SCjyz3-LFnW3A-aVyh8J28u-78GaZhO-kZMyJSv",
+            "",
             1,
             "6-digit PIN",
             0,
@@ -147,6 +191,18 @@ export async function initDb() {
             userRow
         );
     }
+
+    // Ensure seeded demo accounts start with the default avatar unless customized
+    await pool.query(`
+        UPDATE users
+        SET avatar = ''
+        WHERE id IN (
+            '00000000-0000-4000-8000-000000000001',
+            '00000000-0000-4000-8000-000000000002',
+            '00000000-0000-4000-8000-000000000003'
+        )
+        AND avatar LIKE 'https://lh3.googleusercontent.com/aida-public/%';
+    `);
 
     // Seed one starter conversation between Clara and Elena if no conversations exist yet
     const { rows: convCountRows } = await pool.query(

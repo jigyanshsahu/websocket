@@ -3,30 +3,38 @@ import { config } from "./config.js";
 import { pingDb } from "./db.js";
 import { getStats, getUsersList, isAuthUserOnline } from "./state.js";
 import {
+    blockUser,
     clearConversationForUser,
     createMessage,
     getConversationMessages,
     getConversationPeerIds,
     getDiscoverUsers,
     getOrCreateDirectConversation,
+    listBlockedUsers,
     listUserConversations,
     mapMessageRow,
     markConversationRead,
     toggleUserContact,
+    unblockUser,
 } from "./chat.js";
 import {
+    emitDeliveryReceiptToSender,
     emitMessageToParticipants,
     emitReadReceiptToParticipants,
 } from "./websocket.js";
 import {
     clearSessionCookie,
     createOtpChallenge,
+    createSession,
     createUser,
     extractToken,
     findUserByPhone,
     isUsernameAvailable,
+    listUserSessions,
     normalizePhone,
     requireAuth,
+    revokeOtherSessions,
+    revokeSession,
     revokeToken,
     sanitizeUsername,
     setSessionCookie,
@@ -70,7 +78,7 @@ export function createApp({ isShuttingDown = () => false } = {}) {
         next();
     });
 
-    app.use(express.json({ limit: "64kb" }));
+    app.use(express.json({ limit: "512kb" }));
 
     // Lightweight request logger
     app.use((req, res, next) => {
@@ -161,9 +169,10 @@ export function createApp({ isShuttingDown = () => false } = {}) {
             return;
         }
 
-        const token = signToken({ type: "session", sub: user.id });
+        const { token } = await createSession(user.id, req);
+        const freshUser = await findUserByPhone(normalized);
         setSessionCookie(req, res, token);
-        res.json({ user: toPublicUser(user), token });
+        res.json({ user: toPublicUser(freshUser || user), token });
     });
 
     app.post("/api/auth/register/verify-otp", async (req, res) => {
@@ -244,9 +253,12 @@ export function createApp({ isShuttingDown = () => false } = {}) {
             return;
         }
 
-        const token = signToken({ type: "session", sub: created.user.id });
+        const { token } = await createSession(created.user.id, req);
         setSessionCookie(req, res, token);
-        res.status(201).json({ user: toPublicUser(created.user), token });
+        res.status(201).json({
+            user: toPublicUser({ ...created.user, activeSessionsCount: 1 }),
+            token,
+        });
     });
 
     app.get("/api/auth/me", requireAuth, (req, res) => {
@@ -254,8 +266,24 @@ export function createApp({ isShuttingDown = () => false } = {}) {
     });
 
     app.patch("/api/auth/me", requireAuth, async (req, res) => {
-        const { name, username, bio } = req.body || {};
-        const result = await updateUser(req.user.id, { name, username, bio });
+        const {
+            name,
+            username,
+            bio,
+            avatar,
+            appearance,
+            readReceipts,
+            messagePreviews,
+        } = req.body || {};
+        const result = await updateUser(req.user.id, {
+            name,
+            username,
+            bio,
+            avatar,
+            appearance,
+            readReceipts,
+            messagePreviews,
+        });
         if (!result) {
             res.status(404).json({ error: "User not found" });
             return;
@@ -268,17 +296,65 @@ export function createApp({ isShuttingDown = () => false } = {}) {
         res.json({ user: toPublicUser(result.user) });
     });
 
-    app.post("/api/auth/logout", (req, res) => {
+    app.post("/api/auth/logout", async (req, res) => {
         const token = extractToken(req);
         const payload = verifyToken(token);
         if (payload) {
-            revokeToken(payload);
+            await revokeToken(payload);
         }
         clearSessionCookie(res);
         res.json({ ok: true });
     });
 
+    app.get("/api/auth/sessions", requireAuth, async (req, res) => {
+        const sessions = await listUserSessions(
+            req.user.id,
+            req.tokenPayload?.jti
+        );
+        res.json({ sessions });
+    });
+
+    app.delete("/api/auth/sessions/:id", requireAuth, async (req, res) => {
+        const revoked = await revokeSession(req.params.id, req.user.id);
+        if (!revoked) {
+            res.status(404).json({ error: "Session not found" });
+            return;
+        }
+        res.json({ ok: true });
+    });
+
+    app.post("/api/auth/sessions/revoke-others", requireAuth, async (req, res) => {
+        const revokedCount = await revokeOtherSessions(
+            req.user.id,
+            req.tokenPayload?.jti
+        );
+        res.json({ ok: true, revokedCount });
+    });
+
     // --- Real-Time Chat & Directory API ---
+    app.get("/api/users/blocked", requireAuth, async (req, res) => {
+        const blockedUsers = await listBlockedUsers(req.user.id);
+        res.json({ blockedUsers });
+    });
+
+    app.post("/api/users/:userId/block", requireAuth, async (req, res) => {
+        const result = await blockUser(req.user.id, req.params.userId);
+        if (result.error) {
+            res.status(result.status || 400).json({ error: result.error });
+            return;
+        }
+        res.json(result);
+    });
+
+    app.delete("/api/users/:userId/block", requireAuth, async (req, res) => {
+        const result = await unblockUser(req.user.id, req.params.userId);
+        if (result.error) {
+            res.status(result.status || 400).json({ error: result.error });
+            return;
+        }
+        res.json(result);
+    });
+
     app.get("/api/users/discover", requireAuth, async (req, res) => {
         const q = typeof req.query.q === "string" ? req.query.q : "";
         const contacts = await getDiscoverUsers(req.user.id, q);
@@ -313,12 +389,32 @@ export function createApp({ isShuttingDown = () => false } = {}) {
     });
 
     app.get("/api/conversations/:id/messages", requireAuth, async (req, res) => {
-        const result = await getConversationMessages(req.params.id, req.user.id);
+        const before =
+            typeof req.query.before === "string" ? req.query.before : null;
+        const limit = req.query.limit ? Number(req.query.limit) : 30;
+        const result = await getConversationMessages(req.params.id, req.user.id, {
+            before,
+            limit,
+        });
         if (result.error) {
             res.status(result.status || 400).json({ error: result.error });
             return;
         }
-        res.json({ messages: result.messages });
+        if (Array.isArray(result.deliveredUpdates)) {
+            result.deliveredUpdates.forEach((upd) => {
+                emitDeliveryReceiptToSender({
+                    conversationId: upd.conversationId,
+                    senderId: upd.senderId,
+                    recipientId: req.user.id,
+                    messageIds: upd.messageIds,
+                });
+            });
+        }
+        res.json({
+            messages: result.messages,
+            hasMore: result.hasMore,
+            nextCursor: result.nextCursor,
+        });
     });
 
     app.post("/api/conversations/:id/messages", requireAuth, async (req, res) => {
@@ -341,13 +437,17 @@ export function createApp({ isShuttingDown = () => false } = {}) {
             return;
         }
 
-        emitMessageToParticipants({
-            row: result.row,
-            senderId: req.user.id,
-            peerId: result.peerId,
-        });
+        if (!result.deduplicated) {
+            emitMessageToParticipants({
+                row: result.row,
+                senderId: req.user.id,
+                peerId: result.peerId,
+            });
+        }
 
-        res.status(201).json({ message: mapMessageRow(result.row, req.user.id) });
+        res.status(result.deduplicated ? 200 : 201).json({
+            message: mapMessageRow(result.row, req.user.id),
+        });
     });
 
     app.post("/api/conversations/:id/read", requireAuth, async (req, res) => {

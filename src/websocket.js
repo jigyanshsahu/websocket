@@ -2,16 +2,17 @@ import { WebSocketServer, WebSocket } from "ws";
 import { randomUUID } from "crypto";
 import { config } from "./config.js";
 import {
-    findUserById,
     parseCookies,
     toPublicUser,
-    verifyToken,
+    verifySessionToken,
 } from "./auth.js";
 import {
     createMessage,
     getConversationPeerIds,
+    isBlockedBetween,
     mapMessageRow,
     markConversationRead,
+    markIncomingDeliveredForUser,
     updateUserLastSeen,
 } from "./chat.js";
 import {
@@ -37,8 +38,8 @@ function send(ws, payload) {
     }
 }
 
-function sendError(ws, message) {
-    send(ws, { type: "error", message });
+function sendError(ws, message, extra = {}) {
+    send(ws, { type: "error", message, ...extra });
 }
 
 // Coerce raw `message` event payload into a single Buffer for reliable size checks and parsing.
@@ -114,6 +115,21 @@ export function emitReadReceiptToParticipants({
     }
 }
 
+export function emitDeliveryReceiptToSender({
+    conversationId,
+    senderId,
+    recipientId,
+    messageIds = [],
+}) {
+    if (!senderId || messageIds.length === 0) return;
+    sendToUserSockets(senderId, {
+        type: "deliveryReceipt",
+        conversationId,
+        recipientId,
+        messageIds,
+    });
+}
+
 function sendPrivateHistory(ws, myId, targetId) {
     const key = conversationKey(myId, targetId);
     const hist = privateHistory.get(key) || [];
@@ -152,12 +168,11 @@ export function attachWebSocketServer(server) {
         ws.isAlive = true;
 
         async function authenticateWithToken(token) {
-            const payload = verifyToken(token);
-            if (!payload || payload.type !== "session" || !payload.sub) {
+            const verified = await verifySessionToken(token);
+            if (!verified) {
                 return null;
             }
-            const user = await findUserById(payload.sub);
-            if (!user) return null;
+            const { user } = verified;
 
             if (authUserId === user.id) {
                 return user;
@@ -190,6 +205,18 @@ export function attachWebSocketServer(server) {
                     userId: authUserId,
                     online: true,
                 });
+                markIncomingDeliveredForUser(authUserId)
+                    .then((updates) => {
+                        updates.forEach((upd) => {
+                            emitDeliveryReceiptToSender({
+                                conversationId: upd.conversationId,
+                                senderId: upd.senderId,
+                                recipientId: authUserId,
+                                messageIds: upd.messageIds,
+                            });
+                        });
+                    })
+                    .catch(() => {});
             }
             return user;
         }
@@ -259,7 +286,10 @@ export function attachWebSocketServer(server) {
                         authUserId
                     );
                     if (!access) {
-                        sendError(ws, "Conversation not found");
+                        sendError(ws, "Conversation not found", {
+                            conversationId: data.conversationId,
+                            clientMsgId: data.clientMsgId,
+                        });
                         return;
                     }
 
@@ -271,15 +301,26 @@ export function attachWebSocketServer(server) {
                         recipientOnline: isAuthUserOnline(access.peerId),
                     });
                     if (result.error) {
-                        sendError(ws, result.error);
+                        sendError(ws, result.error, {
+                            conversationId: data.conversationId,
+                            clientMsgId: data.clientMsgId,
+                        });
                         return;
                     }
 
-                    emitMessageToParticipants({
-                        row: result.row,
-                        senderId: authUserId,
-                        peerId: result.peerId,
-                    });
+                    if (result.deduplicated) {
+                        send(ws, {
+                            type: "message",
+                            conversationId: result.row.conversation_id,
+                            message: mapMessageRow(result.row, authUserId),
+                        });
+                    } else {
+                        emitMessageToParticipants({
+                            row: result.row,
+                            senderId: authUserId,
+                            peerId: result.peerId,
+                        });
+                    }
                     return;
                 }
 
@@ -289,6 +330,11 @@ export function attachWebSocketServer(server) {
                         authUserId
                     );
                     if (!access || !access.peerId) return;
+                    const blockStatus = await isBlockedBetween(
+                        authUserId,
+                        access.peerId
+                    );
+                    if (blockStatus.anyBlocked) return;
 
                     sendToUserSockets(access.peerId, {
                         type: "typing",
