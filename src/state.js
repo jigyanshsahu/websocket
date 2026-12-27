@@ -1,11 +1,49 @@
 import { config } from "./config.js";
 
-// clientId -> { ws, userId, publicKey }
+// Legacy CLI state: clientId -> { ws, userId, publicKey }
 export const clients = new Map();
-// userid -> clientId
+// Legacy CLI state: userid -> clientId
 export const userIds = new Map();
-// conversation key (sorted "idA::idB") -> recent private message history (capped)
+// Legacy CLI state: conversation key (sorted "idA::idB") -> recent private message history (capped)
 export const privateHistory = new Map();
+
+// Authenticated app WebSocket sessions: userId -> Set<WebSocket>
+export const authUserSockets = new Map();
+
+export function addAuthSocket(userId, ws) {
+    let sockets = authUserSockets.get(userId);
+    if (!sockets) {
+        sockets = new Set();
+        authUserSockets.set(userId, sockets);
+    }
+    const wasOffline = sockets.size === 0;
+    sockets.add(ws);
+    return wasOffline;
+}
+
+export function removeAuthSocket(userId, ws) {
+    const sockets = authUserSockets.get(userId);
+    if (!sockets) return false;
+    sockets.delete(ws);
+    if (sockets.size === 0) {
+        authUserSockets.delete(userId);
+        return true; // became offline
+    }
+    return false;
+}
+
+export function isAuthUserOnline(userId) {
+    const sockets = authUserSockets.get(userId);
+    return Boolean(sockets && sockets.size > 0);
+}
+
+export function getAuthUserSockets(userId) {
+    return authUserSockets.get(userId) || new Set();
+}
+
+export function getOnlineAuthUserIds() {
+    return Array.from(authUserSockets.keys());
+}
 
 export function resolveIdentity(clientId) {
     const entry = clients.get(clientId);
@@ -42,6 +80,7 @@ export function getStats() {
     return {
         connections: clients.size,
         users: userIds.size,
+        authenticatedUsers: authUserSockets.size,
         privateHistoryCount: privateHistory.size,
         uptimeSeconds: Math.floor(process.uptime()),
     };

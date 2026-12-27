@@ -2,18 +2,37 @@ import { WebSocketServer, WebSocket } from "ws";
 import { randomUUID } from "crypto";
 import { config } from "./config.js";
 import {
+    findUserById,
+    parseCookies,
+    toPublicUser,
+    verifyToken,
+} from "./auth.js";
+import {
+    createMessage,
+    getConversationPeerIds,
+    mapMessageRow,
+    markConversationRead,
+    updateUserLastSeen,
+} from "./chat.js";
+import {
+    addAuthSocket,
+    authUserSockets,
     clients,
     userIds,
     privateHistory,
     resolveIdentity,
     conversationKey,
     addPrivateHistory,
+    getAuthUserSockets,
+    getOnlineAuthUserIds,
     getUsersList,
     getPublicKeysList,
+    isAuthUserOnline,
+    removeAuthSocket,
 } from "./state.js";
 
 function send(ws, payload) {
-    if (ws.readyState === WebSocket.OPEN) {
+    if (ws && ws.readyState === WebSocket.OPEN) {
         ws.send(JSON.stringify(payload));
     }
 }
@@ -28,6 +47,71 @@ function toBuffer(message) {
     if (message instanceof ArrayBuffer) return Buffer.from(message);
     if (Array.isArray(message)) return Buffer.concat(message.map(toBuffer));
     return Buffer.from(String(message));
+}
+
+function extractUpgradeToken(req) {
+    if (!req) return null;
+    try {
+        const parsed = new URL(req.url || "/", "http://localhost");
+        const queryToken = parsed.searchParams.get("token");
+        if (queryToken) return queryToken;
+    } catch {
+        // Ignore malformed URL
+    }
+    const cookies = parseCookies(req.headers?.cookie || "");
+    return cookies[config.sessionCookieName] || null;
+}
+
+function sendToUserSockets(userId, payload) {
+    const sockets = getAuthUserSockets(userId);
+    sockets.forEach((clientWs) => {
+        send(clientWs, payload);
+    });
+}
+
+function broadcastPresence(payload) {
+    const raw = JSON.stringify(payload);
+    authUserSockets.forEach((sockets) => {
+        sockets.forEach((clientWs) => {
+            if (clientWs.readyState === WebSocket.OPEN) {
+                clientWs.send(raw);
+            }
+        });
+    });
+}
+
+export function emitMessageToParticipants({ row, senderId, peerId }) {
+    const conversationId = row.conversation_id;
+    sendToUserSockets(senderId, {
+        type: "message",
+        conversationId,
+        message: mapMessageRow(row, senderId),
+    });
+    if (peerId && peerId !== senderId) {
+        sendToUserSockets(peerId, {
+            type: "message",
+            conversationId,
+            message: mapMessageRow(row, peerId),
+        });
+    }
+}
+
+export function emitReadReceiptToParticipants({
+    conversationId,
+    readerId,
+    peerId,
+    messageIds = [],
+}) {
+    const payload = {
+        type: "readReceipt",
+        conversationId,
+        readerId,
+        messageIds,
+    };
+    sendToUserSockets(readerId, payload);
+    if (peerId && peerId !== readerId) {
+        sendToUserSockets(peerId, payload);
+    }
 }
 
 function sendPrivateHistory(ws, myId, targetId) {
@@ -59,27 +143,80 @@ export function attachWebSocketServer(server) {
         broadcastAll({ type: "publicKeys", keys: getPublicKeysList() });
     }
 
-    wss.on("connection", (ws) => {
+    wss.on("connection", (ws, req) => {
         const clientId = randomUUID();
-        let userId = null;
+        let legacyUserId = null;
+        let authUserId = null;
+        let isLegacyMode = false;
 
         ws.isAlive = true;
-        clients.set(clientId, { ws, userId: null, publicKey: null });
 
-        console.log("Connected:", clientId);
+        async function authenticateWithToken(token) {
+            const payload = verifyToken(token);
+            if (!payload || payload.type !== "session" || !payload.sub) {
+                return null;
+            }
+            const user = await findUserById(payload.sub);
+            if (!user) return null;
 
-        send(ws, {
-            type: "welcome",
-            clientId,
-            message:
-                "Choose a userid before sending messages: { type: 'setUserid', userid: 'yourname' }",
-        });
+            if (authUserId === user.id) {
+                return user;
+            }
+
+            if (authUserId) {
+                const becameOffline = removeAuthSocket(authUserId, ws);
+                if (becameOffline) {
+                    broadcastPresence({
+                        type: "presence",
+                        userId: authUserId,
+                        online: false,
+                        lastSeen: "Last seen just now",
+                    });
+                }
+            }
+
+            authUserId = user.id;
+            const wasOffline = addAuthSocket(authUserId, ws);
+
+            send(ws, {
+                type: "authenticated",
+                user: toPublicUser(user),
+                onlineUserIds: getOnlineAuthUserIds(),
+            });
+
+            if (wasOffline) {
+                broadcastPresence({
+                    type: "presence",
+                    userId: authUserId,
+                    online: true,
+                });
+            }
+            return user;
+        }
+
+        const upgradeToken = extractUpgradeToken(req);
+        const initAuthPromise = upgradeToken
+            ? authenticateWithToken(upgradeToken).catch(() => null)
+            : Promise.resolve(null);
+
+        if (!upgradeToken) {
+            isLegacyMode = true;
+            clients.set(clientId, { ws, userId: null, publicKey: null });
+            send(ws, {
+                type: "welcome",
+                clientId,
+                message:
+                    "Choose a userid before sending messages: { type: 'setUserid', userid: 'yourname' }",
+            });
+        }
 
         ws.on("pong", () => {
             ws.isAlive = true;
         });
 
-        ws.on("message", (message) => {
+        ws.on("message", async (message) => {
+            await initAuthPromise;
+
             const buf = toBuffer(message);
 
             if (buf.length > config.maxMessageSize) {
@@ -100,6 +237,102 @@ export function attachWebSocketServer(server) {
                 return;
             }
 
+            // App authentication via frame
+            if (data.type === "auth") {
+                const user = await authenticateWithToken(data.token).catch(() => null);
+                if (!user) {
+                    sendError(ws, "Authentication failed");
+                    return;
+                }
+                if (isLegacyMode) {
+                    isLegacyMode = false;
+                    clients.delete(clientId);
+                }
+                return;
+            }
+
+            // Authenticated app messaging protocol
+            if (authUserId) {
+                if (data.type === "sendMessage") {
+                    const access = await getConversationPeerIds(
+                        data.conversationId,
+                        authUserId
+                    );
+                    if (!access) {
+                        sendError(ws, "Conversation not found");
+                        return;
+                    }
+
+                    const result = await createMessage({
+                        conversationId: data.conversationId,
+                        senderId: authUserId,
+                        text: data.text,
+                        clientMsgId: data.clientMsgId,
+                        recipientOnline: isAuthUserOnline(access.peerId),
+                    });
+                    if (result.error) {
+                        sendError(ws, result.error);
+                        return;
+                    }
+
+                    emitMessageToParticipants({
+                        row: result.row,
+                        senderId: authUserId,
+                        peerId: result.peerId,
+                    });
+                    return;
+                }
+
+                if (data.type === "typing") {
+                    const access = await getConversationPeerIds(
+                        data.conversationId,
+                        authUserId
+                    );
+                    if (!access || !access.peerId) return;
+
+                    sendToUserSockets(access.peerId, {
+                        type: "typing",
+                        conversationId: data.conversationId,
+                        userId: authUserId,
+                        isTyping: Boolean(data.isTyping),
+                    });
+                    return;
+                }
+
+                if (data.type === "markRead") {
+                    const res = await markConversationRead({
+                        conversationId: data.conversationId,
+                        userId: authUserId,
+                        sendReadReceipt: data.sendReadReceipt !== false,
+                    });
+                    if (res.error) return;
+
+                    if (
+                        data.sendReadReceipt !== false &&
+                        res.updatedIds.length > 0
+                    ) {
+                        emitReadReceiptToParticipants({
+                            conversationId: data.conversationId,
+                            readerId: authUserId,
+                            peerId: res.peerId,
+                            messageIds: res.updatedIds,
+                        });
+                    }
+                    return;
+                }
+
+                if (data.type === "ping") {
+                    send(ws, { type: "pong" });
+                    return;
+                }
+            }
+
+            // Legacy CLI protocol (client.js)
+            if (!clients.has(clientId)) {
+                isLegacyMode = true;
+                clients.set(clientId, { ws, userId: null, publicKey: null });
+            }
+
             if (data.type === "setUserid") {
                 const { userid } = data;
                 if (!userid || typeof userid !== "string") {
@@ -110,13 +343,13 @@ export function attachWebSocketServer(server) {
                     sendError(ws, "userid already taken");
                     return;
                 }
-                if (userId) {
-                    userIds.delete(userId);
+                if (legacyUserId) {
+                    userIds.delete(legacyUserId);
                 }
 
-                userId = userid;
+                legacyUserId = userid;
                 userIds.set(userid, clientId);
-                clients.get(clientId).userId = userId;
+                clients.get(clientId).userId = legacyUserId;
 
                 send(ws, { type: "success", message: `Userid set to ${userid}` });
                 broadcastUserList();
@@ -126,7 +359,7 @@ export function attachWebSocketServer(server) {
 
             // Store and relay client public keys only; private keys never leave clients.
             if (data.type === "setPublicKey") {
-                if (typeof data.publicKey !== "string" || !userId) {
+                if (typeof data.publicKey !== "string" || !legacyUserId) {
                     sendError(ws, "Set a userid and provide a public key first");
                     return;
                 }
@@ -148,13 +381,13 @@ export function attachWebSocketServer(server) {
                 }
                 const targetClientId = userIds.get(targetId) ?? targetId;
                 const targetIdentity = resolveIdentity(targetClientId);
-                const myIdentity = userId || clientId;
+                const myIdentity = legacyUserId || clientId;
                 sendPrivateHistory(ws, myIdentity, targetIdentity);
                 return;
             }
 
-            // Private message
-            const senderId = userId || clientId;
+            // Legacy private message
+            const senderId = legacyUserId || clientId;
             const receiverClientId = userIds.get(data.targetId) ?? data.targetId;
             const receiverEntry = clients.get(receiverClientId);
             const receiver = receiverEntry?.ws;
@@ -186,17 +419,32 @@ export function attachWebSocketServer(server) {
         });
 
         ws.on("close", () => {
-            if (userId) {
-                userIds.delete(userId);
+            if (authUserId) {
+                const becameOffline = removeAuthSocket(authUserId, ws);
+                if (becameOffline) {
+                    updateUserLastSeen(authUserId).catch(() => {});
+                    broadcastPresence({
+                        type: "presence",
+                        userId: authUserId,
+                        online: false,
+                        lastSeen: "Last seen just now",
+                    });
+                }
             }
-            clients.delete(clientId);
-            broadcastUserList();
-            broadcastPublicKeys();
-            console.log("Disconnected:", clientId);
+
+            if (isLegacyMode || clients.has(clientId)) {
+                if (legacyUserId) {
+                    userIds.delete(legacyUserId);
+                }
+                clients.delete(clientId);
+                broadcastUserList();
+                broadcastPublicKeys();
+            }
+            console.log("Disconnected:", authUserId || clientId);
         });
 
         ws.on("error", (err) => {
-            console.error("WebSocket error:", clientId, err.message);
+            console.error("WebSocket error:", authUserId || clientId, err.message);
         });
     });
 

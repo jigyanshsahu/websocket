@@ -1,7 +1,23 @@
 import express from "express";
 import { config } from "./config.js";
 import { pingDb } from "./db.js";
-import { getStats, getUsersList } from "./state.js";
+import { getStats, getUsersList, isAuthUserOnline } from "./state.js";
+import {
+    clearConversationForUser,
+    createMessage,
+    getConversationMessages,
+    getConversationPeerIds,
+    getDiscoverUsers,
+    getOrCreateDirectConversation,
+    listUserConversations,
+    mapMessageRow,
+    markConversationRead,
+    toggleUserContact,
+} from "./chat.js";
+import {
+    emitMessageToParticipants,
+    emitReadReceiptToParticipants,
+} from "./websocket.js";
 import {
     clearSessionCookie,
     createOtpChallenge,
@@ -45,7 +61,7 @@ export function createApp({ isShuttingDown = () => false } = {}) {
             res.setHeader("Access-Control-Allow-Origin", config.corsOrigin);
         }
         res.setHeader("Access-Control-Allow-Credentials", "true");
-        res.setHeader("Access-Control-Allow-Methods", "GET,POST,PATCH,OPTIONS");
+        res.setHeader("Access-Control-Allow-Methods", "GET,POST,PATCH,DELETE,OPTIONS");
         res.setHeader("Access-Control-Allow-Headers", "Content-Type,Authorization");
         if (req.method === "OPTIONS") {
             res.sendStatus(204);
@@ -259,6 +275,111 @@ export function createApp({ isShuttingDown = () => false } = {}) {
             revokeToken(payload);
         }
         clearSessionCookie(res);
+        res.json({ ok: true });
+    });
+
+    // --- Real-Time Chat & Directory API ---
+    app.get("/api/users/discover", requireAuth, async (req, res) => {
+        const q = typeof req.query.q === "string" ? req.query.q : "";
+        const contacts = await getDiscoverUsers(req.user.id, q);
+        res.json({ contacts });
+    });
+
+    app.post("/api/contacts/:userId/toggle", requireAuth, async (req, res) => {
+        const result = await toggleUserContact(req.user.id, req.params.userId);
+        if (result.error) {
+            res.status(result.status || 400).json({ error: result.error });
+            return;
+        }
+        res.json(result);
+    });
+
+    app.get("/api/conversations", requireAuth, async (req, res) => {
+        const conversations = await listUserConversations(req.user.id);
+        res.json({ conversations });
+    });
+
+    app.post("/api/conversations/direct", requireAuth, async (req, res) => {
+        const { targetUserId } = req.body || {};
+        const result = await getOrCreateDirectConversation(
+            req.user.id,
+            targetUserId
+        );
+        if (result.error) {
+            res.status(result.status || 400).json({ error: result.error });
+            return;
+        }
+        res.json({ conversation: result.conversation });
+    });
+
+    app.get("/api/conversations/:id/messages", requireAuth, async (req, res) => {
+        const result = await getConversationMessages(req.params.id, req.user.id);
+        if (result.error) {
+            res.status(result.status || 400).json({ error: result.error });
+            return;
+        }
+        res.json({ messages: result.messages });
+    });
+
+    app.post("/api/conversations/:id/messages", requireAuth, async (req, res) => {
+        const access = await getConversationPeerIds(req.params.id, req.user.id);
+        if (!access) {
+            res.status(404).json({ error: "Conversation not found" });
+            return;
+        }
+
+        const { text, clientMsgId } = req.body || {};
+        const result = await createMessage({
+            conversationId: req.params.id,
+            senderId: req.user.id,
+            text,
+            clientMsgId,
+            recipientOnline: isAuthUserOnline(access.peerId),
+        });
+        if (result.error) {
+            res.status(result.status || 400).json({ error: result.error });
+            return;
+        }
+
+        emitMessageToParticipants({
+            row: result.row,
+            senderId: req.user.id,
+            peerId: result.peerId,
+        });
+
+        res.status(201).json({ message: mapMessageRow(result.row, req.user.id) });
+    });
+
+    app.post("/api/conversations/:id/read", requireAuth, async (req, res) => {
+        const sendReadReceipt = req.body?.sendReadReceipt !== false;
+        const result = await markConversationRead({
+            conversationId: req.params.id,
+            userId: req.user.id,
+            sendReadReceipt,
+        });
+        if (result.error) {
+            res.status(result.status || 400).json({ error: result.error });
+            return;
+        }
+
+        if (sendReadReceipt && result.updatedIds.length > 0) {
+            emitReadReceiptToParticipants({
+                conversationId: req.params.id,
+                readerId: req.user.id,
+                peerId: result.peerId,
+                messageIds: result.updatedIds,
+            });
+        }
+
+        res.json({ ok: true, updatedIds: result.updatedIds });
+    });
+
+    app.delete("/api/conversations/:id/messages", requireAuth, async (req, res) => {
+        const result = await clearConversationForUser(req.params.id, req.user.id);
+        if (result.error) {
+            res.status(result.status || 400).json({ error: result.error });
+            return;
+        }
         res.json({ ok: true });
     });
 
