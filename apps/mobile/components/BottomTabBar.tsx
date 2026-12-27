@@ -4,7 +4,7 @@ import { MaterialIcons } from "@expo/vector-icons";
 import { useSafeAreaInsets } from "react-native-safe-area-context";
 // Structural props matching Expo Router's Tabs `tabBar` callback arguments
 import { FontFamilies, Radii } from "../constants/theme";
-import { useThemeColors } from "../store/useAppStore";
+import { useAppStore, useThemeColors } from "../store/useAppStore";
 
 const TAB_CONFIG: Record<
   string,
@@ -18,25 +18,40 @@ const TAB_CONFIG: Record<
 interface BottomTabBarProps {
   state: {
     index: number;
-    routes: ReadonlyArray<{ key: string; name: string }>;
+    routes: ReadonlyArray<{ key: string; name: string; params?: object }>;
   };
-  emitter: {
+  navigation?: {
+    emit: (options: {
+      type: "tabPress";
+      target?: string;
+      canPreventDefault: true;
+    }) => { defaultPrevented: boolean };
+    navigate: (name: string, params?: object) => void;
+  };
+  emitter?: {
     emit: (options: {
       type: "tabPress";
       target?: string;
       canPreventDefault: true;
     }) => { defaultPrevented: boolean };
   };
-  navigateToTab: (routeKey: string) => void;
+  navigateToTab?: (routeKey: string) => void;
 }
 
 export function BottomTabBar({
   state,
+  navigation,
   emitter,
   navigateToTab,
 }: BottomTabBarProps) {
   const colors = useThemeColors();
   const insets = useSafeAreaInsets();
+  const totalUnread = useAppStore((s) =>
+    s.conversations.reduce(
+      (sum, c) => sum + (c.unread ? Math.max(1, c.unreadCount ?? 1) : 0),
+      0
+    )
+  );
 
   return (
     <View
@@ -67,13 +82,23 @@ export function BottomTabBar({
             : colors.onSecondaryContainer;
 
         const onPress = () => {
-          const event = emitter.emit({
-            type: "tabPress",
-            target: route.key,
-            canPreventDefault: true,
-          });
-          if (!isFocused && !event.defaultPrevented) {
-            navigateToTab(route.key);
+          const event = navigation
+            ? navigation.emit({
+                type: "tabPress",
+                target: route.key,
+                canPreventDefault: true,
+              })
+            : emitter?.emit({
+                type: "tabPress",
+                target: route.key,
+                canPreventDefault: true,
+              });
+          if (!isFocused && !event?.defaultPrevented) {
+            if (navigation) {
+              navigation.navigate(route.name, route.params);
+            } else {
+              navigateToTab?.(route.key);
+            }
           }
         };
 
@@ -89,11 +114,30 @@ export function BottomTabBar({
               pressed && { transform: [{ scale: 0.95 }] },
             ]}
           >
-            <MaterialIcons
-              name={cfg.icon}
-              size={21}
-              color={isFocused ? activeFg : colors.onSurfaceVariant}
-            />
+            <View style={styles.iconWrap}>
+              <MaterialIcons
+                name={cfg.icon}
+                size={21}
+                color={isFocused ? activeFg : colors.onSurfaceVariant}
+              />
+              {route.name === "index" && totalUnread > 0 ? (
+                <View
+                  style={[
+                    styles.tabBadge,
+                    { backgroundColor: colors.secondaryContainer },
+                  ]}
+                >
+                  <Text
+                    style={[
+                      styles.tabBadgeText,
+                      { color: colors.onSecondaryContainer },
+                    ]}
+                  >
+                    {totalUnread > 99 ? "99+" : totalUnread}
+                  </Text>
+                </View>
+              ) : null}
+            </View>
             <Text
               style={[
                 styles.label,
@@ -125,6 +169,25 @@ const styles = StyleSheet.create({
     paddingVertical: 6,
     borderRadius: Radii.full,
     gap: 2,
+  },
+  iconWrap: {
+    position: "relative",
+  },
+  tabBadge: {
+    position: "absolute",
+    top: -4,
+    right: -12,
+    minWidth: 16,
+    height: 16,
+    borderRadius: 8,
+    paddingHorizontal: 4,
+    alignItems: "center",
+    justifyContent: "center",
+  },
+  tabBadgeText: {
+    fontFamily: FontFamilies.heading,
+    fontSize: 9,
+    lineHeight: 11,
   },
   label: {
     fontFamily: FontFamilies.heading,

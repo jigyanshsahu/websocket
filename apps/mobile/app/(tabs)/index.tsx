@@ -19,11 +19,23 @@ import { FontFamilies, Radii } from "../../constants/theme";
 import { useDebounce } from "../../hooks/useDebounce";
 import { useAppStore, useThemeColors } from "../../store/useAppStore";
 
+function buildDynamicKicker(): string {
+  const now = new Date();
+  const hour = now.getHours();
+  const greeting =
+    hour < 12 ? "GOOD MORNING" : hour < 18 ? "GOOD AFTERNOON" : "GOOD EVENING";
+  const dateLabel = now
+    .toLocaleDateString("en-US", { month: "short", day: "numeric" })
+    .toUpperCase();
+  return `${greeting} — ${dateLabel}`;
+}
+
 export default function ConversationsScreen() {
   const router = useRouter();
   const colors = useThemeColors();
   const conversations = useAppStore((s) => s.conversations);
   const discoverContacts = useAppStore((s) => s.discoverContacts);
+  const wsConnected = useAppStore((s) => s.wsConnected);
   const ensureConversationForContact = useAppStore(
     (s) => s.ensureConversationForContact
   );
@@ -39,8 +51,10 @@ export default function ConversationsScreen() {
   const [query, setQuery] = useState("");
   const [searchFocused, setSearchFocused] = useState(false);
   const [composeOpen, setComposeOpen] = useState(false);
+  const [composeError, setComposeError] = useState<string | null>(null);
   const debouncedQuery = useDebounce(query, 120);
   const searchRef = useRef<ComponentRef<typeof TextInput>>(null);
+  const kickerLabel = useMemo(() => buildDynamicKicker(), []);
 
   const trimmed = debouncedQuery.trim().toLowerCase();
   const isSearching = trimmed.length > 0;
@@ -82,9 +96,21 @@ export default function ConversationsScreen() {
             <View>
               {/* Editorial Greeting & Heading */}
               <View style={styles.heroHeading}>
-                <Text style={[styles.kicker, { color: colors.secondary }]}>
-                  GOOD MORNING — OCT 24
-                </Text>
+                <View style={styles.kickerRow}>
+                  <Text style={[styles.kicker, { color: colors.secondary }]}>
+                    {kickerLabel}
+                  </Text>
+                  {!wsConnected ? (
+                    <Text
+                      style={[
+                        styles.syncLabel,
+                        { color: colors.onSurfaceVariant },
+                      ]}
+                    >
+                      Reconnecting…
+                    </Text>
+                  ) : null}
+                </View>
                 <Text style={[styles.pageTitle, { color: colors.onSurface }]}>
                   Conversations.
                 </Text>
@@ -201,19 +227,32 @@ export default function ConversationsScreen() {
         visible={composeOpen}
         title="New Conversation"
         badge="1-TO-1 CHAT"
-        onClose={() => setComposeOpen(false)}
+        onClose={() => {
+          setComposeError(null);
+          setComposeOpen(false);
+        }}
       >
+        {composeError ? (
+          <Text style={[styles.composeError, { color: colors.error }]}>
+            {composeError}
+          </Text>
+        ) : null}
         <View style={styles.composeList}>
           {discoverContacts.map((contact) => (
             <Pressable
               key={contact.id}
               onPress={async () => {
+                setComposeError(null);
                 try {
                   const chatId = await ensureConversationForContact(contact);
                   setComposeOpen(false);
                   router.push(`/chat/${chatId}`);
-                } catch {
-                  // Ignore errors if offline
+                } catch (err) {
+                  setComposeError(
+                    err instanceof Error
+                      ? err.message
+                      : "Could not start conversation"
+                  );
                 }
               }}
               style={({ pressed }) => [
@@ -279,6 +318,20 @@ const styles = StyleSheet.create({
   heroHeading: {
     marginBottom: 20,
     gap: 6,
+  },
+  kickerRow: {
+    flexDirection: "row",
+    alignItems: "center",
+    justifyContent: "space-between",
+  },
+  syncLabel: {
+    fontFamily: FontFamilies.bodySemi,
+    fontSize: 11,
+    lineHeight: 14,
+  },
+  composeError: {
+    fontFamily: FontFamilies.bodySemi,
+    fontSize: 13,
   },
   kicker: {
     fontFamily: FontFamilies.heading,

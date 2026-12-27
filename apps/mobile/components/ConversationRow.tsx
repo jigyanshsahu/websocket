@@ -1,7 +1,7 @@
 import React from "react";
 import { Pressable, StyleSheet, Text, View } from "react-native";
 import { FontFamilies, Radii } from "../constants/theme";
-import { useThemeColors } from "../store/useAppStore";
+import { useAppStore, useThemeColors } from "../store/useAppStore";
 import { Conversation } from "../types";
 import { Avatar } from "./Avatar";
 
@@ -17,6 +17,18 @@ export function ConversationRow({
   highlighted = false,
 }: ConversationRowProps) {
   const colors = useThemeColors();
+  const showPreviews = useAppStore((s) => s.settings.messagePreviews);
+  const unreadCount = conversation.unreadCount ?? (conversation.unread ? 1 : 0);
+
+  const previewText = conversation.isTyping
+    ? "Typing..."
+    : conversation.isBlockedByMe
+    ? "Blocked contact"
+    : !showPreviews && unreadCount > 0
+    ? "New message (preview hidden)"
+    : !showPreviews
+    ? "Message preview hidden"
+    : conversation.lastMessage;
 
   const rowBg = highlighted
     ? colors.primaryFixed + "99"
@@ -99,11 +111,20 @@ export function ConversationRow({
             ]}
             numberOfLines={1}
           >
-            {conversation.isTyping ? "Typing..." : conversation.lastMessage}
+            {previewText}
           </Text>
 
           {conversation.unread ? (
-            <View style={[styles.unreadDot, { backgroundColor: dotColor }]} />
+            <View style={[styles.unreadBadge, { backgroundColor: dotColor }]}>
+              <Text
+                style={[
+                  styles.unreadBadgeText,
+                  { color: colors.onSecondaryContainer },
+                ]}
+              >
+                {unreadCount > 99 ? "99+" : Math.max(1, unreadCount)}
+              </Text>
+            </View>
           ) : null}
         </View>
       </View>
@@ -156,9 +177,17 @@ const styles = StyleSheet.create({
     fontSize: 14,
     lineHeight: 20,
   },
-  unreadDot: {
-    width: 11,
-    height: 11,
-    borderRadius: 6,
+  unreadBadge: {
+    minWidth: 20,
+    height: 20,
+    borderRadius: 10,
+    paddingHorizontal: 6,
+    alignItems: "center",
+    justifyContent: "center",
+  },
+  unreadBadgeText: {
+    fontFamily: FontFamilies.heading,
+    fontSize: 11,
+    lineHeight: 14,
   },
 });

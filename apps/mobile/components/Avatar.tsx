@@ -1,5 +1,6 @@
-import React, { useState } from "react";
+import React, { useEffect, useState } from "react";
 import { Image, StyleProp, StyleSheet, Text, View, ViewStyle } from "react-native";
+import { MaterialIcons } from "@expo/vector-icons";
 import { Colors, FontFamilies } from "../constants/theme";
 import { useThemeColors } from "../store/useAppStore";
 
@@ -31,7 +32,12 @@ export function Avatar({
   const colors = useThemeColors();
   const [failed, setFailed] = useState(false);
 
+  useEffect(() => {
+    setFailed(false);
+  }, [uri]);
+
   const dotSize = Math.max(10, Math.round(size * 0.25));
+  const initials = getInitials(name);
 
   return (
     <View style={[{ width: size, height: size }, style]}>
@@ -57,7 +63,7 @@ export function Avatar({
             resizeMode="cover"
             onError={() => setFailed(true)}
           />
-        ) : (
+        ) : initials ? (
           <Text
             style={[
               styles.initials,
@@ -67,8 +73,14 @@ export function Avatar({
               },
             ]}
           >
-            {getInitials(name)}
+            {initials}
           </Text>
+        ) : (
+          <MaterialIcons
+            name="person"
+            size={Math.round(size * 0.5)}
+            color={colors.onPrimaryFixed}
+          />
         )}
       </View>
 

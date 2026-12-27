@@ -1,4 +1,4 @@
-import React, { useState } from "react";
+import React, { useCallback, useState } from "react";
 import {
   Modal,
   Pressable,
@@ -10,7 +10,7 @@ import {
 } from "react-native";
 import * as Clipboard from "expo-clipboard";
 import { MaterialIcons } from "@expo/vector-icons";
-import { useRouter } from "expo-router";
+import { useFocusEffect, useRouter } from "expo-router";
 import { SafeAreaView } from "react-native-safe-area-context";
 import { Avatar } from "../../components/Avatar";
 import { InkBadge } from "../../components/InkBadge";
@@ -25,10 +25,22 @@ export default function ProfileScreen() {
   const colors = useThemeColors();
 
   const profile = useAppStore((s) => s.profile);
+  const settings = useAppStore((s) => s.settings);
   const updateProfile = useAppStore((s) => s.updateProfile);
+  const loadSessions = useAppStore((s) => s.loadSessions);
+  const loadBlockedUsers = useAppStore((s) => s.loadBlockedUsers);
+
+  useFocusEffect(
+    useCallback(() => {
+      void loadSessions();
+      void loadBlockedUsers();
+    }, [loadSessions, loadBlockedUsers])
+  );
 
   const [copied, setCopied] = useState(false);
   const [editOpen, setEditOpen] = useState(false);
+  const [saving, setSaving] = useState(false);
+  const [saveError, setSaveError] = useState<string | null>(null);
   const [draftName, setDraftName] = useState(profile.name);
   const [draftUsername, setDraftUsername] = useState(profile.username);
   const [draftBio, setDraftBio] = useState(profile.bio);
@@ -43,38 +55,50 @@ export default function ProfileScreen() {
     setDraftName(profile.name);
     setDraftUsername(profile.username);
     setDraftBio(profile.bio);
+    setSaveError(null);
     setEditOpen(true);
   };
 
-  const saveProfile = () => {
+  const saveProfile = async () => {
+    const cleanName = draftName.trim();
+    if (cleanName.length < 2) {
+      setSaveError("Display name must be at least 2 characters.");
+      return;
+    }
     const cleanHandle = draftUsername
       .trim()
       .toLowerCase()
       .replace(/[^a-z0-9._]/g, "");
-    updateProfile({
-      name: draftName.trim() || profile.name,
-      username: cleanHandle || profile.username,
-      bio: draftBio.trim() || profile.bio,
+    if (cleanHandle.length < 3 || cleanHandle.length > 24) {
+      setSaveError("Username must be 3–24 letters, numbers, dots, or underscores.");
+      return;
+    }
+
+    setSaving(true);
+    setSaveError(null);
+    const res = await updateProfile({
+      name: cleanName,
+      username: cleanHandle,
+      bio: draftBio.trim(),
     });
+    setSaving(false);
+
+    if (!res.ok) {
+      setSaveError(res.error || "Could not update profile.");
+      return;
+    }
     setEditOpen(false);
   };
 
+  const sessionsCount = profile.activeSessionsCount ?? 1;
   const securityItems = [
     {
-      key: "e2ee",
-      icon: "verified-user" as const,
-      title: "E2EE Keys",
-      subtitle: `Verified ${profile.verifiedDevices} devices`,
+      key: "sessions",
+      icon: "devices" as const,
+      title: "Active Sessions",
+      subtitle: `${sessionsCount} ${sessionsCount === 1 ? "device" : "devices"} signed in`,
       badgeBg: colors.primaryFixed,
       badgeFg: colors.primary,
-    },
-    {
-      key: "passcode",
-      icon: "lock" as const,
-      title: "Passcode",
-      subtitle: profile.passcodeLabel,
-      badgeBg: colors.secondaryFixed,
-      badgeFg: colors.secondary,
     },
     {
       key: "blocked",
@@ -83,9 +107,19 @@ export default function ProfileScreen() {
       subtitle:
         profile.blockedCount === 0
           ? "None"
-          : `${profile.blockedCount} contacts`,
+          : `${profile.blockedCount} ${profile.blockedCount === 1 ? "account" : "accounts"}`,
       badgeBg: colors.tertiaryFixed,
       badgeFg: colors.tertiary,
+    },
+    {
+      key: "privacy",
+      icon: "tune" as const,
+      title: "Privacy & Appearance",
+      subtitle: `Read receipts ${settings.readReceipts ? "on" : "off"} • ${
+        settings.appearance === "dark" ? "Dark" : "Light"
+      }`,
+      badgeBg: colors.secondaryFixed,
+      badgeFg: colors.secondary,
     },
   ];
 
@@ -95,7 +129,7 @@ export default function ProfileScreen() {
       style={[styles.safe, { backgroundColor: colors.surface }]}
     >
       <TopAppBar
-        title="Conversations"
+        title="Profile"
         accentPeriod
         onMenuPress={() => router.push("/settings")}
         onSearchPress={() => router.push("/(tabs)")}
@@ -108,12 +142,37 @@ export default function ProfileScreen() {
         {/* Editorial Profile Identity */}
         <View style={styles.identitySection}>
           <View style={styles.avatarRow}>
-            <Avatar
-              uri={profile.avatar}
-              name={profile.name}
-              size={112}
-              bgTone={colors.primaryFixed}
-            />
+            <Pressable
+              accessibilityRole="button"
+              accessibilityLabel="Change profile picture in settings"
+              onPress={() => router.push("/settings")}
+              style={({ pressed }) => [
+                styles.avatarPressable,
+                pressed && { opacity: 0.88 },
+              ]}
+            >
+              <Avatar
+                uri={profile.avatar}
+                name={profile.name}
+                size={112}
+                bgTone={colors.primaryFixed}
+              />
+              <View
+                style={[
+                  styles.avatarEditBadge,
+                  {
+                    backgroundColor: colors.surfaceContainerLowest,
+                    borderColor: colors.ink,
+                  },
+                ]}
+              >
+                <MaterialIcons
+                  name="photo-camera"
+                  size={16}
+                  color={colors.primary}
+                />
+              </View>
+            </Pressable>
 
             <Pressable
               accessibilityRole="button"
@@ -156,7 +215,7 @@ export default function ProfileScreen() {
               Direct Invitation
             </Text>
             <Text style={[styles.shareSub, { color: colors.onSurfaceVariant }]}>
-              Scan to start an encrypted thread.
+              Share your handle to start a private thread.
             </Text>
 
             <Pressable
@@ -325,6 +384,12 @@ export default function ProfileScreen() {
               />
             </View>
 
+            {saveError ? (
+              <Text style={[styles.saveError, { color: colors.error }]}>
+                {saveError}
+              </Text>
+            ) : null}
+
             <View style={styles.modalActions}>
               <InkButton
                 label="Cancel"
@@ -334,10 +399,11 @@ export default function ProfileScreen() {
                 style={{ flex: 1 }}
               />
               <InkButton
-                label="Save"
+                label={saving ? "Saving..." : "Save"}
                 variant="primary"
                 size="md"
-                onPress={saveProfile}
+                disabled={saving}
+                onPress={() => void saveProfile()}
                 style={{ flex: 1 }}
               />
             </View>
@@ -368,6 +434,20 @@ const styles = StyleSheet.create({
     flexDirection: "row",
     alignItems: "center",
     justifyContent: "space-between",
+  },
+  avatarPressable: {
+    position: "relative",
+  },
+  avatarEditBadge: {
+    position: "absolute",
+    bottom: 2,
+    right: 2,
+    width: 30,
+    height: 30,
+    borderRadius: 15,
+    borderWidth: 2,
+    alignItems: "center",
+    justifyContent: "center",
   },
   editBtn: {
     paddingHorizontal: 24,
@@ -519,5 +599,9 @@ const styles = StyleSheet.create({
     flexDirection: "row",
     gap: 10,
     paddingTop: 4,
+  },
+  saveError: {
+    fontFamily: FontFamilies.bodySemi,
+    fontSize: 13,
   },
 });

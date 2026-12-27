@@ -1,5 +1,5 @@
 import React from "react";
-import { StyleSheet, Text, View } from "react-native";
+import { Pressable, StyleSheet, Text, View } from "react-native";
 import { MaterialIcons } from "@expo/vector-icons";
 import { FontFamilies, inkShadow, Radii } from "../constants/theme";
 import { useThemeColors } from "../store/useAppStore";
@@ -8,11 +8,67 @@ import { Message } from "../types";
 interface MessageBubbleProps {
   message: Message;
   showMeta?: boolean;
+  onRetry?: (message: Message) => void;
 }
 
-export function MessageBubble({ message, showMeta = true }: MessageBubbleProps) {
+export function MessageBubble({
+  message,
+  showMeta = true,
+  onRetry,
+}: MessageBubbleProps) {
   const colors = useThemeColors();
   const isOwn = message.isOwn;
+  const isFailed = isOwn && message.status === "failed";
+
+  const statusIcon: keyof typeof MaterialIcons.glyphMap =
+    message.status === "failed"
+      ? "error-outline"
+      : message.status === "sending"
+      ? "schedule"
+      : message.status === "read" || message.status === "delivered"
+      ? "done-all"
+      : "done";
+
+  const statusColor =
+    message.status === "failed"
+      ? colors.error
+      : message.status === "read"
+      ? colors.secondary
+      : message.status === "delivered"
+      ? colors.primary
+      : colors.outline;
+
+  const bubbleContent = (
+    <View
+      style={[
+        styles.bubble,
+        {
+          backgroundColor: isFailed
+            ? colors.errorContainer
+            : isOwn
+            ? colors.secondaryContainer
+            : colors.primaryFixed,
+        },
+        isOwn ? styles.ownCorners : styles.otherCorners,
+        inkShadow("sm", colors.ink),
+      ]}
+    >
+      <Text
+        style={[
+          styles.text,
+          {
+            color: isFailed
+              ? colors.onErrorContainer
+              : isOwn
+              ? colors.onSecondaryContainer
+              : colors.onPrimaryFixed,
+          },
+        ]}
+      >
+        {message.text}
+      </Text>
+    </View>
+  );
 
   return (
     <View
@@ -21,45 +77,33 @@ export function MessageBubble({ message, showMeta = true }: MessageBubbleProps) 
         isOwn ? styles.alignEnd : styles.alignStart,
       ]}
     >
-      <View
-        style={[
-          styles.bubble,
-          {
-            backgroundColor: isOwn
-              ? colors.secondaryContainer
-              : colors.primaryFixed,
-          },
-          isOwn ? styles.ownCorners : styles.otherCorners,
-          inkShadow("sm", colors.ink),
-        ]}
-      >
-        <Text
-          style={[
-            styles.text,
-            {
-              color: isOwn
-                ? colors.onSecondaryContainer
-                : colors.onPrimaryFixed,
-            },
-          ]}
+      {isFailed && onRetry ? (
+        <Pressable
+          accessibilityRole="button"
+          accessibilityLabel="Retry sending message"
+          onPress={() => onRetry(message)}
+          style={({ pressed }) => [pressed && { opacity: 0.85 }]}
         >
-          {message.text}
-        </Text>
-      </View>
+          {bubbleContent}
+        </Pressable>
+      ) : (
+        bubbleContent
+      )}
 
-      {showMeta ? (
+      {showMeta || isFailed ? (
         <View style={[styles.meta, isOwn ? styles.metaEnd : styles.metaStart]}>
-          <Text style={[styles.time, { color: colors.outline }]}>
-            {message.timestamp}
+          <Text
+            style={[
+              styles.time,
+              { color: isFailed ? colors.error : colors.outline },
+            ]}
+          >
+            {isFailed
+              ? message.errorMessage || "Failed — tap to retry"
+              : message.timestamp}
           </Text>
           {isOwn ? (
-            <MaterialIcons
-              name={message.status === "read" ? "done-all" : "done"}
-              size={15}
-              color={
-                message.status === "read" ? colors.secondary : colors.primary
-              }
-            />
+            <MaterialIcons name={statusIcon} size={15} color={statusColor} />
           ) : null}
         </View>
       ) : null}

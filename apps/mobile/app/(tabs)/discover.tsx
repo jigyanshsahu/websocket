@@ -37,6 +37,7 @@ export default function DiscoverScreen() {
 
   const [query, setQuery] = useState("");
   const [showQrToast, setShowQrToast] = useState(false);
+  const [actionError, setActionError] = useState<string | null>(null);
   const debouncedQuery = useDebounce(query, 120);
   const inputRef = useRef<ComponentRef<typeof TextInput>>(null);
   const toastTimer = useRef<ReturnType<typeof setTimeout> | null>(null);
@@ -59,6 +60,7 @@ export default function DiscoverScreen() {
   };
 
   const handleContactAction = async (contact: DiscoverContact) => {
+    setActionError(null);
     if (!contact.added) {
       await toggleAddContact(contact.id);
       return;
@@ -66,8 +68,10 @@ export default function DiscoverScreen() {
     try {
       const chatId = await ensureConversationForContact(contact);
       router.push(`/chat/${chatId}`);
-    } catch {
-      // Ignore errors if offline
+    } catch (err) {
+      setActionError(
+        err instanceof Error ? err.message : "Could not open conversation"
+      );
     }
   };
 
@@ -77,7 +81,7 @@ export default function DiscoverScreen() {
       style={[styles.safe, { backgroundColor: colors.surface }]}
     >
       <TopAppBar
-        title="Conversations"
+        title="Discover"
         tintedIcons
         onMenuPress={() => router.push("/settings")}
         onSearchPress={() => inputRef.current?.focus()}
@@ -179,7 +183,18 @@ export default function DiscoverScreen() {
           )}
         />
 
-        {showQrToast ? (
+        {actionError ? (
+          <View
+            style={[
+              styles.toast,
+              { backgroundColor: colors.errorContainer },
+            ]}
+          >
+            <Text style={[styles.toastText, { color: colors.onErrorContainer }]}>
+              {actionError}
+            </Text>
+          </View>
+        ) : showQrToast ? (
           <View
             style={[
               styles.toast,

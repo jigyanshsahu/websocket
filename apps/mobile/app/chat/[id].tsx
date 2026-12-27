@@ -19,33 +19,40 @@ import { MessageBubble } from "../../components/MessageBubble";
 import { TypingIndicator } from "../../components/TypingIndicator";
 import { FontFamilies, inkShadow, Radii } from "../../constants/theme";
 import { useAppStore, useThemeColors } from "../../store/useAppStore";
+import { Conversation } from "../../types";
 
-const QUICK_ATTACHMENTS = [
+const QUICK_REACTIONS = [
   "🔥 Lit!",
   "✨ Love this",
   "💜 Agreed",
-  "📄 Proof_Autumn.pdf",
+  "👋 Hey!",
 ];
 
 export default function IndividualChatScreen() {
   const router = useRouter();
   const colors = useThemeColors();
   const { id } = useLocalSearchParams<{ id: string }>();
-  const chatId = Array.isArray(id) ? id[0] : id || "elena-rostova";
+  const chatId = Array.isArray(id) ? id[0] : id || "";
 
   const conversations = useAppStore((s) => s.conversations);
   const messagesByChat = useAppStore((s) => s.messagesByChat);
+  const messageHasMoreByChat = useAppStore((s) => s.messageHasMoreByChat);
+  const loadingMoreByChat = useAppStore((s) => s.loadingMoreByChat);
   const sendMessage = useAppStore((s) => s.sendMessage);
+  const retryMessage = useAppStore((s) => s.retryMessage);
   const setTyping = useAppStore((s) => s.setTyping);
   const clearChatMessages = useAppStore((s) => s.clearChatMessages);
   const loadConversationMessages = useAppStore(
     (s) => s.loadConversationMessages
   );
+  const loadEarlierMessages = useAppStore((s) => s.loadEarlierMessages);
   const loadChatData = useAppStore((s) => s.loadChatData);
   const markChatRead = useAppStore((s) => s.markChatRead);
   const setActiveChatId = useAppStore((s) => s.setActiveChatId);
+  const blockUser = useAppStore((s) => s.blockUser);
+  const unblockUser = useAppStore((s) => s.unblockUser);
 
-  const conversation = useMemo(
+  const conversation: Conversation = useMemo(
     () =>
       conversations.find((c) => c.id === chatId) ?? {
         id: chatId,
@@ -55,17 +62,25 @@ export default function IndividualChatScreen() {
         lastMessage: "",
         timestamp: "Now",
         unread: false,
+        unreadCount: 0,
         online: false,
         isTyping: false,
+        isBlockedByMe: false,
+        isBlockedByPeer: false,
       },
     [conversations, chatId]
   );
 
   const messages = messagesByChat[chatId] ?? [];
+  const hasMore = Boolean(messageHasMoreByChat[chatId]);
+  const loadingMore = Boolean(loadingMoreByChat[chatId]);
+  const isBlocked = Boolean(
+    conversation.isBlockedByMe || conversation.isBlockedByPeer
+  );
+
   const [draft, setDraft] = useState("");
   const [attachOpen, setAttachOpen] = useState(false);
   const [detailsOpen, setDetailsOpen] = useState(false);
-  const [recording, setRecording] = useState(false);
   const listRef = useRef<FlatList>(null);
   const typingTimeoutRef = useRef<ReturnType<typeof setTimeout> | null>(null);
   const lastTypingSentRef = useRef(0);
@@ -121,17 +136,9 @@ export default function IndividualChatScreen() {
   };
 
   const handleActionPress = () => {
-    if (hasText) {
-      sendText(draft);
-      setDraft("");
-      return;
-    }
-    if (recording) {
-      setRecording(false);
-      sendText("🎙️ Voice note (0:04)");
-    } else {
-      setRecording(true);
-    }
+    if (!hasText || isBlocked) return;
+    sendText(draft);
+    setDraft("");
   };
 
   return (
@@ -242,11 +249,36 @@ export default function IndividualChatScreen() {
             ListHeaderComponent={
               <View style={styles.threadHeader}>
                 <View style={styles.e2eeRow}>
-                  <MaterialIcons name="lock" size={14} color={colors.primary} />
+                  <MaterialIcons name="forum" size={14} color={colors.primary} />
                   <Text style={[styles.e2eeText, { color: colors.primary }]}>
-                    End-to-end encrypted
+                    Private direct thread
                   </Text>
                 </View>
+
+                {hasMore ? (
+                  <Pressable
+                    accessibilityRole="button"
+                    disabled={loadingMore}
+                    onPress={() => void loadEarlierMessages(chatId)}
+                    style={({ pressed }) => [
+                      styles.loadEarlierBtn,
+                      { backgroundColor: colors.surfaceContainer },
+                      inkShadow("sm", colors.ink),
+                      pressed && { opacity: 0.85 },
+                    ]}
+                  >
+                    <Text
+                      style={[
+                        styles.loadEarlierText,
+                        { color: colors.primary },
+                      ]}
+                    >
+                      {loadingMore
+                        ? "Loading earlier messages..."
+                        : "Load earlier messages"}
+                    </Text>
+                  </Pressable>
+                ) : null}
 
                 <View style={styles.dividerRow}>
                   <View
@@ -267,7 +299,7 @@ export default function IndividualChatScreen() {
                         { color: colors.onSurfaceVariant },
                       ]}
                     >
-                      TODAY
+                      CONVERSATION
                     </Text>
                   </View>
                   <View
@@ -285,12 +317,16 @@ export default function IndividualChatScreen() {
               const isGroupedWithNext =
                 nextMsg &&
                 nextMsg.isOwn === item.isOwn &&
-                nextMsg.timestamp === item.timestamp;
+                nextMsg.timestamp === item.timestamp &&
+                nextMsg.status !== "failed";
 
               return (
                 <MessageBubble
                   message={item}
                   showMeta={!isGroupedWithNext}
+                  onRetry={(msg) =>
+                    retryMessage(chatId, msg.clientMsgId || msg.id)
+                  }
                 />
               );
             }}
@@ -303,8 +339,8 @@ export default function IndividualChatScreen() {
             }
           />
 
-          {/* Quick Sticker / Attachment Tray */}
-          {attachOpen ? (
+          {/* Quick Reaction Tray */}
+          {attachOpen && !isBlocked ? (
             <View
               style={[
                 styles.attachTray,
@@ -314,7 +350,7 @@ export default function IndividualChatScreen() {
                 },
               ]}
             >
-              {QUICK_ATTACHMENTS.map((item) => (
+              {QUICK_REACTIONS.map((item) => (
                 <Pressable
                   key={item}
                   onPress={() => {
@@ -341,109 +377,125 @@ export default function IndividualChatScreen() {
             </View>
           ) : null}
 
-          {/* Ink-Bordered Composer Bar */}
-          <View
-            style={[
-              styles.composerBar,
-              {
-                backgroundColor: colors.surface,
-                borderTopColor: colors.ink,
-              },
-            ]}
-          >
-            <Pressable
-              accessibilityRole="button"
-              accessibilityLabel="Attach file"
-              onPress={() => setAttachOpen((v) => !v)}
-              style={({ pressed }) => [
-                styles.composerCircle,
-                {
-                  backgroundColor: attachOpen
-                    ? colors.tertiaryFixed
-                    : colors.surfaceContainer,
-                },
-                inkShadow("sm", colors.ink),
-                pressed && { transform: [{ scale: 0.94 }] },
-              ]}
-            >
-              <MaterialIcons
-                name={attachOpen ? "close" : "add"}
-                size={20}
-                color={
-                  attachOpen ? colors.onTertiaryFixed : colors.onSurface
-                }
-              />
-            </Pressable>
-
+          {/* Ink-Bordered Composer Bar or Blocked Banner */}
+          {isBlocked ? (
             <View
               style={[
-                styles.inputPill,
-                { backgroundColor: colors.surfaceContainerLow },
-                inkShadow("sm", colors.ink),
-              ]}
-            >
-              <TextInput
-                value={draft}
-                onChangeText={handleDraftChange}
-                onSubmitEditing={handleActionPress}
-                returnKeyType="send"
-                placeholder={
-                  recording
-                    ? "Recording voice note... tap mic to send"
-                    : "Write a message..."
-                }
-                placeholderTextColor={
-                  recording ? colors.secondary : colors.outline
-                }
-                style={[styles.composerInput, { color: colors.onSurface }]}
-              />
-            </View>
-
-            <Pressable
-              accessibilityRole="button"
-              accessibilityLabel={
-                hasText
-                  ? "Send message"
-                  : recording
-                  ? "Send voice note"
-                  : "Voice message"
-              }
-              onPress={handleActionPress}
-              style={({ pressed }) => [
-                styles.composerCircle,
+                styles.blockedBanner,
                 {
-                  backgroundColor:
-                    hasText || recording
-                      ? colors.secondaryContainer
-                      : colors.primaryFixed,
+                  backgroundColor: colors.surfaceContainerLow,
+                  borderTopColor: colors.ink,
                 },
-                inkShadow("sm", colors.ink),
-                pressed && { transform: [{ scale: 0.94 }] },
               ]}
             >
-              <MaterialIcons
-                name={hasText ? "arrow-upward" : recording ? "send" : "mic"}
-                size={20}
-                color={
-                  hasText || recording
-                    ? colors.onSecondaryContainer
-                    : colors.onPrimaryFixed
-                }
-              />
-            </Pressable>
-          </View>
+              <Text
+                style={[styles.blockedText, { color: colors.onSurfaceVariant }]}
+              >
+                {conversation.isBlockedByMe
+                  ? "You blocked this user."
+                  : "Messaging is unavailable for this conversation."}
+              </Text>
+              {conversation.isBlockedByMe && conversation.peerId ? (
+                <InkButton
+                  label="Unblock"
+                  variant="softPurple"
+                  size="sm"
+                  onPress={() => void unblockUser(conversation.peerId!)}
+                />
+              ) : null}
+            </View>
+          ) : (
+            <View
+              style={[
+                styles.composerBar,
+                {
+                  backgroundColor: colors.surface,
+                  borderTopColor: colors.ink,
+                },
+              ]}
+            >
+              <Pressable
+                accessibilityRole="button"
+                accessibilityLabel="Quick reactions"
+                onPress={() => setAttachOpen((v) => !v)}
+                style={({ pressed }) => [
+                  styles.composerCircle,
+                  {
+                    backgroundColor: attachOpen
+                      ? colors.tertiaryFixed
+                      : colors.surfaceContainer,
+                  },
+                  inkShadow("sm", colors.ink),
+                  pressed && { transform: [{ scale: 0.94 }] },
+                ]}
+              >
+                <MaterialIcons
+                  name={attachOpen ? "close" : "add"}
+                  size={20}
+                  color={
+                    attachOpen ? colors.onTertiaryFixed : colors.onSurface
+                  }
+                />
+              </Pressable>
+
+              <View
+                style={[
+                  styles.inputPill,
+                  { backgroundColor: colors.surfaceContainerLow },
+                  inkShadow("sm", colors.ink),
+                ]}
+              >
+                <TextInput
+                  value={draft}
+                  onChangeText={handleDraftChange}
+                  onSubmitEditing={handleActionPress}
+                  returnKeyType="send"
+                  placeholder="Write a message..."
+                  placeholderTextColor={colors.outline}
+                  style={[styles.composerInput, { color: colors.onSurface }]}
+                />
+              </View>
+
+              <Pressable
+                accessibilityRole="button"
+                accessibilityLabel="Send message"
+                disabled={!hasText}
+                onPress={handleActionPress}
+                style={({ pressed }) => [
+                  styles.composerCircle,
+                  {
+                    backgroundColor: hasText
+                      ? colors.secondaryContainer
+                      : colors.surfaceContainer,
+                    opacity: hasText ? 1 : 0.55,
+                  },
+                  inkShadow("sm", colors.ink),
+                  pressed && hasText && { transform: [{ scale: 0.94 }] },
+                ]}
+              >
+                <MaterialIcons
+                  name="arrow-upward"
+                  size={20}
+                  color={
+                    hasText
+                      ? colors.onSecondaryContainer
+                      : colors.onSurfaceVariant
+                  }
+                />
+              </Pressable>
+            </View>
+          )}
         </View>
       </KeyboardAvoidingView>
 
       <InkModal
         visible={detailsOpen}
         title={conversation.name}
-        badge="1-TO-1 E2EE THREAD"
+        badge="1-TO-1 DIRECT THREAD"
         onClose={() => setDetailsOpen(false)}
       >
         <Text style={[styles.detailText, { color: colors.onSurfaceVariant }]}>
-          {conversation.username} • End-to-end encrypted 1-to-1 chat. Safety
-          number verified: 4920 8173 6044 1295.
+          {conversation.username} • Private 1-to-1 conversation on KRYPT.
         </Text>
         <InkButton
           label="Open Settings & Privacy"
@@ -455,6 +507,24 @@ export default function IndividualChatScreen() {
           }}
           fullWidth
         />
+        {conversation.peerId ? (
+          <InkButton
+            label={
+              conversation.isBlockedByMe ? "Unblock User" : "Block User"
+            }
+            variant={conversation.isBlockedByMe ? "surface" : "softPink"}
+            size="md"
+            onPress={async () => {
+              if (conversation.isBlockedByMe) {
+                await unblockUser(conversation.peerId!);
+              } else {
+                await blockUser(conversation.peerId!);
+              }
+              setDetailsOpen(false);
+            }}
+            fullWidth
+          />
+        ) : null}
         <InkButton
           label="Clear Messages"
           variant="softPink"
@@ -626,5 +696,29 @@ const styles = StyleSheet.create({
     fontFamily: FontFamilies.body,
     fontSize: 14,
     lineHeight: 20,
+  },
+  loadEarlierBtn: {
+    alignSelf: "center",
+    borderRadius: Radii.full,
+    paddingHorizontal: 14,
+    paddingVertical: 7,
+  },
+  loadEarlierText: {
+    fontFamily: FontFamilies.heading,
+    fontSize: 12,
+  },
+  blockedBanner: {
+    flexDirection: "row",
+    alignItems: "center",
+    justifyContent: "space-between",
+    gap: 12,
+    paddingHorizontal: 16,
+    paddingVertical: 14,
+    borderTopWidth: 2,
+  },
+  blockedText: {
+    flex: 1,
+    fontFamily: FontFamilies.bodySemi,
+    fontSize: 13,
   },
 });
