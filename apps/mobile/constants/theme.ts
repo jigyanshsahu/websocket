@@ -218,6 +218,14 @@ export const Typography: Record<string, TextStyle> = {
   },
 };
 
+export const webNoOutline: TextStyle = Platform.select({
+  web: {
+    outlineStyle: "none",
+    outlineWidth: 0,
+  } as unknown as TextStyle,
+  default: {},
+});
+
 export function inkShadow(
   size: "sm" | "md" | "lg" = "sm",
   inkColor: string = Colors.light.ink

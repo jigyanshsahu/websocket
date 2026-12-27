@@ -17,7 +17,7 @@ import { InkBadge } from "../../components/InkBadge";
 import { InkButton } from "../../components/InkButton";
 import { ProfileQrMatrix } from "../../components/ProfileQrMatrix";
 import { TopAppBar } from "../../components/TopAppBar";
-import { FontFamilies, inkShadow, Radii } from "../../constants/theme";
+import { FontFamilies, inkShadow, Radii, webNoOutline } from "../../constants/theme";
 import { useAppStore, useThemeColors } from "../../store/useAppStore";
 
 export default function ProfileScreen() {
@@ -590,6 +590,7 @@ const styles = StyleSheet.create({
     paddingVertical: 12,
     fontFamily: FontFamilies.body,
     fontSize: 15,
+    ...webNoOutline,
   },
   modalTextArea: {
     minHeight: 76,

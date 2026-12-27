@@ -1,6 +1,6 @@
 import React, { ComponentRef, useRef, useState } from "react";
 import { Platform, StyleSheet, TextInput, View } from "react-native";
-import { FontFamilies, inkShadow, Radii } from "../constants/theme";
+import { FontFamilies, inkShadow, Radii, webNoOutline } from "../constants/theme";
 import { useThemeColors } from "../store/useAppStore";
 
 interface OtpInputProps {
@@ -121,9 +121,7 @@ export function OtpInput({
                   color: colors.onSurface,
                 },
                 inkShadow("sm", isFocused ? colors.primary : colors.ink),
-                Platform.OS === "web"
-                  ? ({ outlineStyle: "none" } as Record<string, unknown>)
-                  : null,
+                webNoOutline,
               ]}
             />
           </View>
