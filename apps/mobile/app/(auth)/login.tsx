@@ -16,6 +16,7 @@ import { CountryCodePicker } from "../../components/CountryCodePicker";
 import { InkBadge } from "../../components/InkBadge";
 import { InkButton } from "../../components/InkButton";
 import { InkModal } from "../../components/InkModal";
+import { KryptLogo } from "../../components/KryptLogo";
 import { OtpInput } from "../../components/OtpInput";
 import { FontFamilies, inkShadow, Radii } from "../../constants/theme";
 import { useAppStore, useThemeColors } from "../../store/useAppStore";
@@ -35,9 +36,7 @@ export default function LoginScreen() {
   const loginWithOtp = useAppStore((s) => s.loginWithOtp);
   const clearAuthFeedback = useAppStore((s) => s.clearAuthFeedback);
 
-  const [phoneInput, setPhoneInput] = useState(
-    authDraft.phoneNumber || "555 019 2834"
-  );
+  const [phoneInput, setPhoneInput] = useState(authDraft.phoneNumber || "");
   const [resent, setResent] = useState(false);
   const [legalDoc, setLegalDoc] = useState<"terms" | "privacy" | null>(null);
 
@@ -81,7 +80,12 @@ export default function LoginScreen() {
           <View style={styles.topGroup}>
             {/* Top Playful Header */}
             <View style={styles.headerPills}>
-              <InkBadge label="Krypt" tone="primaryFixed" inked />
+              <View style={styles.brandRow}>
+                <KryptLogo size={34} inked />
+                <Text style={[styles.brandName, { color: colors.onSurface }]}>
+                  KRYPT
+                </Text>
+              </View>
               <InkBadge label="Log In" tone="secondaryFixed" inked />
             </View>
 
@@ -122,7 +126,7 @@ export default function LoginScreen() {
                 <TextInput
                   value={phoneInput}
                   onChangeText={handlePhoneChange}
-                  placeholder="(555) 019-2834"
+                  placeholder="Enter your phone number"
                   placeholderTextColor={colors.outline}
                   keyboardType="phone-pad"
                   style={[styles.phoneInput, { color: colors.onSurface }]}
@@ -189,8 +193,8 @@ export default function LoginScreen() {
                   style={[styles.helper, { color: colors.onSurfaceVariant }]}
                 >
                   {resent
-                    ? "Code 123456 is ready to use."
-                    : "Enter 123456 or tap SEND CODE to verify."}
+                    ? "Enter the 6-digit code sent to your phone."
+                    : "Tap SEND CODE to receive your 6-digit login code."}
                 </Text>
               )}
             </View>
@@ -293,6 +297,16 @@ const styles = StyleSheet.create({
     flexDirection: "row",
     alignItems: "center",
     justifyContent: "space-between",
+  },
+  brandRow: {
+    flexDirection: "row",
+    alignItems: "center",
+    gap: 10,
+  },
+  brandName: {
+    fontFamily: FontFamilies.display,
+    fontSize: 20,
+    letterSpacing: -0.4,
   },
   headingBlock: {
     gap: 8,

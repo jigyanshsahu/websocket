@@ -15,6 +15,7 @@ import { CountryCodePicker } from "../../components/CountryCodePicker";
 import { InkBadge } from "../../components/InkBadge";
 import { InkButton } from "../../components/InkButton";
 import { InkModal } from "../../components/InkModal";
+import { KryptLogo } from "../../components/KryptLogo";
 import { OtpInput } from "../../components/OtpInput";
 import { FontFamilies, inkShadow, Radii } from "../../constants/theme";
 import { useAppStore, useThemeColors } from "../../store/useAppStore";
@@ -34,9 +35,7 @@ export default function RegisterStep1Screen() {
   const verifyRegisterStep1 = useAppStore((s) => s.verifyRegisterStep1);
   const clearAuthFeedback = useAppStore((s) => s.clearAuthFeedback);
 
-  const [phoneInput, setPhoneInput] = useState(
-    authDraft.phoneNumber || "555 014 8821"
-  );
+  const [phoneInput, setPhoneInput] = useState(authDraft.phoneNumber || "");
   const [otp, setOtp] = useState<string[]>(
     authDraft.otp.some(Boolean) ? authDraft.otp : ["", "", "", "", "", ""]
   );
@@ -88,7 +87,12 @@ export default function RegisterStep1Screen() {
         >
           {/* Header */}
           <View style={styles.header}>
-            <InkBadge label="KRYPT" tone="surface" inked />
+            <View style={styles.brandRow}>
+              <KryptLogo size={34} inked />
+              <Text style={[styles.brandName, { color: colors.onSurface }]}>
+                KRYPT
+              </Text>
+            </View>
             <InkBadge label="STEP 01 / 02" tone="secondaryContainer" inked />
           </View>
 
@@ -130,7 +134,7 @@ export default function RegisterStep1Screen() {
                 <TextInput
                   value={phoneInput}
                   onChangeText={handlePhoneChange}
-                  placeholder="555 014 8821"
+                  placeholder="Enter your phone number"
                   placeholderTextColor={colors.outline}
                   keyboardType="phone-pad"
                   style={[styles.phoneInput, { color: colors.onSurface }]}
@@ -201,7 +205,9 @@ export default function RegisterStep1Screen() {
                 <Text
                   style={[styles.helper, { color: colors.onSurfaceVariant }]}
                 >
-                  Enter 123456 or tap SEND CODE to verify.
+                  {codeSent
+                    ? "Enter the 6-digit verification code sent to your phone."
+                    : "Tap SEND CODE to receive your 6-digit verification code."}
                 </Text>
               )}
             </View>
@@ -300,6 +306,16 @@ const styles = StyleSheet.create({
     alignItems: "center",
     justifyContent: "space-between",
     paddingTop: 4,
+  },
+  brandRow: {
+    flexDirection: "row",
+    alignItems: "center",
+    gap: 10,
+  },
+  brandName: {
+    fontFamily: FontFamilies.display,
+    fontSize: 20,
+    letterSpacing: -0.4,
   },
   body: {
     flex: 1,

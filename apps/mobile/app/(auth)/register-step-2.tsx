@@ -150,7 +150,7 @@ export default function RegisterStep2Screen() {
                       setFullName(t);
                       if (errorMsg) setErrorMsg(null);
                     }}
-                    placeholder="e.g. Elena Vance"
+                    placeholder="Enter your full name"
                     placeholderTextColor={colors.outline}
                     style={[styles.textInput, { color: colors.onSurface }]}
                   />
@@ -177,7 +177,7 @@ export default function RegisterStep2Screen() {
                       setUsername(t);
                       if (errorMsg) setErrorMsg(null);
                     }}
-                    placeholder="elenavance"
+                    placeholder="Choose a unique username"
                     placeholderTextColor={colors.outline}
                     autoCapitalize="none"
                     autoCorrect={false}
