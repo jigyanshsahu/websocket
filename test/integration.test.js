@@ -139,7 +139,7 @@ test("PostgreSQL, REST API, and WebSocket integration", async (t) => {
         await closeDb();
     });
 
-    await t.test("health and readiness endpoints return ok", async () => {
+    await t.test("health and readiness endpoints return ok while protected endpoints require auth", async () => {
         const health = await api("/health");
         assert.equal(health.status, 200);
         assert.equal(health.json.status, "ok");
@@ -147,6 +147,23 @@ test("PostgreSQL, REST API, and WebSocket integration", async (t) => {
         const ready = await api("/ready");
         assert.equal(ready.status, 200);
         assert.equal(ready.json.status, "ready");
+
+        for (const protectedPath of [
+            "/api/stats",
+            "/api/users",
+            "/api/auth/me",
+            "/api/conversations",
+            "/api/users/discover",
+            "/api/connections/pending",
+            "/api/webrtc/ice-config",
+        ]) {
+            const res = await api(protectedPath);
+            assert.equal(
+                res.status,
+                401,
+                `${protectedPath} should reject unauthenticated requests`
+            );
+        }
     });
 
     const alice = await registerUser("alice");
@@ -242,7 +259,30 @@ test("PostgreSQL, REST API, and WebSocket integration", async (t) => {
     });
 
     let convId;
-    await t.test("direct chat supports cursor pagination, clientMsgId idempotency, delivery upgrade, and read receipts", async () => {
+    await t.test("direct chat requires mutual connection and supports cursor pagination, clientMsgId idempotency, delivery upgrade, and read receipts", async () => {
+        const denied = await api("/api/conversations/direct", {
+            method: "POST",
+            token: alice.token,
+            body: { targetUserId: bob.user.id },
+        });
+        assert.equal(denied.status, 403);
+
+        const reqRes = await api("/api/connections/request", {
+            method: "POST",
+            token: alice.token,
+            body: { targetUserId: bob.user.id },
+        });
+        assert.equal(reqRes.status, 201);
+        const accRes = await api(
+            `/api/connections/${reqRes.json.request.id}/respond`,
+            {
+                method: "POST",
+                token: bob.token,
+                body: { action: "accept" },
+            }
+        );
+        assert.equal(accRes.status, 200);
+
         const direct = await api("/api/conversations/direct", {
             method: "POST",
             token: alice.token,
@@ -398,5 +438,143 @@ test("PostgreSQL, REST API, and WebSocket integration", async (t) => {
             body: { text: "unblocked now" },
         });
         assert.equal(afterUnblock.status, 201);
+    });
+
+    await t.test("connection request by username, cancel with WS push, ICE config, and WebRTC signaling relay work end-to-end", async () => {
+        const carol = await registerUser("carol");
+        const iceRes = await api("/api/webrtc/ice-config", { token: alice.token });
+        assert.equal(iceRes.status, 200);
+        assert.ok(Array.isArray(iceRes.json.iceServers));
+        assert.ok(iceRes.json.iceServers.length >= 1);
+
+        const { ws: aliceWs } = await connectWs(wsUrl, alice.token);
+        const { ws: bobWs1 } = await connectWs(wsUrl, bob.token);
+        const { ws: bobWs2 } = await connectWs(wsUrl, bob.token);
+        const { ws: carolWs } = await connectWs(wsUrl, carol.token);
+
+        // Connection request by @username + cancel with WS push
+        const connReqPromise = waitForWsMessage(
+            carolWs,
+            (m) => m.type === "connection:request"
+        );
+        const sendByHandle = await api("/api/connections/request", {
+            method: "POST",
+            token: alice.token,
+            body: { username: `@${carol.user.username}` },
+        });
+        assert.equal(sendByHandle.status, 201);
+        assert.equal(sendByHandle.json.status, "outgoing_pending");
+        const connReqEvt = await connReqPromise;
+        assert.equal(connReqEvt.request.peer.id, alice.user.id);
+
+        const carolPending = await api("/api/connections/pending", {
+            token: carol.token,
+        });
+        assert.equal(carolPending.status, 200);
+        assert.equal(carolPending.json.incoming.length, 1);
+
+        const cancelPromise = waitForWsMessage(
+            carolWs,
+            (m) => m.type === "connection:cancelled"
+        );
+        const cancelRes = await api(
+            `/api/connections/${sendByHandle.json.request.id}`,
+            {
+                method: "DELETE",
+                token: alice.token,
+            }
+        );
+        assert.equal(cancelRes.status, 200);
+        assert.equal(cancelRes.json.status, "cancelled");
+        const cancelEvt = await cancelPromise;
+        assert.equal(cancelEvt.peerId, alice.user.id);
+
+        const carolPendingAfter = await api("/api/connections/pending", {
+            token: carol.token,
+        });
+        assert.equal(carolPendingAfter.json.incoming.length, 0);
+
+        // WebRTC call signaling + multi-tab call-claimed
+        const invitePromise = waitForWsMessage(
+            bobWs1,
+            (m) => m.type === "rtc:call-invite" && m.callId === "call-1"
+        );
+        aliceWs.send(
+            JSON.stringify({
+                type: "rtc:call-invite",
+                conversationId: convId,
+                callId: "call-1",
+                mode: "video",
+            })
+        );
+        const inviteEvt = await invitePromise;
+        assert.equal(inviteEvt.fromUserId, alice.user.id);
+
+        const acceptCallPromise = waitForWsMessage(
+            aliceWs,
+            (m) => m.type === "rtc:call-accept" && m.callId === "call-1"
+        );
+        const claimedPromise = waitForWsMessage(
+            bobWs2,
+            (m) => m.type === "rtc:call-claimed" && m.callId === "call-1"
+        );
+        bobWs1.send(
+            JSON.stringify({
+                type: "rtc:call-accept",
+                conversationId: convId,
+                callId: "call-1",
+                targetSocketId: inviteEvt.fromSocketId,
+            })
+        );
+        await acceptCallPromise;
+        await claimedPromise;
+
+        // WebRTC file offer + accept relay
+        const fileOfferPromise = waitForWsMessage(
+            bobWs1,
+            (m) => m.type === "rtc:file-offer" && m.transferId === "tx-1"
+        );
+        aliceWs.send(
+            JSON.stringify({
+                type: "rtc:file-offer",
+                conversationId: convId,
+                transferId: "tx-1",
+                name: "demo-video.mp4",
+                size: 1073741824,
+                mimeType: "video/mp4",
+            })
+        );
+        const fileOfferEvt = await fileOfferPromise;
+        assert.equal(fileOfferEvt.size, 1073741824);
+
+        // Signaling blocked when user is blocked
+        await api(`/api/users/${bob.user.id}/block`, {
+            method: "POST",
+            token: alice.token,
+        });
+        const rtcErrPromise = waitForWsMessage(
+            aliceWs,
+            (m) => m.type === "rtc:error" && m.callId === "call-blocked"
+        );
+        aliceWs.send(
+            JSON.stringify({
+                type: "rtc:call-invite",
+                conversationId: convId,
+                callId: "call-blocked",
+                mode: "audio",
+            })
+        );
+        const rtcErr = await rtcErrPromise;
+        assert.match(rtcErr.message, /blocked/i);
+
+        await api(`/api/users/${bob.user.id}/block`, {
+            method: "DELETE",
+            token: alice.token,
+        });
+
+        aliceWs.close();
+        bobWs1.close();
+        bobWs2.close();
+        carolWs.close();
     });
 });
