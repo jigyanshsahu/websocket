@@ -93,6 +93,26 @@ export async function initDb() {
     `);
 
     await pool.query(`
+        CREATE TABLE IF NOT EXISTS connection_requests (
+            id UUID PRIMARY KEY,
+            requester_id UUID NOT NULL REFERENCES users(id) ON DELETE CASCADE,
+            recipient_id UUID NOT NULL REFERENCES users(id) ON DELETE CASCADE,
+            status VARCHAR(16) NOT NULL DEFAULT 'pending',
+            created_at TIMESTAMPTZ NOT NULL DEFAULT NOW(),
+            responded_at TIMESTAMPTZ
+        );
+    `);
+
+    await pool.query(`
+        CREATE UNIQUE INDEX IF NOT EXISTS idx_connection_requests_pending_pair
+        ON connection_requests (
+            LEAST(requester_id, recipient_id),
+            GREATEST(requester_id, recipient_id)
+        )
+        WHERE status = 'pending';
+    `);
+
+    await pool.query(`
         CREATE TABLE IF NOT EXISTS conversations (
             id UUID PRIMARY KEY,
             direct_key VARCHAR(100) NOT NULL UNIQUE,
@@ -246,6 +266,21 @@ export async function initDb() {
             [convId, elenaId]
         );
     }
+
+    // Ensure seeded Clara <-> Elena starter pair are mutually connected
+    await pool.query(`
+        INSERT INTO user_contacts (owner_id, contact_id)
+        SELECT a.id, b.id
+        FROM users a
+        JOIN users b ON a.id <> b.id
+        WHERE a.id IN ('00000000-0000-4000-8000-000000000001', '00000000-0000-4000-8000-000000000002')
+          AND b.id IN ('00000000-0000-4000-8000-000000000001', '00000000-0000-4000-8000-000000000002')
+          AND EXISTS (
+              SELECT 1 FROM conversations
+              WHERE id = '10000000-0000-4000-8000-000000000001'
+          )
+        ON CONFLICT DO NOTHING;
+    `);
 }
 
 export async function closeDb() {

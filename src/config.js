@@ -3,6 +3,30 @@ function parsePositiveInt(value, fallback) {
     return Number.isInteger(parsed) && parsed > 0 ? parsed : fallback;
 }
 
+export function getIceServers() {
+    let base = [
+        { urls: "stun:stun.l.google.com:19302" },
+        { urls: "stun:stun1.l.google.com:19302" },
+    ];
+    if (process.env.ICE_SERVERS_JSON) {
+        try {
+            const parsed = JSON.parse(process.env.ICE_SERVERS_JSON);
+            if (Array.isArray(parsed) && parsed.length > 0) {
+                base = parsed;
+            }
+        } catch {
+            // Fall back to default STUN servers
+        }
+    }
+    if (process.env.TURN_URL) {
+        const turnEntry = { urls: process.env.TURN_URL };
+        if (process.env.TURN_USERNAME) turnEntry.username = process.env.TURN_USERNAME;
+        if (process.env.TURN_CREDENTIAL) turnEntry.credential = process.env.TURN_CREDENTIAL;
+        base = [...base, turnEntry];
+    }
+    return base;
+}
+
 export const config = Object.freeze({
     nodeEnv: process.env.NODE_ENV || "development",
     isProduction: process.env.NODE_ENV === "production",

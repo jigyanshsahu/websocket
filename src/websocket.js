@@ -70,6 +70,37 @@ function sendToUserSockets(userId, payload) {
     });
 }
 
+export function emitToUser(userId, payload) {
+    sendToUserSockets(userId, payload);
+}
+
+const RTC_SIGNAL_TYPES = new Set([
+    "rtc:call-invite",
+    "rtc:call-accept",
+    "rtc:call-reject",
+    "rtc:call-hangup",
+    "rtc:offer",
+    "rtc:answer",
+    "rtc:ice",
+    "rtc:file-offer",
+    "rtc:file-accept",
+    "rtc:file-reject",
+    "rtc:file-cancel",
+]);
+
+function sendToTargetSocketOrUser(userId, targetSocketId, payload) {
+    if (targetSocketId) {
+        const sockets = getAuthUserSockets(userId);
+        for (const sock of sockets) {
+            if (sock._kryptSocketId === targetSocketId) {
+                send(sock, payload);
+                return;
+            }
+        }
+    }
+    sendToUserSockets(userId, payload);
+}
+
 function broadcastPresence(payload) {
     const raw = JSON.stringify(payload);
     authUserSockets.forEach((sockets) => {
@@ -166,6 +197,7 @@ export function attachWebSocketServer(server) {
         let isLegacyMode = false;
 
         ws.isAlive = true;
+        ws._kryptSocketId = clientId;
 
         async function authenticateWithToken(token) {
             const verified = await verifySessionToken(token);
@@ -196,6 +228,7 @@ export function attachWebSocketServer(server) {
             send(ws, {
                 type: "authenticated",
                 user: toPublicUser(user),
+                socketId: clientId,
                 onlineUserIds: getOnlineAuthUserIds(),
             });
 
@@ -369,6 +402,79 @@ export function attachWebSocketServer(server) {
 
                 if (data.type === "ping") {
                     send(ws, { type: "pong" });
+                    return;
+                }
+
+                if (RTC_SIGNAL_TYPES.has(data.type)) {
+                    const access = await getConversationPeerIds(
+                        data.conversationId,
+                        authUserId
+                    );
+                    if (!access || !access.peerId) {
+                        send(ws, {
+                            type: "rtc:error",
+                            conversationId: data.conversationId,
+                            callId: data.callId,
+                            transferId: data.transferId,
+                            message: "Conversation not found",
+                        });
+                        return;
+                    }
+
+                    const blockStatus = await isBlockedBetween(
+                        authUserId,
+                        access.peerId
+                    );
+                    if (blockStatus.anyBlocked) {
+                        send(ws, {
+                            type: "rtc:error",
+                            conversationId: data.conversationId,
+                            callId: data.callId,
+                            transferId: data.transferId,
+                            message: "Signaling unavailable because this user is blocked",
+                        });
+                        return;
+                    }
+
+                    if (
+                        !isAuthUserOnline(access.peerId) &&
+                        data.type !== "rtc:call-hangup" &&
+                        data.type !== "rtc:file-cancel"
+                    ) {
+                        send(ws, {
+                            type: "rtc:error",
+                            conversationId: data.conversationId,
+                            callId: data.callId,
+                            transferId: data.transferId,
+                            message: "Recipient is currently offline",
+                        });
+                        return;
+                    }
+
+                    const relayed = {
+                        ...data,
+                        fromUserId: authUserId,
+                        fromSocketId: clientId,
+                    };
+                    sendToTargetSocketOrUser(
+                        access.peerId,
+                        data.targetSocketId,
+                        relayed
+                    );
+
+                    if (data.type === "rtc:call-accept" && data.callId) {
+                        const mySockets = getAuthUserSockets(authUserId);
+                        mySockets.forEach((sock) => {
+                            if (sock !== ws) {
+                                send(sock, {
+                                    type: "rtc:call-claimed",
+                                    conversationId: data.conversationId,
+                                    callId: data.callId,
+                                    acceptedBySocketId: clientId,
+                                });
+                            }
+                        });
+                    }
                     return;
                 }
             }

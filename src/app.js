@@ -1,9 +1,10 @@
 import express from "express";
-import { config } from "./config.js";
+import { config, getIceServers } from "./config.js";
 import { pingDb } from "./db.js";
 import { getStats, getUsersList, isAuthUserOnline } from "./state.js";
 import {
     blockUser,
+    cancelConnectionRequest,
     clearConversationForUser,
     createMessage,
     getConversationMessages,
@@ -11,9 +12,12 @@ import {
     getDiscoverUsers,
     getOrCreateDirectConversation,
     listBlockedUsers,
+    listPendingConnectionRequests,
     listUserConversations,
     mapMessageRow,
     markConversationRead,
+    respondToConnectionRequest,
+    sendConnectionRequest,
     toggleUserContact,
     unblockUser,
 } from "./chat.js";
@@ -21,6 +25,7 @@ import {
     emitDeliveryReceiptToSender,
     emitMessageToParticipants,
     emitReadReceiptToParticipants,
+    emitToUser,
 } from "./websocket.js";
 import {
     clearSessionCookie,
@@ -108,12 +113,12 @@ export function createApp({ isShuttingDown = () => false } = {}) {
         }
     });
 
-    // Operational API endpoints
-    app.get("/api/stats", (_req, res) => {
+    // Operational API endpoints (authenticated)
+    app.get("/api/stats", requireAuth, (_req, res) => {
         res.json(getStats());
     });
 
-    app.get("/api/users", (_req, res) => {
+    app.get("/api/users", requireAuth, (_req, res) => {
         res.json({ users: getUsersList() });
     });
 
@@ -359,6 +364,92 @@ export function createApp({ isShuttingDown = () => false } = {}) {
         const q = typeof req.query.q === "string" ? req.query.q : "";
         const contacts = await getDiscoverUsers(req.user.id, q);
         res.json({ contacts });
+    });
+
+    app.get("/api/connections/pending", requireAuth, async (req, res) => {
+        const pending = await listPendingConnectionRequests(req.user.id);
+        res.json(pending);
+    });
+
+    app.post("/api/connections/request", requireAuth, async (req, res) => {
+        const { targetUserId, username } = req.body || {};
+        const result = await sendConnectionRequest(req.user.id, {
+            targetUserId,
+            username,
+        });
+        if (result.error) {
+            res.status(result.status || 400).json({ error: result.error });
+            return;
+        }
+        if (result.created && result.request) {
+            emitToUser(result.request.recipientId, {
+                type: "connection:request",
+                request: {
+                    ...result.request,
+                    peer: {
+                        id: req.user.id,
+                        name: req.user.name,
+                        username: `@${req.user.username}`,
+                        bio: req.user.bio,
+                        avatar: req.user.avatar || "",
+                        online: true,
+                    },
+                },
+            });
+        } else if (result.status === "connected" && result.requesterId) {
+            emitToUser(result.requesterId, {
+                type: "connection:accepted",
+                requestId: result.requestId,
+                peerId: req.user.id,
+                conversation: result.conversation || null,
+            });
+        }
+        res.status(result.created ? 201 : 200).json(result);
+    });
+
+    app.delete("/api/connections/:id", requireAuth, async (req, res) => {
+        const result = await cancelConnectionRequest(req.params.id, req.user.id);
+        if (result.error) {
+            res.status(result.status || 400).json({ error: result.error });
+            return;
+        }
+        if (result.recipientId) {
+            emitToUser(result.recipientId, {
+                type: "connection:cancelled",
+                requestId: result.requestId,
+                peerId: req.user.id,
+            });
+        }
+        res.json(result);
+    });
+
+    app.post("/api/connections/:id/respond", requireAuth, async (req, res) => {
+        const { action } = req.body || {};
+        const result = await respondToConnectionRequest(
+            req.params.id,
+            req.user.id,
+            action
+        );
+        if (result.error) {
+            res.status(result.status || 400).json({ error: result.error });
+            return;
+        }
+        if (result.requesterId) {
+            emitToUser(result.requesterId, {
+                type:
+                    result.status === "connected"
+                        ? "connection:accepted"
+                        : "connection:declined",
+                requestId: result.requestId,
+                peerId: req.user.id,
+                conversation: result.conversation || null,
+            });
+        }
+        res.json(result);
+    });
+
+    app.get("/api/webrtc/ice-config", requireAuth, (_req, res) => {
+        res.json({ iceServers: getIceServers() });
     });
 
     app.post("/api/contacts/:userId/toggle", requireAuth, async (req, res) => {
