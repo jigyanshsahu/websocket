@@ -4,6 +4,7 @@
     "slug": "krypt",
     "version": "1.0.0",
     "orientation": "portrait",
+    "icon": "./assets/images/krypt-logo-dark.png",
     "scheme": "krypt",
     "userInterfaceStyle": "light",
     "ios": {
@@ -11,12 +12,14 @@
     },
     "android": {
       "adaptiveIcon": {
+        "foregroundImage": "./assets/images/krypt-logo-light.png",
         "backgroundColor": "#fbf8fc"
       }
     },
     "web": {
       "bundler": "metro",
-      "output": "static"
+      "output": "static",
+      "favicon": "./assets/images/krypt-logo-light.png"
     },
     "plugins": [
       "expo-router",

@@ -3,6 +3,7 @@ import { Pressable, StyleSheet, Text, View } from "react-native";
 import { MaterialIcons } from "@expo/vector-icons";
 import { FontFamilies } from "../constants/theme";
 import { useThemeColors } from "../store/useAppStore";
+import { KryptLogo } from "./KryptLogo";
 
 interface TopAppBarProps {
   title?: string;
@@ -40,25 +41,28 @@ export function TopAppBar({
         />
       </Pressable>
 
-      <Text
-        style={[
-          styles.title,
-          { color: tintedIcons ? colors.primary : colors.onSurface },
-        ]}
-      >
-        {title}
+      <View style={styles.titleRow}>
+        <KryptLogo size={26} />
         <Text
-          style={{
-            color: accentPeriod
-              ? colors.secondaryContainer
-              : tintedIcons
-              ? colors.primary
-              : colors.onSurface,
-          }}
+          style={[
+            styles.title,
+            { color: tintedIcons ? colors.primary : colors.onSurface },
+          ]}
         >
-          .
+          {title}
+          <Text
+            style={{
+              color: accentPeriod
+                ? colors.secondaryContainer
+                : tintedIcons
+                ? colors.primary
+                : colors.onSurface,
+            }}
+          >
+            .
+          </Text>
         </Text>
-      </Text>
+      </View>
 
       <Pressable
         accessibilityRole="button"
@@ -94,6 +98,11 @@ const styles = StyleSheet.create({
     borderRadius: 20,
     alignItems: "center",
     justifyContent: "center",
+  },
+  titleRow: {
+    flexDirection: "row",
+    alignItems: "center",
+    gap: 8,
   },
   title: {
     fontFamily: FontFamilies.display,
