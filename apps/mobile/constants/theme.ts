@@ -226,6 +226,56 @@ export const webNoOutline: TextStyle = Platform.select({
   default: {},
 });
 
+export const InkGradients = {
+  light: {
+    mesh:
+      "radial-gradient(circle at 12% 18%, rgba(124, 58, 237, 0.34) 0%, transparent 45%), " +
+      "radial-gradient(circle at 88% 22%, rgba(251, 113, 133, 0.32) 0%, transparent 45%), " +
+      "radial-gradient(circle at 48% 85%, rgba(124, 58, 237, 0.30) 0%, transparent 50%), " +
+      "radial-gradient(circle at 80% 78%, rgba(244, 63, 94, 0.30) 0%, transparent 45%)",
+    ambient:
+      "radial-gradient(rgba(124, 58, 237, 0.12) 1.5px, transparent 1.5px), " +
+      "radial-gradient(circle at 10% 12%, rgba(124, 58, 237, 0.22) 0%, transparent 44%), " +
+      "radial-gradient(circle at 90% 18%, rgba(251, 113, 133, 0.20) 0%, transparent 46%), " +
+      "radial-gradient(circle at 75% 88%, rgba(221, 24, 128, 0.16) 0%, transparent 48%), " +
+      "radial-gradient(circle at 18% 84%, rgba(124, 58, 237, 0.16) 0%, transparent 46%)",
+    primaryAction: "linear-gradient(135deg, #630ed4 0%, #7c3aed 52%, #dd1880 100%)",
+    secondaryAction: "linear-gradient(135deg, #b40066 0%, #dd1880 55%, #fb7185 100%)",
+    outgoingBubble: "linear-gradient(135deg, #7c3aed 0%, #b40066 55%, #dd1880 100%)",
+    highlightCard: "linear-gradient(135deg, rgba(234, 221, 255, 0.94) 0%, rgba(255, 217, 227, 0.80) 100%)",
+  },
+  dark: {
+    mesh:
+      "radial-gradient(circle at 12% 18%, rgba(154, 114, 255, 0.30) 0%, transparent 46%), " +
+      "radial-gradient(circle at 88% 22%, rgba(255, 102, 179, 0.24) 0%, transparent 46%), " +
+      "radial-gradient(circle at 48% 85%, rgba(124, 58, 237, 0.26) 0%, transparent 52%), " +
+      "radial-gradient(circle at 80% 78%, rgba(221, 24, 128, 0.22) 0%, transparent 48%)",
+    ambient:
+      "radial-gradient(rgba(210, 187, 255, 0.10) 1.5px, transparent 1.5px), " +
+      "radial-gradient(circle at 10% 12%, rgba(154, 114, 255, 0.22) 0%, transparent 45%), " +
+      "radial-gradient(circle at 90% 18%, rgba(255, 102, 179, 0.16) 0%, transparent 46%), " +
+      "radial-gradient(circle at 75% 88%, rgba(221, 24, 128, 0.15) 0%, transparent 48%), " +
+      "radial-gradient(circle at 18% 84%, rgba(124, 58, 237, 0.16) 0%, transparent 46%)",
+    primaryAction: "linear-gradient(135deg, #7c3aed 0%, #9a72ff 50%, #ff66b3 100%)",
+    secondaryAction: "linear-gradient(135deg, #dd1880 0%, #ff66b3 100%)",
+    outgoingBubble: "linear-gradient(135deg, #8b5cf6 0%, #c026d3 52%, #ec4899 100%)",
+    highlightCard: "linear-gradient(135deg, rgba(71, 26, 136, 0.88) 0%, rgba(125, 13, 74, 0.72) 100%)",
+  },
+} as const;
+
+export function webGradient(css: string): ViewStyle {
+  if (Platform.OS !== "web") return {};
+  return { backgroundImage: css } as unknown as ViewStyle;
+}
+
+export function webBlur(px = 12): ViewStyle {
+  if (Platform.OS !== "web") return {};
+  return {
+    backdropFilter: `blur(${px}px)`,
+    WebkitBackdropFilter: `blur(${px}px)`,
+  } as unknown as ViewStyle;
+}
+
 export function inkShadow(
   size: "sm" | "md" | "lg" = "sm",
   inkColor: string = Colors.light.ink

@@ -10,9 +10,9 @@ import {
   View,
 } from "react-native";
 import { MaterialIcons } from "@expo/vector-icons";
-import { FontFamilies, inkShadow, Radii } from "../constants/theme";
+import { FontFamilies, InkGradients, inkShadow, Radii, webGradient } from "../constants/theme";
 import { downloadAndDecryptAttachment } from "../services/media";
-import { useThemeColors } from "../store/useAppStore";
+import { useAppStore, useThemeColors } from "../store/useAppStore";
 import { Message } from "../types";
 
 interface MessageBubbleProps {
@@ -40,6 +40,8 @@ export function MessageBubble({
   onReactionPress,
 }: MessageBubbleProps) {
   const colors = useThemeColors();
+  const appearance = useAppStore((s) => s.settings.appearance);
+  const grads = appearance === "dark" ? InkGradients.dark : InkGradients.light;
   const isOwn = message.isOwn;
   const isDeleted = Boolean(message.deletedAt);
   const isFailed = isOwn && message.status === "failed";
@@ -171,11 +173,14 @@ export function MessageBubble({
     ? colors.onSecondaryContainer
     : colors.onPrimaryFixed;
 
+  const useOwnGradient = isOwn && !isDeleted && !isFailed && !isPending;
+
   const bubbleContent = (
     <View
       style={[
         styles.bubble,
         { backgroundColor: bubbleBg },
+        useOwnGradient && webGradient(grads.outgoingBubble),
         isOwn ? styles.ownCorners : styles.otherCorners,
         inkShadow("sm", colors.ink),
       ]}

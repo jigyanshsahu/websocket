@@ -1,7 +1,7 @@
 import React from "react";
 import { Pressable, StyleSheet, Text, View } from "react-native";
 import { MaterialIcons } from "@expo/vector-icons";
-import { FontFamilies, Radii } from "../constants/theme";
+import { FontFamilies, InkGradients, Radii, webBlur, webGradient } from "../constants/theme";
 import { useAppStore, useThemeColors } from "../store/useAppStore";
 import { Conversation } from "../types";
 import { Avatar } from "./Avatar";
@@ -18,6 +18,8 @@ export function ConversationRow({
   highlighted = false,
 }: ConversationRowProps) {
   const colors = useThemeColors();
+  const appearance = useAppStore((s) => s.settings.appearance);
+  const grads = appearance === "dark" ? InkGradients.dark : InkGradients.light;
   const showPreviews = useAppStore((s) => s.settings.messagePreviews);
   const pendingCount = useAppStore(
     (s) =>
@@ -38,10 +40,10 @@ export function ConversationRow({
     : conversation.lastMessage;
 
   const rowBg = highlighted
-    ? colors.primaryFixed + "99"
+    ? colors.primaryFixed + "CC"
     : conversation.unread
-    ? colors.surfaceContainerLowest
-    : colors.surfaceContainerLow;
+    ? colors.surfaceContainerLowest + "EB"
+    : colors.surfaceContainerLow + "D8";
 
   const timeColor = conversation.unread
     ? conversation.unreadAccent === "tertiary"
@@ -61,6 +63,8 @@ export function ConversationRow({
       style={({ pressed }) => [
         styles.row,
         { backgroundColor: rowBg },
+        highlighted && webGradient(grads.highlightCard),
+        webBlur(8),
         pressed && { opacity: 0.9, transform: [{ scale: 0.985 }] },
       ]}
     >

@@ -2,7 +2,7 @@ import React from "react";
 import { Pressable, StyleSheet, Text, View } from "react-native";
 import { MaterialIcons } from "@expo/vector-icons";
 import { useRouter } from "expo-router";
-import { FontFamilies, Radii, webNoOutline } from "../constants/theme";
+import { FontFamilies, InkGradients, Radii, webBlur, webGradient, webNoOutline } from "../constants/theme";
 import { useAppStore, useThemeColors } from "../store/useAppStore";
 import { Avatar } from "./Avatar";
 import { KryptLogo } from "./KryptLogo";
@@ -29,6 +29,8 @@ export function DesktopSidebar({
   onSelectTab,
 }: DesktopSidebarProps) {
   const colors = useThemeColors();
+  const appearance = useAppStore((s) => s.settings.appearance);
+  const grads = appearance === "dark" ? InkGradients.dark : InkGradients.light;
   const router = useRouter();
   const profile = useAppStore((s) => s.profile);
   const isOnline = useAppStore((s) => s.isOnline);
@@ -58,9 +60,10 @@ export function DesktopSidebar({
       style={[
         styles.sidebar,
         {
-          backgroundColor: colors.surfaceContainerLow,
+          backgroundColor: colors.surfaceContainerLow + "CC",
           borderRightColor: colors.outlineVariant + "35",
         },
+        webBlur(16),
       ]}
     >
       <View style={styles.topGroup}>
@@ -167,6 +170,7 @@ export function DesktopSidebar({
                 style={({ pressed }) => [
                   styles.navItem,
                   isActive && { backgroundColor: colors.primaryFixed },
+                  isActive && webGradient(grads.highlightCard),
                   pressed && { transform: [{ translateX: 1 }] },
                 ]}
               >
@@ -228,6 +232,7 @@ export function DesktopSidebar({
             activeRoute === "settings" && {
               backgroundColor: colors.primaryFixed,
             },
+            activeRoute === "settings" && webGradient(grads.highlightCard),
             pressed && { transform: [{ translateX: 1 }] },
           ]}
         >

@@ -3,7 +3,7 @@ import { Pressable, StyleSheet, Text, View } from "react-native";
 import { MaterialIcons } from "@expo/vector-icons";
 import { useSafeAreaInsets } from "react-native-safe-area-context";
 // Structural props matching Expo Router's Tabs `tabBar` callback arguments
-import { FontFamilies, Radii } from "../constants/theme";
+import { FontFamilies, InkGradients, Radii, webBlur, webGradient } from "../constants/theme";
 import { useAppStore, useThemeColors } from "../store/useAppStore";
 
 const TAB_CONFIG: Record<
@@ -45,6 +45,8 @@ export function BottomTabBar({
   navigateToTab,
 }: BottomTabBarProps) {
   const colors = useThemeColors();
+  const appearance = useAppStore((s) => s.settings.appearance);
+  const grads = appearance === "dark" ? InkGradients.dark : InkGradients.light;
   const insets = useSafeAreaInsets();
   const totalUnread = useAppStore((s) =>
     s.conversations.reduce(
@@ -61,10 +63,11 @@ export function BottomTabBar({
       style={[
         styles.container,
         {
-          backgroundColor: colors.surfaceContainerLow,
+          backgroundColor: colors.surfaceContainerLow + "D8",
           paddingBottom: Math.max(insets.bottom, 10),
           borderTopColor: colors.outlineVariant + "40",
         },
+        webBlur(14),
       ]}
     >
       {state.routes.map((route, index) => {
@@ -114,6 +117,9 @@ export function BottomTabBar({
             style={({ pressed }) => [
               styles.tabItem,
               isFocused && { backgroundColor: activeBg, paddingHorizontal: 22 },
+              isFocused &&
+                cfg.activeVariant === "primary" &&
+                webGradient(grads.primaryAction),
               pressed && { transform: [{ scale: 0.95 }] },
             ]}
           >

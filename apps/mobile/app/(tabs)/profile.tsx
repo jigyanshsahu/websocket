@@ -19,13 +19,15 @@ import { InkButton } from "../../components/InkButton";
 import { OfflineStatusBanner } from "../../components/OfflineStatusBanner";
 import { ProfileQrMatrix } from "../../components/ProfileQrMatrix";
 import { TopAppBar } from "../../components/TopAppBar";
-import { FontFamilies, inkShadow, Radii, webNoOutline } from "../../constants/theme";
+import { FontFamilies, InkGradients, inkShadow, Radii, webBlur, webGradient, webNoOutline } from "../../constants/theme";
 import { useResponsiveLayout } from "../../hooks/useResponsiveLayout";
 import { useAppStore, useThemeColors } from "../../store/useAppStore";
 
 export default function ProfileScreen() {
   const router = useRouter();
   const colors = useThemeColors();
+  const appearance = useAppStore((s) => s.settings.appearance);
+  const grads = appearance === "dark" ? InkGradients.dark : InkGradients.light;
   const { isDesktop } = useResponsiveLayout();
 
   const profile = useAppStore((s) => s.profile);
@@ -183,7 +185,8 @@ export default function ProfileScreen() {
               styles.identitySection,
               isDesktop && [
                 styles.desktopHeroCard,
-                { backgroundColor: colors.surfaceContainerLowest },
+                { backgroundColor: colors.surfaceContainerLowest + "EA" },
+                webBlur(12),
               ],
             ]}
           >
@@ -279,6 +282,7 @@ export default function ProfileScreen() {
                 style={({ pressed }) => [
                   styles.editBtn,
                   { backgroundColor: colors.primaryContainer },
+                  webGradient(grads.primaryAction),
                   pressed && { transform: [{ scale: 0.96 }] },
                 ]}
               >

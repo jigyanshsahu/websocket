@@ -59,7 +59,7 @@ export default function ConversationsScreen() {
             <View
               style={[
                 styles.desktopRightPane,
-                { backgroundColor: colors.surfaceContainerLow + "99" },
+                { backgroundColor: colors.surfaceContainerLow + "45" },
               ]}
             >
               {selectedChatId ? (

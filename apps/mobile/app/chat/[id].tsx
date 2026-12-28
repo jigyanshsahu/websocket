@@ -41,7 +41,7 @@ export default function IndividualChatScreen() {
             <View
               style={[
                 styles.desktopChatPane,
-                { backgroundColor: colors.surfaceContainerLow + "99" },
+                { backgroundColor: colors.surfaceContainerLow + "45" },
               ]}
             >
               <ChatThreadPane chatId={chatId} embedded />

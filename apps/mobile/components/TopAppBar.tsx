@@ -1,7 +1,7 @@
 import React from "react";
 import { Pressable, StyleSheet, Text, View } from "react-native";
 import { MaterialIcons } from "@expo/vector-icons";
-import { FontFamilies } from "../constants/theme";
+import { FontFamilies, webBlur } from "../constants/theme";
 import { useThemeColors } from "../store/useAppStore";
 import { KryptLogo } from "./KryptLogo";
 
@@ -23,7 +23,7 @@ export function TopAppBar({
   const colors = useThemeColors();
 
   return (
-    <View style={[styles.bar, { backgroundColor: colors.surface }]}>
+    <View style={[styles.bar, { backgroundColor: colors.surface + "CC" }, webBlur(12)]}>
       <Pressable
         accessibilityRole="button"
         accessibilityLabel="Menu"

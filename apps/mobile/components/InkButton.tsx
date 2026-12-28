@@ -9,8 +9,8 @@ import {
   View,
   ViewStyle,
 } from "react-native";
-import { FontFamilies, inkShadow, Radii } from "../constants/theme";
-import { useThemeColors } from "../store/useAppStore";
+import { FontFamilies, InkGradients, inkShadow, Radii, webGradient } from "../constants/theme";
+import { useAppStore, useThemeColors } from "../store/useAppStore";
 
 interface InkButtonProps {
   label: string;
@@ -44,6 +44,15 @@ export function InkButton({
   accessibilityLabel,
 }: InkButtonProps) {
   const colors = useThemeColors();
+  const appearance = useAppStore((s) => s.settings.appearance);
+  const grads = appearance === "dark" ? InkGradients.dark : InkGradients.light;
+
+  const gradStyle =
+    variant === "primary"
+      ? webGradient(grads.primaryAction)
+      : variant === "secondary"
+      ? webGradient(grads.secondaryAction)
+      : undefined;
 
   const bgMap = {
     primary: colors.primaryContainer,
@@ -81,6 +90,7 @@ export function InkButton({
           alignSelf: fullWidth ? "stretch" : "auto",
           opacity: isDisabled ? 0.65 : 1,
         },
+        gradStyle,
         inked && inkShadow("sm", colors.ink),
         pressed && !isDisabled && styles.pressed,
         style,

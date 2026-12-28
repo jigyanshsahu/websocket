@@ -20,7 +20,7 @@ import { InkModal } from "../components/InkModal";
 import { MessageBubble } from "../components/MessageBubble";
 import { OfflineStatusBanner } from "../components/OfflineStatusBanner";
 import { TypingIndicator } from "../components/TypingIndicator";
-import { FontFamilies, inkShadow, Radii, webNoOutline } from "../constants/theme";
+import { FontFamilies, InkGradients, inkShadow, Radii, webBlur, webGradient, webNoOutline } from "../constants/theme";
 import { readFileAsBytes } from "../services/media";
 import { webrtcTransferManager } from "../services/webrtcTransfer";
 import { useAppStore, useThemeColors } from "../store/useAppStore";
@@ -44,6 +44,8 @@ export interface ChatThreadPaneProps {
 export function ChatThreadPane({ chatId, embedded = false }: ChatThreadPaneProps) {
   const router = useRouter();
   const colors = useThemeColors();
+  const appearance = useAppStore((s) => s.settings.appearance);
+  const grads = appearance === "dark" ? InkGradients.dark : InkGradients.light;
 
   const conversations = useAppStore((s) => s.conversations);
   const messagesByChat = useAppStore((s) => s.messagesByChat);
@@ -326,13 +328,17 @@ export function ChatThreadPane({ chatId, embedded = false }: ChatThreadPaneProps
               embedded
                 ? [
                     styles.headerEmbedded,
-                    { backgroundColor: colors.surfaceContainerLowest },
+                    { backgroundColor: colors.surfaceContainerLowest + "EA" },
+                    webBlur(12),
                     inkShadow("md", colors.ink),
                   ]
-                : {
-                    backgroundColor: colors.surface,
-                    borderBottomColor: colors.ink,
-                  },
+                : [
+                    {
+                      backgroundColor: colors.surface + "DC",
+                      borderBottomColor: colors.ink,
+                    },
+                    webBlur(12),
+                  ],
             ]}
           >
             <View style={styles.headerLeft}>
@@ -847,13 +853,17 @@ export function ChatThreadPane({ chatId, embedded = false }: ChatThreadPaneProps
                 embedded
                   ? [
                       styles.composerBarEmbedded,
-                      { backgroundColor: colors.surfaceContainerLowest },
+                      { backgroundColor: colors.surfaceContainerLowest + "EA" },
+                      webBlur(12),
                       inkShadow("md", colors.ink),
                     ]
-                  : {
-                      backgroundColor: colors.surface,
-                      borderTopColor: colors.ink,
-                    },
+                  : [
+                      {
+                        backgroundColor: colors.surface + "DC",
+                        borderTopColor: colors.ink,
+                      },
+                      webBlur(12),
+                    ],
               ]}
             >
               <Pressable
@@ -913,6 +923,7 @@ export function ChatThreadPane({ chatId, embedded = false }: ChatThreadPaneProps
                       : colors.surfaceContainer,
                     opacity: hasText ? 1 : 0.55,
                   },
+                  hasText && webGradient(grads.primaryAction),
                   inkShadow("sm", colors.ink),
                   pressed && hasText && { transform: [{ scale: 0.94 }] },
                 ]}

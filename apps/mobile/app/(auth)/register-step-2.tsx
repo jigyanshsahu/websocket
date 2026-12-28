@@ -16,7 +16,7 @@ import { CanvasBackground } from "../../components/CanvasBackground";
 import { InkBadge } from "../../components/InkBadge";
 import { InkButton } from "../../components/InkButton";
 import { KryptLogo } from "../../components/KryptLogo";
-import { FontFamilies, inkShadow, Radii, webNoOutline } from "../../constants/theme";
+import { FontFamilies, inkShadow, Radii, webBlur, webNoOutline } from "../../constants/theme";
 import { useDebounce } from "../../hooks/useDebounce";
 import { useResponsiveLayout } from "../../hooks/useResponsiveLayout";
 import { apiService } from "../../services/api";
@@ -98,7 +98,7 @@ export default function RegisterStep2Screen() {
   };
 
   return (
-    <CanvasBackground tone="surface">
+    <CanvasBackground tone="surface" variant="mesh">
       <SafeAreaView style={styles.safe}>
         <KeyboardAvoidingView
           style={{ flex: 1 }}
@@ -170,7 +170,8 @@ export default function RegisterStep2Screen() {
                 isDesktop
                   ? [
                       styles.desktopCard,
-                      { backgroundColor: colors.surfaceContainerLowest },
+                      { backgroundColor: colors.surfaceContainerLowest + "EA" },
+                      webBlur(14),
                       inkShadow("md", colors.ink),
                     ]
                   : undefined

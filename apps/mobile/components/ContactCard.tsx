@@ -1,6 +1,6 @@
 import React from "react";
 import { Pressable, StyleProp, StyleSheet, Text, View, ViewStyle } from "react-native";
-import { FontFamilies, Radii } from "../constants/theme";
+import { FontFamilies, Radii, webBlur } from "../constants/theme";
 import { useThemeColors } from "../store/useAppStore";
 import { DiscoverContact } from "../types";
 import { Avatar } from "./Avatar";
@@ -56,7 +56,8 @@ export function ContactCard({
       <View
         style={[
           styles.gridCard,
-          { backgroundColor: colors.surfaceContainerLowest },
+          { backgroundColor: colors.surfaceContainerLowest + "EA" },
+          webBlur(10),
           style,
         ]}
       >
@@ -173,7 +174,8 @@ export function ContactCard({
     <View
       style={[
         styles.card,
-        { backgroundColor: colors.surfaceContainerLow },
+        { backgroundColor: colors.surfaceContainerLow + "DD" },
+        webBlur(8),
         style,
       ]}
     >

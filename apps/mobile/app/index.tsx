@@ -22,7 +22,7 @@ import { InkBadge } from "../components/InkBadge";
 import { InkButton } from "../components/InkButton";
 import { KryptLogo } from "../components/KryptLogo";
 import { ONBOARDING_AVATARS } from "../constants/mockData";
-import { FontFamilies, inkShadow, Radii } from "../constants/theme";
+import { FontFamilies, InkGradients, inkShadow, Radii, webBlur, webGradient } from "../constants/theme";
 import { useResponsiveLayout } from "../hooks/useResponsiveLayout";
 import { useAppStore, useThemeColors } from "../store/useAppStore";
 
@@ -55,6 +55,8 @@ const SLIDES = [
 export default function OnboardingLandingScreen() {
   const router = useRouter();
   const colors = useThemeColors();
+  const appearance = useAppStore((s) => s.settings.appearance);
+  const grads = appearance === "dark" ? InkGradients.dark : InkGradients.light;
   const { width, isDesktop } = useResponsiveLayout();
   const slideWidth = Math.min(width, 448);
 
@@ -177,7 +179,7 @@ export default function OnboardingLandingScreen() {
 
   if (isDesktop) {
     return (
-      <CanvasBackground tone="surface">
+      <CanvasBackground tone="surface" variant="mesh">
         <SafeAreaView style={styles.safe}>
           <ScrollView
             contentContainerStyle={styles.desktopScroll}
@@ -412,6 +414,7 @@ export default function OnboardingLandingScreen() {
                       style={[
                         styles.previewBubbleOut,
                         { backgroundColor: colors.primaryContainer },
+                        webGradient(grads.outgoingBubble),
                         inkShadow("sm", colors.ink),
                       ]}
                     >
@@ -462,6 +465,7 @@ export default function OnboardingLandingScreen() {
                       style={[
                         styles.previewSendPill,
                         { backgroundColor: colors.primaryContainer },
+                        webGradient(grads.primaryAction),
                       ]}
                     >
                       <Text
@@ -607,9 +611,8 @@ export default function OnboardingLandingScreen() {
   }
 
   return (
-    <SafeAreaView
-      style={[styles.safe, { backgroundColor: colors.secondaryFixed }]}
-    >
+    <CanvasBackground tone="surface" variant="mesh">
+      <SafeAreaView style={styles.safe}>
       <ScrollView
         contentContainerStyle={styles.scrollContent}
         showsVerticalScrollIndicator={false}
@@ -1118,6 +1121,7 @@ export default function OnboardingLandingScreen() {
         </View>
       </ScrollView>
     </SafeAreaView>
+    </CanvasBackground>
   );
 }
 

@@ -9,7 +9,7 @@ import {
 } from "react-native";
 import { MaterialIcons } from "@expo/vector-icons";
 import { useRouter } from "expo-router";
-import { FontFamilies, Radii, webNoOutline } from "../constants/theme";
+import { FontFamilies, InkGradients, Radii, webBlur, webGradient, webNoOutline } from "../constants/theme";
 import { useDebounce } from "../hooks/useDebounce";
 import { useAppStore, useThemeColors } from "../store/useAppStore";
 import { Avatar } from "./Avatar";
@@ -48,6 +48,8 @@ export const ConversationsListPane = React.forwardRef<
 ) {
   const router = useRouter();
   const colors = useThemeColors();
+  const appearance = useAppStore((s) => s.settings.appearance);
+  const grads = appearance === "dark" ? InkGradients.dark : InkGradients.light;
   const conversations = useAppStore((s) => s.conversations);
   const discoverContacts = useAppStore((s) => s.discoverContacts);
   const isOnline = useAppStore((s) => s.isOnline);
@@ -94,9 +96,10 @@ export const ConversationsListPane = React.forwardRef<
         desktopColumn && [
           styles.desktopColumn,
           {
-            backgroundColor: colors.surface,
+            backgroundColor: colors.surface + "C4",
             borderRightColor: colors.outlineVariant + "35",
           },
+          webBlur(14),
         ],
       ]}
     >
@@ -115,6 +118,7 @@ export const ConversationsListPane = React.forwardRef<
               style={({ pressed }) => [
                 styles.desktopComposeBtn,
                 { backgroundColor: colors.primaryContainer },
+                webGradient(grads.primaryAction),
                 pressed && { transform: [{ scale: 0.94 }] },
               ]}
             >
@@ -365,6 +369,7 @@ export const ConversationsListPane = React.forwardRef<
           style={({ pressed }) => [
             styles.fab,
             { backgroundColor: colors.secondaryContainer },
+            webGradient(grads.secondaryAction),
             pressed && { transform: [{ scale: 0.94 }] },
           ]}
         >

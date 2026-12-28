@@ -19,7 +19,7 @@ import { InkButton } from "../../components/InkButton";
 import { InkModal } from "../../components/InkModal";
 import { KryptLogo } from "../../components/KryptLogo";
 import { OtpInput } from "../../components/OtpInput";
-import { FontFamilies, inkShadow, Radii, webNoOutline } from "../../constants/theme";
+import { FontFamilies, inkShadow, Radii, webBlur, webNoOutline } from "../../constants/theme";
 import { useResponsiveLayout } from "../../hooks/useResponsiveLayout";
 import { useAppStore, useThemeColors } from "../../store/useAppStore";
 
@@ -228,7 +228,7 @@ export default function LoginScreen() {
   );
 
   return (
-    <CanvasBackground tone="background">
+    <CanvasBackground tone="surface" variant="mesh">
       <SafeAreaView style={styles.safe}>
         <KeyboardAvoidingView
           style={{ flex: 1 }}
@@ -321,7 +321,8 @@ export default function LoginScreen() {
                   <View
                     style={[
                       styles.desktopFormCard,
-                      { backgroundColor: colors.surfaceContainerLowest },
+                      { backgroundColor: colors.surfaceContainerLowest + "EA" },
+                      webBlur(14),
                       inkShadow("md", colors.ink),
                     ]}
                   >
