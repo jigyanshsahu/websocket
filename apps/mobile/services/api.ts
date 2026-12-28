@@ -12,8 +12,11 @@ import {
   Message,
   MessageReaction,
   MessagesPageResponse,
+  OneTimePreKeyUpload,
   PendingConnectionRequest,
+  PreKeyBundleInfo,
   RequestOtpResponse,
+  SignedPreKeyUpload,
   UsernameCheckResponse,
   UserProfile,
   UserSession,
@@ -470,11 +473,50 @@ export const apiService = {
     );
   },
 
-  registerDeviceKey(publicKey: string, keyAlgorithm = "x25519") {
+  registerDeviceKey(
+    publicKey: string,
+    keyAlgorithm = "x25519",
+    preKeys?: {
+      identitySignKey?: string;
+      signedPreKey?: SignedPreKeyUpload;
+      oneTimePreKeys?: OneTimePreKeyUpload[];
+    }
+  ) {
     return apiFetch<{ deviceKey: DeviceKeyInfo }>("/api/keys/device", {
       method: "POST",
-      body: JSON.stringify({ publicKey, keyAlgorithm }),
+      body: JSON.stringify({
+        publicKey,
+        keyAlgorithm,
+        ...(preKeys || {}),
+      }),
     });
+  },
+
+  uploadPreKeyBundle(payload: {
+    identitySignKey?: string;
+    signedPreKey?: SignedPreKeyUpload;
+    oneTimePreKeys: OneTimePreKeyUpload[];
+  }) {
+    return apiFetch<{ ok: boolean; availableOneTimePreKeys: number }>(
+      "/api/keys/prekeys",
+      {
+        method: "PUT",
+        body: JSON.stringify(payload),
+      }
+    );
+  },
+
+  getRemainingPreKeyCount() {
+    return apiFetch<{ availableCount: number; hasSignedPreKey: boolean }>(
+      "/api/keys/prekeys/count"
+    );
+  },
+
+  async fetchUserPreKeyBundles(userId: string): Promise<PreKeyBundleInfo[]> {
+    const res = await apiFetch<{ bundles: PreKeyBundleInfo[] }>(
+      `/api/keys/bundle/${encodeURIComponent(userId)}`
+    );
+    return res.bundles;
   },
 
   async fetchUserDeviceKeys(userId: string): Promise<DeviceKeyInfo[]> {

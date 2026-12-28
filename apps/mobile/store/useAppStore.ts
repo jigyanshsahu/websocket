@@ -14,13 +14,20 @@ import {
 import { COOKIE_KEYS, cookies } from "../services/cookies";
 import {
   clearKeyVault,
+  clearPeerVerification,
+  computeSafetyNumber,
   decodeJwtSessionId,
   decryptKeyBackupWithPin,
   decryptMessageEnvelope,
   encryptKeyBackupWithPin,
   encryptMessageForDevices,
+  encryptMessageWithRatchetForDevices,
   ensureLocalDeviceKeypair,
+  generateAdditionalOneTimePreKeys,
   getAllLocalPrivateKeys,
+  getDevicePreKeyUploadPayload,
+  getVerifiedPeerRecord,
+  markPeerSafetyNumberVerified,
 } from "../services/crypto";
 import {
   base64ToRawBytes,
@@ -62,6 +69,7 @@ import {
   Message,
   MessageAttachment,
   PendingConnectionRequest,
+  PreKeyBundleInfo,
   UserProfile,
   UserSession,
 } from "../types";
@@ -74,6 +82,18 @@ interface AuthDraft {
   otp: string[];
   fullName: string;
   username: string;
+}
+
+export interface PeerSafetyStatus {
+  peerId: string;
+  safetyNumber: string;
+  blocks: string[];
+  fingerprintHash: string;
+  qrPayload: string;
+  verified: boolean;
+  keyChanged: boolean;
+  verifiedAt?: string;
+  peerDeviceKeys: string[];
 }
 
 interface AppState {
@@ -145,6 +165,10 @@ interface AppState {
   restoreKeyBackupPin: (
     pin: string
   ) => Promise<{ ok: boolean; error?: string }>;
+  peerSafetyByUser: Record<string, PeerSafetyStatus>;
+  refreshPeerSafetyNumber: (peerId: string) => Promise<PeerSafetyStatus | null>;
+  verifyPeerSafetyNumber: (peerId: string) => Promise<PeerSafetyStatus | null>;
+  unverifyPeerSafetyNumber: (peerId: string) => Promise<void>;
 
   wsConnected: boolean;
   chatLoading: boolean;
@@ -360,23 +384,44 @@ async function decryptMessageForStore(
   return nextMsg;
 }
 
-async function fetchDevicesForEncryption(
+async function fetchPreKeyBundlesForEncryption(
   myUserId: string,
   peerId?: string
-): Promise<DeviceKeyInfo[]> {
-  const results: DeviceKeyInfo[] = [];
+): Promise<{
+  bundles: PreKeyBundleInfo[];
+  fallbackDevices: DeviceKeyInfo[];
+}> {
+  const bundles: PreKeyBundleInfo[] = [];
+  const fallbackDevices: DeviceKeyInfo[] = [];
   const targets = peerId && peerId !== myUserId ? [myUserId, peerId] : [myUserId];
+
   for (const uid of targets) {
     try {
-      const keys = await apiService.fetchUserDeviceKeys(uid);
-      cachedDeviceKeysByUser.set(uid, keys);
-      results.push(...keys);
+      const userBundles = await apiService.fetchUserPreKeyBundles(uid);
+      bundles.push(...userBundles);
+      cachedDeviceKeysByUser.set(
+        uid,
+        userBundles.map((b) => ({
+          id: b.deviceKeyId,
+          userId: b.userId,
+          sessionId: b.sessionId,
+          publicKey: b.identityKey,
+          identitySignKey: b.identitySignKey || undefined,
+          signedPreKeyId: b.signedPreKey?.keyId,
+          signedPreKeyPub: b.signedPreKey?.publicKey,
+          signedPreKeySig: b.signedPreKey?.signature,
+          keyAlgorithm: "x25519",
+          createdAt: new Date().toISOString(),
+        }))
+      );
     } catch {
       const cached = cachedDeviceKeysByUser.get(uid);
-      if (cached) results.push(...cached);
+      if (cached) {
+        fallbackDevices.push(...cached);
+      }
     }
   }
-  return results;
+  return { bundles, fallbackDevices };
 }
 
 async function buildEncryptedEnvelopeForChat(params: {
@@ -398,9 +443,14 @@ async function buildEncryptedEnvelopeForChat(params: {
   }
 
   const localKey = await ensureLocalDeviceKeypair(params.myUserId, sessionId);
-  const devices = await fetchDevicesForEncryption(params.myUserId, params.peerId);
+  const { bundles, fallbackDevices } = await fetchPreKeyBundlesForEncryption(
+    params.myUserId,
+    params.peerId
+  );
+
   const hasPeerDevice = params.peerId
-    ? devices.some((d) => d.userId === params.peerId)
+    ? bundles.some((b) => b.userId === params.peerId) ||
+      fallbackDevices.some((d) => d.userId === params.peerId)
     : false;
 
   // Fall back to legacy plaintext only if peer has not registered any E2EE device key yet and there is no attachment
@@ -408,8 +458,32 @@ async function buildEncryptedEnvelopeForChat(params: {
     return { text: params.text };
   }
 
+  const hasPreKeysForRatchet = bundles.some(
+    (b) => b.sessionId !== sessionId && Boolean(b.signedPreKey && b.identitySignKey)
+  );
+  if (hasPreKeysForRatchet) {
+    return encryptMessageWithRatchetForDevices({
+      myUserId: params.myUserId,
+      mySessionId: sessionId,
+      text: params.text,
+      attachment: params.attachment,
+      recipientBundles: bundles,
+      fallbackDevices: [
+        ...fallbackDevices.map((d) => ({
+          sessionId: d.sessionId,
+          publicKey: d.publicKey,
+        })),
+        { sessionId: localKey.sessionId, publicKey: localKey.publicKey },
+      ],
+    });
+  }
+
   const targetDevices = [
-    ...devices.map((d) => ({ sessionId: d.sessionId, publicKey: d.publicKey })),
+    ...bundles.map((b) => ({ sessionId: b.sessionId, publicKey: b.identityKey })),
+    ...fallbackDevices.map((d) => ({
+      sessionId: d.sessionId,
+      publicKey: d.publicKey,
+    })),
     { sessionId: localKey.sessionId, publicKey: localKey.publicKey },
   ];
 
@@ -838,6 +912,7 @@ export const useAppStore = create<AppState>((set, get) => ({
       discoverContacts: [],
       sessions: [],
       blockedUsers: [],
+      peerSafetyByUser: {},
     });
   },
 
@@ -1105,6 +1180,7 @@ export const useAppStore = create<AppState>((set, get) => ({
   needsKeyRestore: false,
   keyBackupPromptDismissed: false,
   dismissKeyBackupPrompt: () => set({ keyBackupPromptDismissed: true }),
+  peerSafetyByUser: {},
 
   ensureE2eeSetup: async () => {
     const { isAuthenticated, profile, authToken } = get();
@@ -1117,9 +1193,31 @@ export const useAppStore = create<AppState>((set, get) => ({
       set({ e2eeReady: true });
 
       if (networkMonitor.isOnline()) {
+        const preKeyPayload = getDevicePreKeyUploadPayload(localKey);
         await apiService
-          .registerDeviceKey(localKey.publicKey, "x25519")
+          .registerDeviceKey(localKey.publicKey, "x25519", preKeyPayload)
           .catch(() => {});
+
+        const countRes = await apiService
+          .getRemainingPreKeyCount()
+          .catch(() => null);
+        if (countRes && countRes.availableCount < 10) {
+          const extraOpks = await generateAdditionalOneTimePreKeys(
+            profile.id,
+            sessionId,
+            20
+          );
+          if (extraOpks.length > 0) {
+            await apiService
+              .uploadPreKeyBundle({
+                identitySignKey: localKey.signPublicKey,
+                signedPreKey: preKeyPayload.signedPreKey,
+                oneTimePreKeys: extraOpks,
+              })
+              .catch(() => {});
+          }
+        }
+
         const backup = await apiService.fetchKeyBackup().catch(() => null);
         const allLocal = await getAllLocalPrivateKeys(profile.id);
         const hasMultipleOrRestored = Object.keys(allLocal).length > 1;
@@ -1130,6 +1228,113 @@ export const useAppStore = create<AppState>((set, get) => ({
       }
     } catch {
       // Non-fatal; device key generation retried on next hydration
+    }
+  },
+
+  refreshPeerSafetyNumber: async (peerId) => {
+    const { profile, isAuthenticated } = get();
+    if (!isAuthenticated || !profile?.id || profile.id === "me" || !peerId) {
+      return null;
+    }
+    try {
+      let myKeys: DeviceKeyInfo[] = cachedDeviceKeysByUser.get(profile.id) || [];
+      let peerKeys: DeviceKeyInfo[] = cachedDeviceKeysByUser.get(peerId) || [];
+      if (networkMonitor.isOnline()) {
+        const [mine, theirs] = await Promise.all([
+          apiService.fetchUserDeviceKeys(profile.id).catch(() => myKeys),
+          apiService.fetchUserDeviceKeys(peerId).catch(() => peerKeys),
+        ]);
+        myKeys = mine;
+        peerKeys = theirs;
+        cachedDeviceKeysByUser.set(profile.id, myKeys);
+        cachedDeviceKeysByUser.set(peerId, peerKeys);
+      }
+      if (peerKeys.length === 0) return null;
+
+      const computed = computeSafetyNumber({
+        myUserId: profile.id,
+        myDeviceKeys: myKeys.map((k) => k.publicKey),
+        peerUserId: peerId,
+        peerDeviceKeys: peerKeys.map((k) => k.publicKey),
+      });
+      const verifiedRecord = await getVerifiedPeerRecord(profile.id, peerId);
+      const isVerified =
+        Boolean(verifiedRecord) &&
+        verifiedRecord?.safetyNumber === computed.safetyNumber;
+      const keyChanged =
+        Boolean(verifiedRecord) &&
+        verifiedRecord?.safetyNumber !== computed.safetyNumber;
+
+      const status: PeerSafetyStatus = {
+        peerId,
+        safetyNumber: computed.safetyNumber,
+        blocks: computed.blocks,
+        fingerprintHash: computed.fingerprintHash,
+        qrPayload: computed.qrPayload,
+        verified: isVerified,
+        keyChanged,
+        verifiedAt: verifiedRecord?.verifiedAt,
+        peerDeviceKeys: computed.peerSortedKeys,
+      };
+      set((state) => ({
+        peerSafetyByUser: {
+          ...state.peerSafetyByUser,
+          [peerId]: status,
+        },
+      }));
+      return status;
+    } catch {
+      return null;
+    }
+  },
+
+  verifyPeerSafetyNumber: async (peerId) => {
+    const { profile } = get();
+    if (!profile?.id || profile.id === "me" || !peerId) return null;
+    const current =
+      get().peerSafetyByUser[peerId] ||
+      (await get().refreshPeerSafetyNumber(peerId));
+    if (!current) return null;
+
+    const saved = await markPeerSafetyNumberVerified({
+      userId: profile.id,
+      peerId,
+      safetyNumber: current.safetyNumber,
+      fingerprintHash: current.fingerprintHash,
+      devicePublicKeys: current.peerDeviceKeys,
+    });
+    const updated: PeerSafetyStatus = {
+      ...current,
+      verified: true,
+      keyChanged: false,
+      verifiedAt: saved.verifiedAt,
+    };
+    set((state) => ({
+      peerSafetyByUser: {
+        ...state.peerSafetyByUser,
+        [peerId]: updated,
+      },
+    }));
+    return updated;
+  },
+
+  unverifyPeerSafetyNumber: async (peerId) => {
+    const { profile } = get();
+    if (!profile?.id || profile.id === "me" || !peerId) return;
+    await clearPeerVerification(profile.id, peerId);
+    const current = get().peerSafetyByUser[peerId];
+    if (current) {
+      set((state) => ({
+        peerSafetyByUser: {
+          ...state.peerSafetyByUser,
+          [peerId]: {
+            ...current,
+            verified: false,
+            keyChanged: false,
+            verifiedAt: undefined,
+          },
+        },
+      }));
     }
   },
 
@@ -1524,7 +1729,15 @@ export const useAppStore = create<AppState>((set, get) => ({
   wsConnected: false,
   chatLoading: false,
   activeChatId: null,
-  setActiveChatId: (activeChatId) => set({ activeChatId }),
+  setActiveChatId: (activeChatId) => {
+    set({ activeChatId });
+    if (activeChatId) {
+      const conv = get().conversations.find((c) => c.id === activeChatId);
+      if (conv?.peerId) {
+        void get().refreshPeerSafetyNumber(conv.peerId);
+      }
+    }
+  },
   conversations: [],
   messagesByChat: {},
   messageHasMoreByChat: {},

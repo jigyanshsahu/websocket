@@ -7,9 +7,37 @@ export type MessageStatus =
   | "failed";
 
 export interface E2eeKeyEnvelope {
+  v?: 1 | 2;
   ephPub: string;
   nonce: string;
   wrappedCek: string;
+  senderIdentityKey?: string;
+  spkId?: number;
+  opkId?: number;
+  dhPub?: string;
+  pn?: number;
+  n?: number;
+}
+
+export interface SignedPreKeyUpload {
+  keyId: number;
+  publicKey: string;
+  signature: string;
+}
+
+export interface OneTimePreKeyUpload {
+  keyId: number;
+  publicKey: string;
+}
+
+export interface PreKeyBundleInfo {
+  deviceKeyId: string;
+  userId: string;
+  sessionId: string;
+  identityKey: string;
+  identitySignKey: string | null;
+  signedPreKey: SignedPreKeyUpload | null;
+  oneTimePreKey: OneTimePreKeyUpload | null;
 }
 
 export interface DeviceKeyInfo {
@@ -17,6 +45,10 @@ export interface DeviceKeyInfo {
   userId: string;
   sessionId: string;
   publicKey: string;
+  identitySignKey?: string;
+  signedPreKeyId?: number;
+  signedPreKeyPub?: string;
+  signedPreKeySig?: string;
   keyAlgorithm: string;
   createdAt: string;
 }

@@ -10,6 +10,7 @@ import {
   View,
 } from "react-native";
 import { MaterialIcons } from "@expo/vector-icons";
+import * as Clipboard from "expo-clipboard";
 import * as DocumentPicker from "expo-document-picker";
 import * as ImagePicker from "expo-image-picker";
 import { useRouter } from "expo-router";
@@ -19,6 +20,7 @@ import { InkButton } from "../components/InkButton";
 import { InkModal } from "../components/InkModal";
 import { MessageBubble } from "../components/MessageBubble";
 import { OfflineStatusBanner } from "../components/OfflineStatusBanner";
+import { ProfileQrMatrix } from "../components/ProfileQrMatrix";
 import { TypingIndicator } from "../components/TypingIndicator";
 import { FontFamilies, InkGradients, inkShadow, Radii, webBlur, webGradient, webNoOutline } from "../constants/theme";
 import { readFileAsBytes } from "../services/media";
@@ -82,6 +84,10 @@ export function ChatThreadPane({ chatId, embedded = false }: ChatThreadPaneProps
   const rejectFileTransfer = useAppStore((s) => s.rejectFileTransfer);
   const cancelFileTransfer = useAppStore((s) => s.cancelFileTransfer);
   const startCall = useAppStore((s) => s.startCall);
+  const peerSafetyByUser = useAppStore((s) => s.peerSafetyByUser);
+  const refreshPeerSafetyNumber = useAppStore((s) => s.refreshPeerSafetyNumber);
+  const verifyPeerSafetyNumber = useAppStore((s) => s.verifyPeerSafetyNumber);
+  const unverifyPeerSafetyNumber = useAppStore((s) => s.unverifyPeerSafetyNumber);
 
   const conversation: Conversation = useMemo(
     () =>
@@ -124,6 +130,13 @@ export function ChatThreadPane({ chatId, embedded = false }: ChatThreadPaneProps
   const [pinInput, setPinInput] = useState("");
   const [pinError, setPinError] = useState<string | null>(null);
   const [pinBusy, setPinBusy] = useState(false);
+  const [verifyOpen, setVerifyOpen] = useState(false);
+  const [safetyCopied, setSafetyCopied] = useState(false);
+  const [compareInput, setCompareInput] = useState("");
+
+  const safetyStatus = conversation.peerId
+    ? peerSafetyByUser[conversation.peerId]
+    : undefined;
   const listRef = useRef<FlatList>(null);
   const typingTimeoutRef = useRef<ReturnType<typeof setTimeout> | null>(null);
   const lastTypingSentRef = useRef(0);
@@ -485,6 +498,30 @@ export function ChatThreadPane({ chatId, embedded = false }: ChatThreadPaneProps
 
           <OfflineStatusBanner />
 
+          {safetyStatus?.keyChanged ? (
+            <Pressable
+              onPress={() => {
+                setCompareInput("");
+                setVerifyOpen(true);
+              }}
+              style={[
+                styles.rtcNoticeBanner,
+                { backgroundColor: colors.tertiaryFixed },
+              ]}
+            >
+              <Text
+                style={[styles.rtcNoticeText, { color: colors.onTertiaryFixed }]}
+              >
+                Security code changed for {conversation.name} — tap to verify
+              </Text>
+              <MaterialIcons
+                name="verified-user"
+                size={16}
+                color={colors.onTertiaryFixed}
+              />
+            </Pressable>
+          ) : null}
+
           {needsKeyRestore ? (
             <Pressable
               onPress={() => {
@@ -548,12 +585,43 @@ export function ChatThreadPane({ chatId, embedded = false }: ChatThreadPaneProps
             showsVerticalScrollIndicator={false}
             ListHeaderComponent={
               <View style={styles.threadHeader}>
-                <View style={styles.e2eeRow}>
-                  <MaterialIcons name="lock" size={14} color={colors.primary} />
-                  <Text style={[styles.e2eeText, { color: colors.primary }]}>
-                    End-to-end encrypted 1-to-1 thread
+                <Pressable
+                  accessibilityRole="button"
+                  onPress={() => {
+                    if (conversation.peerId) {
+                      void refreshPeerSafetyNumber(conversation.peerId);
+                    }
+                    setCompareInput("");
+                    setVerifyOpen(true);
+                  }}
+                  style={styles.e2eeRow}
+                >
+                  <MaterialIcons
+                    name={safetyStatus?.verified ? "verified-user" : "lock"}
+                    size={14}
+                    color={
+                      safetyStatus?.keyChanged
+                        ? colors.tertiary
+                        : colors.primary
+                    }
+                  />
+                  <Text
+                    style={[
+                      styles.e2eeText,
+                      {
+                        color: safetyStatus?.keyChanged
+                          ? colors.tertiary
+                          : colors.primary,
+                      },
+                    ]}
+                  >
+                    {safetyStatus?.verified
+                      ? "End-to-end encrypted • Verified ✓"
+                      : safetyStatus?.keyChanged
+                      ? "Safety number changed — Tap to verify"
+                      : "End-to-end encrypted (Double Ratchet) • Verify"}
                   </Text>
-                </View>
+                </Pressable>
 
                 {hasMore ? (
                   <Pressable
@@ -1086,6 +1154,26 @@ export function ChatThreadPane({ chatId, embedded = false }: ChatThreadPaneProps
         <Text style={[styles.detailText, { color: colors.onSurfaceVariant }]}>
           {conversation.username} • Private 1-to-1 conversation on KRYPT.
         </Text>
+        {conversation.peerId ? (
+          <InkButton
+            label={
+              safetyStatus?.verified
+                ? "Safety Number (Verified ✓)"
+                : safetyStatus?.keyChanged
+                ? "Verify Safety Number (Changed!)"
+                : "Verify Safety Number"
+            }
+            variant={safetyStatus?.keyChanged ? "softPink" : "surface"}
+            size="md"
+            onPress={() => {
+              setDetailsOpen(false);
+              void refreshPeerSafetyNumber(conversation.peerId!);
+              setCompareInput("");
+              setVerifyOpen(true);
+            }}
+            fullWidth
+          />
+        ) : null}
         <InkButton
           label="Open Settings & Privacy"
           variant="softPurple"
@@ -1124,6 +1212,124 @@ export function ChatThreadPane({ chatId, embedded = false }: ChatThreadPaneProps
           }}
           fullWidth
         />
+      </InkModal>
+
+      <InkModal
+        visible={verifyOpen}
+        title="Verify Safety Number"
+        badge={
+          safetyStatus?.verified
+            ? "VERIFIED ✓"
+            : safetyStatus?.keyChanged
+            ? "KEY CHANGED"
+            : "X3DH / DOUBLE RATCHET"
+        }
+        onClose={() => setVerifyOpen(false)}
+      >
+        {safetyStatus ? (
+          <View style={styles.safetyModalBody}>
+            <Text style={[styles.detailText, { color: colors.onSurfaceVariant }]}>
+              Compare this QR code or 60-digit number with {conversation.name} to confirm your conversation is end-to-end encrypted without interception.
+            </Text>
+
+            <View style={styles.safetyQrWrap}>
+              <ProfileQrMatrix seed={safetyStatus.safetyNumber} size={96} />
+            </View>
+
+            <View
+              style={[
+                styles.safetyBlocksBox,
+                { backgroundColor: colors.surfaceContainerLow },
+              ]}
+            >
+              {[0, 4, 8].map((startIdx) => (
+                <View key={startIdx} style={styles.safetyRow}>
+                  {safetyStatus.blocks.slice(startIdx, startIdx + 4).map((blk, i) => (
+                    <Text
+                      key={i}
+                      style={[styles.safetyDigitBlock, { color: colors.onSurface }]}
+                    >
+                      {blk}
+                    </Text>
+                  ))}
+                </View>
+              ))}
+            </View>
+
+            <InkButton
+              label={safetyCopied ? "Copied 60-digit number!" : "Copy Safety Number"}
+              variant="softPurple"
+              size="sm"
+              onPress={async () => {
+                await Clipboard.setStringAsync(safetyStatus.blocks.join(" "));
+                setSafetyCopied(true);
+                setTimeout(() => setSafetyCopied(false), 2000);
+              }}
+              fullWidth
+            />
+
+            <TextInput
+              value={compareInput}
+              onChangeText={setCompareInput}
+              placeholder="Paste peer's 60-digit code to compare..."
+              placeholderTextColor={colors.outline}
+              style={[
+                styles.pinInput,
+                {
+                  backgroundColor: colors.surfaceContainerLow,
+                  color: colors.onSurface,
+                },
+                inkShadow("sm", colors.ink),
+              ]}
+            />
+
+            {compareInput.replace(/\D/g, "").length > 0 ? (
+              <Text
+                style={[
+                  styles.pinErrorText,
+                  {
+                    color:
+                      compareInput.replace(/\D/g, "") ===
+                      safetyStatus.safetyNumber
+                        ? colors.primary
+                        : colors.error,
+                  },
+                ]}
+              >
+                {compareInput.replace(/\D/g, "") === safetyStatus.safetyNumber
+                  ? "✓ Exact match — keys match your peer's device!"
+                  : compareInput.replace(/\D/g, "").length < 60
+                  ? `${compareInput.replace(/\D/g, "").length}/60 digits entered...`
+                  : "✗ Safety number does not match!"}
+              </Text>
+            ) : null}
+
+            <InkButton
+              label={
+                safetyStatus.verified
+                  ? "Clear Verified Status"
+                  : "Mark as Verified"
+              }
+              variant={safetyStatus.verified ? "surface" : "primary"}
+              size="md"
+              onPress={async () => {
+                if (!conversation.peerId) return;
+                if (safetyStatus.verified) {
+                  await unverifyPeerSafetyNumber(conversation.peerId);
+                } else {
+                  await verifyPeerSafetyNumber(conversation.peerId);
+                }
+              }}
+              fullWidth
+            />
+          </View>
+        ) : (
+          <Text style={[styles.detailText, { color: colors.onSurfaceVariant }]}>
+            {conversation.peerId
+              ? "Waiting for peer device keys to sync. Try refreshing once online."
+              : "Peer identity is unavailable for this conversation."}
+          </Text>
+        )}
       </InkModal>
     </View>
   );
@@ -1406,5 +1612,27 @@ const styles = StyleSheet.create({
   pinErrorText: {
     fontFamily: FontFamilies.bodySemi,
     fontSize: 13,
+  },
+  safetyModalBody: {
+    gap: 12,
+  },
+  safetyQrWrap: {
+    alignItems: "center",
+    paddingVertical: 4,
+  },
+  safetyBlocksBox: {
+    borderRadius: Radii.xl,
+    padding: 14,
+    gap: 8,
+  },
+  safetyRow: {
+    flexDirection: "row",
+    justifyContent: "space-between",
+    gap: 8,
+  },
+  safetyDigitBlock: {
+    fontFamily: FontFamilies.heading,
+    fontSize: 14,
+    letterSpacing: 0.6,
   },
 });
