@@ -34,6 +34,7 @@ model User {
   participants     ConversationParticipant[]
   messages         Message[]
   reactions        MessageReaction[]
+  pushSubscriptions PushSubscription[]
 
   @@map("users")
 }
@@ -60,6 +61,7 @@ model UserSession {
 
   user      User       @relation(fields: [userId], references: [id], onDelete: Cascade)
   deviceKey DeviceKey?
+  pushSubscriptions PushSubscription[]
 
   @@map("user_sessions")
 }
@@ -195,4 +197,25 @@ model MessageReaction {
 
   @@id([messageId, userId, emoji])
   @@map("message_reactions")
+}
+
+model PushSubscription {
+  id               String    @id @db.Uuid
+  userId           String    @map("user_id") @db.Uuid
+  sessionId        String?   @map("session_id") @db.Uuid
+  platform         String    @db.VarChar(16)
+  provider         String    @db.VarChar(24)
+  token            String    @db.Text
+  subscriptionJson Json?     @map("subscription_json")
+  deviceLabel      String    @default("") @map("device_label") @db.VarChar(120)
+  createdAt        DateTime  @default(now()) @map("created_at") @db.Timestamptz
+  updatedAt        DateTime  @default(now()) @map("updated_at") @db.Timestamptz
+  revokedAt        DateTime? @map("revoked_at") @db.Timestamptz
+
+  user    User         @relation(fields: [userId], references: [id], onDelete: Cascade)
+  session UserSession? @relation(fields: [sessionId], references: [id], onDelete: SetNull)
+
+  @@unique([userId, provider, token], map: "uq_push_sub_user_provider_token")
+  @@index([userId, revokedAt], map: "idx_push_sub_user_active")
+  @@map("push_subscriptions")
 }

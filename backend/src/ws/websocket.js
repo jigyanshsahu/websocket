@@ -21,12 +21,17 @@ import {
     updateUserLastSeen,
 } from "../services/chat.js";
 import {
+    notifyIncomingCallPush,
+    notifyNewMessagePush,
+} from "../services/push.js";
+import {
     addAuthSocket,
     authUserSockets,
     getAuthUserSockets,
     getOnlineAuthUserIds,
     isAuthUserOnline,
     removeAuthSocket,
+    setSocketVisibility,
 } from "./presence.js";
 
 function send(ws, payload) {
@@ -114,6 +119,7 @@ export function emitMessageToParticipants({ row, senderId, peerId }) {
             conversationId,
             message: mapMessageRow(row, peerId),
         });
+        void notifyNewMessagePush({ row, senderId, peerId });
     }
 }
 
@@ -460,6 +466,11 @@ export function attachWebSocketServer(server) {
                 return;
             }
 
+            if (data.type === "appState") {
+                setSocketVisibility(ws, Boolean(data.visible));
+                return;
+            }
+
             if (data.type === "editMessage") {
                 const res = await editMessage({
                     conversationId: data.conversationId,
@@ -570,6 +581,15 @@ export function attachWebSocketServer(server) {
                     data.type !== "rtc:call-hangup" &&
                     data.type !== "rtc:file-cancel"
                 ) {
+                    if (data.type === "rtc:call-invite") {
+                        void notifyIncomingCallPush({
+                            callerId: authUserId,
+                            peerId: access.peerId,
+                            conversationId: data.conversationId,
+                            callId: data.callId,
+                            mode: data.mode === "video" ? "video" : "audio",
+                        });
+                    }
                     send(ws, {
                         type: "rtc:error",
                         conversationId: data.conversationId,
@@ -578,6 +598,16 @@ export function attachWebSocketServer(server) {
                         message: "Recipient is currently offline",
                     });
                     return;
+                }
+
+                if (data.type === "rtc:call-invite") {
+                    void notifyIncomingCallPush({
+                        callerId: authUserId,
+                        peerId: access.peerId,
+                        conversationId: data.conversationId,
+                        callId: data.callId,
+                        mode: data.mode === "video" ? "video" : "audio",
+                    });
                 }
 
                 const relayed = {

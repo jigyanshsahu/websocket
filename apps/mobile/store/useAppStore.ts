@@ -36,9 +36,13 @@ import {
 } from "../services/offlineStorage";
 import {
   getNotificationPermission,
+  getNotificationPermissionAsync,
+  hasActiveBackgroundPush,
   isDocumentHidden,
+  registerBackgroundPushAsync,
   requestNotificationPermission,
   showBrowserNotification,
+  unregisterBackgroundPushAsync,
 } from "../services/notifications";
 import { SocketEvent, socketService } from "../services/socket";
 import { webrtcCallManager } from "../services/webrtcCall";
@@ -610,6 +614,12 @@ export const useAppStore = create<AppState>((set, get) => ({
       saveSnapshotFromState(get());
       socketService.connect(effectiveToken);
       void get().ensureE2eeSetup();
+      void getNotificationPermissionAsync().then((perm) => {
+        if (perm === "granted" && cookies.get(COOKIE_KEYS.browserNotifications) !== "false") {
+          set({ browserNotificationsEnabled: true });
+          void registerBackgroundPushAsync();
+        }
+      });
       await get().flushOutboxQueue();
       void get().loadChatData();
     } catch (err) {
@@ -702,6 +712,9 @@ export const useAppStore = create<AppState>((set, get) => ({
       saveSnapshotFromState(get());
       socketService.connect(token);
       void get().ensureE2eeSetup();
+      if (get().browserNotificationsEnabled) {
+        void registerBackgroundPushAsync();
+      }
       void get().loadChatData();
       return true;
     } catch (err) {
@@ -773,6 +786,9 @@ export const useAppStore = create<AppState>((set, get) => ({
       saveSnapshotFromState(get());
       socketService.connect(token);
       void get().ensureE2eeSetup();
+      if (get().browserNotificationsEnabled) {
+        void registerBackgroundPushAsync();
+      }
       void get().loadChatData();
       return true;
     } catch (err) {
@@ -786,6 +802,7 @@ export const useAppStore = create<AppState>((set, get) => ({
 
   logout: async () => {
     const prevUserId = get().profile?.id;
+    await unregisterBackgroundPushAsync().catch(() => {});
     try {
       await apiService.logout();
     } catch {
@@ -2872,12 +2889,14 @@ export const useAppStore = create<AppState>((set, get) => ({
   toggleBrowserNotifications: async () => {
     const current = get().browserNotificationsEnabled;
     if (!current) {
-      const perm = await requestNotificationPermission();
-      const enabled = perm === "granted";
+      const reg = await registerBackgroundPushAsync();
+      const perm = reg.ok ? "granted" : await requestNotificationPermission();
+      const enabled = reg.ok || perm === "granted";
       cookies.set(COOKIE_KEYS.browserNotifications, String(enabled));
       set({ browserNotificationsEnabled: enabled });
       return;
     }
+    await unregisterBackgroundPushAsync();
     cookies.set(COOKIE_KEYS.browserNotifications, "false");
     set({ browserNotificationsEnabled: false });
   },
@@ -3261,7 +3280,7 @@ socketService.onEvent((event: SocketEvent) => {
       if (
         !message.isOwn &&
         latestState.browserNotificationsEnabled &&
-        (!isViewingThisChat || isDocumentHidden())
+        (!isViewingThisChat || (isDocumentHidden() && !hasActiveBackgroundPush()))
       ) {
         const conv = useAppStore
           .getState()
@@ -3466,7 +3485,12 @@ socketService.onEvent((event: SocketEvent) => {
       fromSocketId: event.fromSocketId,
     });
 
-    if (acceptedForRing && state.browserNotificationsEnabled && isDocumentHidden()) {
+    if (
+      acceptedForRing &&
+      state.browserNotificationsEnabled &&
+      isDocumentHidden() &&
+      !hasActiveBackgroundPush()
+    ) {
       showBrowserNotification({
         title: `Incoming ${event.mode} call`,
         body: `${peerName} is calling you on KRYPT`,

@@ -1,6 +1,10 @@
 import crypto from "crypto";
 import { config } from "../config.js";
 import { prisma } from "../db.js";
+import {
+    revokeOtherSessionPushSubscriptions,
+    revokePushSubscriptionsBySession,
+} from "./push.js";
 
 function mapUserRow(row) {
     if (!row) return null;
@@ -426,6 +430,9 @@ export async function revokeSession(sessionId, userId) {
         where: { id: sessionId, userId, revokedAt: null },
         data: { revokedAt: new Date() },
     });
+    if (res.count > 0) {
+        await revokePushSubscriptionsBySession(sessionId).catch(() => {});
+    }
     return res.count > 0;
 }
 
@@ -438,6 +445,12 @@ export async function revokeOtherSessions(userId, currentSessionId) {
         },
         data: { revokedAt: new Date() },
     });
+    if (res.count > 0) {
+        await revokeOtherSessionPushSubscriptions(
+            userId,
+            currentSessionId
+        ).catch(() => {});
+    }
     return res.count;
 }
 
@@ -466,6 +479,7 @@ export async function revokeToken(payload) {
                 data: { revokedAt: new Date() },
             })
             .catch(() => {});
+        await revokePushSubscriptionsBySession(payload.jti).catch(() => {});
     }
 }
 

@@ -23,6 +23,7 @@ import {
     unblockUser,
 } from "../services/chat.js";
 import { isAuthUserOnline } from "../ws/presence.js";
+import { notifyConnectionRequestPush } from "../services/push.js";
 import {
     emitDeliveryReceiptToSender,
     emitMessageDeleteToParticipants,
@@ -94,6 +95,11 @@ export function createChatRouter() {
                         online: true,
                     },
                 },
+            });
+            void notifyConnectionRequestPush({
+                requester: req.user,
+                recipientId: result.request.recipientId,
+                requestId: result.request.id,
             });
         } else if (result.status === "connected" && result.requesterId) {
             emitToUser(result.requesterId, {

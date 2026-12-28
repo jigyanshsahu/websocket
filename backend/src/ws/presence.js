@@ -8,8 +8,14 @@ export function addAuthSocket(userId, ws) {
         authUserSockets.set(userId, sockets);
     }
     const wasOffline = sockets.size === 0;
+    ws._kryptVisible = true;
     sockets.add(ws);
     return wasOffline;
+}
+
+export function setSocketVisibility(ws, visible) {
+    if (!ws) return;
+    ws._kryptVisible = visible !== false;
 }
 
 export function removeAuthSocket(userId, ws) {
@@ -26,6 +32,17 @@ export function removeAuthSocket(userId, ws) {
 export function isAuthUserOnline(userId) {
     const sockets = authUserSockets.get(userId);
     return Boolean(sockets && sockets.size > 0);
+}
+
+export function hasForegroundSocket(userId) {
+    const sockets = authUserSockets.get(userId);
+    if (!sockets || sockets.size === 0) return false;
+    for (const sock of sockets) {
+        if (sock._kryptVisible !== false) {
+            return true;
+        }
+    }
+    return false;
 }
 
 export function getAuthUserSockets(userId) {

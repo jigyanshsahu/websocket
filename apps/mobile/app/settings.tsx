@@ -20,9 +20,12 @@ import { InkButton } from "../components/InkButton";
 import { InkModal } from "../components/InkModal";
 import { OfflineStatusBanner } from "../components/OfflineStatusBanner";
 import { SettingsActionRow, ToggleRow } from "../components/ToggleRow";
-import { Colors, FontFamilies, inkShadow, Radii, webNoOutline } from "../constants/theme";
+import { Colors, FontFamilies, InkGradients, inkShadow, Radii, webBlur, webGradient, webNoOutline } from "../constants/theme";
 import { useResponsiveLayout } from "../hooks/useResponsiveLayout";
-import { getNotificationPermission } from "../services/notifications";
+import {
+  getNotificationPermissionAsync,
+  hasActiveBackgroundPush,
+} from "../services/notifications";
 import { useAppStore, useThemeColors } from "../store/useAppStore";
 
 function pickWebImageDataUrl(): Promise<string | null> {
@@ -82,6 +85,8 @@ function formatSessionTime(iso: string): string {
 export default function SettingsScreen() {
   const router = useRouter();
   const colors = useThemeColors();
+  const appearance = useAppStore((s) => s.settings.appearance);
+  const grads = appearance === "dark" ? InkGradients.dark : InkGradients.light;
   const { isDesktop } = useResponsiveLayout();
 
   const profile = useAppStore((s) => s.profile);
@@ -132,6 +137,11 @@ export default function SettingsScreen() {
   const [pinInput, setPinInput] = useState("");
   const [pinStatus, setPinStatus] = useState<string | null>(null);
   const [pinBusy, setPinBusy] = useState(false);
+  const [notifPermission, setNotifPermission] = useState<string>("default");
+
+  useEffect(() => {
+    void getNotificationPermissionAsync().then(setNotifPermission);
+  }, [browserNotificationsEnabled]);
 
   const openAvatarEditor = () => {
     setDraftAvatar(profile.avatar);
@@ -237,6 +247,7 @@ export default function SettingsScreen() {
                   style={[
                     styles.savedPill,
                     { backgroundColor: colors.primaryContainer },
+                    webGradient(grads.primaryAction),
                   ]}
                 >
                   <MaterialIcons
@@ -272,13 +283,14 @@ export default function SettingsScreen() {
                   style={({ pressed }) => [
                     styles.themeCard,
                     {
-                      backgroundColor: colors.surfaceContainerLowest,
+                      backgroundColor: colors.surfaceContainerLowest + "EA",
                       borderColor:
                         settings.appearance === "light"
                           ? colors.primaryContainer
                           : "transparent",
                       borderWidth: 2,
                     },
+                    webBlur(10),
                     pressed && { transform: [{ scale: 0.98 }] },
                   ]}
                 >
@@ -362,13 +374,14 @@ export default function SettingsScreen() {
                   style={({ pressed }) => [
                     styles.themeCard,
                     {
-                      backgroundColor: colors.surfaceContainerLowest,
+                      backgroundColor: colors.surfaceContainerLowest + "EA",
                       borderColor:
                         settings.appearance === "dark"
                           ? colors.primaryContainer
                           : "transparent",
                       borderWidth: 2,
                     },
+                    webBlur(10),
                     pressed && { transform: [{ scale: 0.98 }] },
                   ]}
                 >
@@ -625,13 +638,15 @@ export default function SettingsScreen() {
                     onToggle={toggleMessagePreviews}
                   />
                   <ToggleRow
-                    title="Browser notifications"
+                    title="Push notifications"
                     subtitle={
-                      getNotificationPermission() === "denied"
-                        ? "Blocked in browser site settings"
-                        : getNotificationPermission() === "unsupported"
-                        ? "Web browser only"
-                        : "Alert when new messages or calls arrive"
+                      notifPermission === "denied"
+                        ? "Blocked in system / browser settings"
+                        : notifPermission === "unsupported"
+                        ? "Push notifications unavailable on this device"
+                        : browserNotificationsEnabled && hasActiveBackgroundPush()
+                        ? "Background push active (messages, calls & requests)"
+                        : "Alert when new messages, calls, or requests arrive"
                     }
                     value={browserNotificationsEnabled}
                     onToggle={() => void toggleBrowserNotifications()}

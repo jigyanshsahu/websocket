@@ -128,6 +128,17 @@ export function loadConfig(env = process.env) {
             25 * 1024 * 1024
         ),
         mediaLocalDir: env.MEDIA_LOCAL_DIR || "./data/media",
+        pushEnabled: parseBoolean(env.PUSH_ENABLED, true),
+        vapidPublicKey: String(env.VAPID_PUBLIC_KEY || "").trim(),
+        vapidPrivateKey: String(env.VAPID_PRIVATE_KEY || "").trim(),
+        vapidSubject: String(
+            env.VAPID_SUBJECT || "mailto:notifications@krypt.local"
+        ).trim(),
+        vapidKeyFile: env.VAPID_KEY_FILE || "./data/vapid.json",
+        expoAccessToken: String(env.EXPO_ACCESS_TOKEN || "").trim(),
+        expoPushUrl:
+            env.EXPO_PUSH_URL || "https://exp.host/--/api/v2/push/send",
+        fcmServerKey: String(env.FCM_SERVER_KEY || "").trim(),
     });
 }
 

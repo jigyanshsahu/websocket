@@ -547,4 +547,38 @@ export const apiService = {
       }
     );
   },
+
+  getVapidPublicKey() {
+    return apiFetch<{ enabled: boolean; publicKey: string }>(
+      "/api/notifications/vapid-public-key"
+    );
+  },
+
+  registerPushSubscription(payload: {
+    platform: "web" | "ios" | "android";
+    provider: "webpush" | "expo" | "fcm" | "apns";
+    token: string;
+    subscription?: PushSubscriptionJSON;
+    deviceLabel?: string;
+  }) {
+    return apiFetch<{
+      subscription: {
+        id: string;
+        platform: string;
+        provider: string;
+        deviceLabel: string;
+        updatedAt: string;
+      };
+    }>("/api/notifications/subscribe", {
+      method: "POST",
+      body: JSON.stringify(payload),
+    });
+  },
+
+  unregisterPushSubscription(token: string, provider?: string) {
+    return apiFetch<{ revoked: number }>("/api/notifications/subscribe", {
+      method: "DELETE",
+      body: JSON.stringify({ token, provider }),
+    });
+  },
 };

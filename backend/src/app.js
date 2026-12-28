@@ -8,6 +8,7 @@ import { createAuthRouter } from "./routes/auth.js";
 import { createChatRouter } from "./routes/chat.js";
 import { createKeysRouter } from "./routes/keys.js";
 import { createMediaRouter } from "./routes/media.js";
+import { createNotificationsRouter } from "./routes/notifications.js";
 
 export function createApp({ isShuttingDown = () => false, rateLimiters = {} } = {}) {
     const app = express();
@@ -118,6 +119,7 @@ export function createApp({ isShuttingDown = () => false, rateLimiters = {} } = 
     app.use("/api/auth", createAuthRouter(rateLimiters));
     app.use("/api/keys", createKeysRouter());
     app.use("/api/media", createMediaRouter());
+    app.use("/api/notifications", createNotificationsRouter());
     app.use("/api", createChatRouter());
 
     // 404 handler

@@ -1,5 +1,5 @@
 import React, { useEffect } from "react";
-import { ActivityIndicator, Platform, View } from "react-native";
+import { ActivityIndicator, AppState, Platform, View } from "react-native";
 import { Href, usePathname, useRouter, useSegments } from "expo-router";
 import { StatusBar } from "expo-status-bar";
 import { SafeAreaProvider } from "react-native-safe-area-context";
@@ -8,6 +8,8 @@ import { CallOverlay } from "../components/CallOverlay";
 import { CookieBanner } from "../components/CookieBanner";
 import { KryptLogo } from "../components/KryptLogo";
 import { useAppFonts } from "../hooks/useAppFonts";
+import { subscribeNotificationNavigation } from "../services/notifications";
+import { socketService } from "../services/socket";
 import { useAppStore, useThemeColors } from "../store/useAppStore";
 
 export default function RootLayout() {
@@ -33,6 +35,47 @@ export default function RootLayout() {
   );
   const postAuthRedirect = useAppStore((s) => s.postAuthRedirect);
   const setPostAuthRedirect = useAppStore((s) => s.setPostAuthRedirect);
+  const wsConnected = useAppStore((s) => s.wsConnected);
+
+  useEffect(() => {
+    const syncVisibility = () => {
+      if (!useAppStore.getState().isAuthenticated) return;
+      const visible =
+        Platform.OS === "web" && typeof document !== "undefined"
+          ? document.visibilityState === "visible"
+          : AppState.currentState === "active";
+      socketService.sendAppState(visible);
+    };
+
+    if (wsConnected) {
+      syncVisibility();
+    }
+
+    if (Platform.OS === "web" && typeof document !== "undefined") {
+      document.addEventListener("visibilitychange", syncVisibility);
+      return () => {
+        document.removeEventListener("visibilitychange", syncVisibility);
+      };
+    }
+
+    const sub = AppState.addEventListener("change", () => {
+      syncVisibility();
+    });
+    return () => {
+      sub.remove();
+    };
+  }, [wsConnected]);
+
+  useEffect(() => {
+    return subscribeNotificationNavigation((data) => {
+      if (!useAppStore.getState().isAuthenticated) return;
+      if (data.conversationId) {
+        router.push(`/chat/${data.conversationId}`);
+      } else if (data.type === "connection_request") {
+        router.push("/(tabs)/discover");
+      }
+    });
+  }, [router]);
 
   useEffect(() => {
     hydrateFromCookies();

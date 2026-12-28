@@ -415,6 +415,10 @@ class SocketService {
     return this.sendJson(payload);
   }
 
+  sendAppState(visible: boolean): boolean {
+    return this.sendJson({ type: "appState", visible });
+  }
+
   onEvent(listener: SocketListener) {
     this.listeners.add(listener);
     return () => {
