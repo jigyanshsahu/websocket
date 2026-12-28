@@ -9,14 +9,19 @@ import {
   View,
 } from "react-native";
 import { MaterialIcons } from "@expo/vector-icons";
+import * as ImagePicker from "expo-image-picker";
 import { Redirect, useRouter } from "expo-router";
 import { SafeAreaView } from "react-native-safe-area-context";
 import { Avatar } from "../components/Avatar";
+import { CanvasBackground } from "../components/CanvasBackground";
+import { DesktopSidebar } from "../components/DesktopSidebar";
 import { InkBadge } from "../components/InkBadge";
 import { InkButton } from "../components/InkButton";
 import { InkModal } from "../components/InkModal";
+import { OfflineStatusBanner } from "../components/OfflineStatusBanner";
 import { SettingsActionRow, ToggleRow } from "../components/ToggleRow";
-import { FontFamilies, inkShadow, Radii, webNoOutline } from "../constants/theme";
+import { Colors, FontFamilies, inkShadow, Radii, webNoOutline } from "../constants/theme";
+import { useResponsiveLayout } from "../hooks/useResponsiveLayout";
 import { getNotificationPermission } from "../services/notifications";
 import { useAppStore, useThemeColors } from "../store/useAppStore";
 
@@ -77,6 +82,7 @@ function formatSessionTime(iso: string): string {
 export default function SettingsScreen() {
   const router = useRouter();
   const colors = useThemeColors();
+  const { isDesktop } = useResponsiveLayout();
 
   const profile = useAppStore((s) => s.profile);
   const isAuthenticated = useAppStore((s) => s.isAuthenticated);
@@ -102,6 +108,10 @@ export default function SettingsScreen() {
   const updateProfile = useAppStore((s) => s.updateProfile);
   const resetCookies = useAppStore((s) => s.resetCookies);
   const logout = useAppStore((s) => s.logout);
+  const hasKeyBackup = useAppStore((s) => s.hasKeyBackup);
+  const needsKeyRestore = useAppStore((s) => s.needsKeyRestore);
+  const setupKeyBackupPin = useAppStore((s) => s.setupKeyBackupPin);
+  const restoreKeyBackupPin = useAppStore((s) => s.restoreKeyBackupPin);
 
   useEffect(() => {
     if (isAuthenticated) {
@@ -111,7 +121,7 @@ export default function SettingsScreen() {
   }, [isAuthenticated, loadSessions, loadBlockedUsers]);
 
   const [detailSheet, setDetailSheet] = useState<{
-    kind: "info" | "cookies" | "sessions" | "blocked" | "avatar";
+    kind: "info" | "cookies" | "sessions" | "blocked" | "avatar" | "e2ee";
     title: string;
     badge: string;
     body?: string;
@@ -119,6 +129,9 @@ export default function SettingsScreen() {
   const [draftAvatar, setDraftAvatar] = useState(profile.avatar);
   const [avatarSaving, setAvatarSaving] = useState(false);
   const [avatarError, setAvatarError] = useState<string | null>(null);
+  const [pinInput, setPinInput] = useState("");
+  const [pinStatus, setPinStatus] = useState<string | null>(null);
+  const [pinBusy, setPinBusy] = useState(false);
 
   const openAvatarEditor = () => {
     setDraftAvatar(profile.avatar);
@@ -147,44 +160,297 @@ export default function SettingsScreen() {
   }
 
   return (
-    <SafeAreaView
-      edges={["top", "bottom"]}
-      style={[styles.safe, { backgroundColor: colors.background }]}
-    >
-      <ScrollView
-        contentContainerStyle={styles.scroll}
-        showsVerticalScrollIndicator={false}
-      >
-        {/* Header */}
-        <View style={styles.header}>
-          <Pressable
-            accessibilityRole="button"
-            accessibilityLabel="Go back"
-            onPress={() => router.back()}
-            style={({ pressed }) => [
-              styles.backBtn,
-              { backgroundColor: colors.secondaryFixed },
-              pressed && { transform: [{ scale: 0.94 }] },
+    <CanvasBackground tone="background">
+      <SafeAreaView edges={["top", "bottom"]} style={styles.safe}>
+        <View style={[styles.outerRow, isDesktop && styles.outerRowDesktop]}>
+          {isDesktop ? <DesktopSidebar activeRoute="settings" /> : null}
+          <ScrollView
+            style={styles.flex}
+            contentContainerStyle={[
+              styles.scroll,
+              isDesktop && styles.desktopScroll,
             ]}
+            showsVerticalScrollIndicator={false}
           >
-            <MaterialIcons
-              name="arrow-back"
-              size={22}
-              color={colors.onSecondaryFixed}
-            />
-          </Pressable>
-        </View>
+            {/* Header */}
+            {!isDesktop ? (
+              <View style={styles.header}>
+                <Pressable
+                  accessibilityRole="button"
+                  accessibilityLabel="Go back"
+                  onPress={() => router.back()}
+                  style={({ pressed }) => [
+                    styles.backBtn,
+                    { backgroundColor: colors.secondaryFixed },
+                    pressed && { transform: [{ scale: 0.94 }] },
+                  ]}
+                >
+                  <MaterialIcons
+                    name="arrow-back"
+                    size={22}
+                    color={colors.onSecondaryFixed}
+                  />
+                </Pressable>
+              </View>
+            ) : null}
 
-        {/* Title */}
-        <View style={styles.titleRow}>
-          <Text style={[styles.title, { color: colors.onSurface }]}>
-            Settings.
-          </Text>
-          <InkBadge label="Zap!" tone="tertiaryFixed" rotateDeg={-2} />
-        </View>
+            {/* Title */}
+            <View
+              style={[
+                styles.titleRow,
+                isDesktop && styles.desktopTitleRow,
+              ]}
+            >
+              <View style={styles.titleLeft}>
+                {isDesktop ? (
+                  <InkBadge label="Preferences" tone="primaryFixed" />
+                ) : null}
+                <View style={styles.titleInline}>
+                  <Text
+                    style={[
+                      styles.title,
+                      isDesktop && styles.desktopTitle,
+                      { color: colors.onSurface },
+                    ]}
+                  >
+                    {isDesktop ? "Settings & Privacy." : "Settings."}
+                  </Text>
+                  {!isDesktop ? (
+                    <InkBadge label="Zap!" tone="tertiaryFixed" rotateDeg={-2} />
+                  ) : null}
+                </View>
+                {isDesktop ? (
+                  <Text
+                    style={[
+                      styles.desktopSubtitle,
+                      { color: colors.onSurfaceVariant },
+                    ]}
+                  >
+                    Customize your KRYPT look, notifications, and end-to-end
+                    security controls.
+                  </Text>
+                ) : null}
+              </View>
 
-        {/* Account & Privacy */}
-        <View style={styles.section}>
+              {isDesktop ? (
+                <View
+                  style={[
+                    styles.savedPill,
+                    { backgroundColor: colors.primaryContainer },
+                  ]}
+                >
+                  <MaterialIcons
+                    name="check-circle"
+                    size={16}
+                    color={colors.onPrimary}
+                  />
+                  <Text
+                    style={[styles.savedPillText, { color: colors.onPrimary }]}
+                  >
+                    Synced automatically
+                  </Text>
+                </View>
+              ) : null}
+            </View>
+
+            <OfflineStatusBanner />
+
+            {/* Appearance */}
+            <View style={styles.section}>
+              <Text style={[styles.sectionLabel, { color: colors.primary }]}>
+                APPEARANCE
+              </Text>
+              <View
+                style={[
+                  styles.themeGrid,
+                  isDesktop && styles.desktopThemeGrid,
+                ]}
+              >
+                <Pressable
+                  accessibilityRole="button"
+                  onPress={() => setAppearance("light")}
+                  style={({ pressed }) => [
+                    styles.themeCard,
+                    {
+                      backgroundColor: colors.surfaceContainerLowest,
+                      borderColor:
+                        settings.appearance === "light"
+                          ? colors.primaryContainer
+                          : "transparent",
+                      borderWidth: 2,
+                    },
+                    pressed && { transform: [{ scale: 0.98 }] },
+                  ]}
+                >
+                  <View
+                    style={[
+                      styles.themePreview,
+                      { backgroundColor: Colors.light.surface },
+                    ]}
+                  >
+                    <View style={styles.themePreviewDots}>
+                      <View
+                        style={[
+                          styles.previewDot,
+                          { backgroundColor: Colors.light.primaryContainer },
+                        ]}
+                      />
+                      <View
+                        style={[
+                          styles.previewBarShort,
+                          { backgroundColor: Colors.light.surfaceContainerHigh },
+                        ]}
+                      />
+                    </View>
+                    <View style={styles.previewBubbles}>
+                      <View
+                        style={[
+                          styles.previewBubbleLeft,
+                          { backgroundColor: Colors.light.primaryFixed },
+                        ]}
+                      />
+                      <View
+                        style={[
+                          styles.previewBubbleRight,
+                          { backgroundColor: Colors.light.secondaryFixed },
+                        ]}
+                      />
+                    </View>
+                  </View>
+                  <View style={styles.themeCardBottom}>
+                    <View style={styles.themeLabelRow}>
+                      <MaterialIcons
+                        name="light-mode"
+                        size={18}
+                        color={
+                          settings.appearance === "light"
+                            ? colors.primary
+                            : colors.onSurfaceVariant
+                        }
+                      />
+                      <Text
+                        style={[styles.themeTitle, { color: colors.onSurface }]}
+                      >
+                        Light
+                      </Text>
+                    </View>
+                    <View
+                      style={[
+                        styles.checkCircle,
+                        {
+                          backgroundColor:
+                            settings.appearance === "light"
+                              ? colors.primaryContainer
+                              : colors.surfaceContainerHigh,
+                        },
+                      ]}
+                    >
+                      {settings.appearance === "light" ? (
+                        <MaterialIcons
+                          name="check"
+                          size={13}
+                          color={colors.onPrimary}
+                        />
+                      ) : null}
+                    </View>
+                  </View>
+                </Pressable>
+
+                <Pressable
+                  accessibilityRole="button"
+                  onPress={() => setAppearance("dark")}
+                  style={({ pressed }) => [
+                    styles.themeCard,
+                    {
+                      backgroundColor: colors.surfaceContainerLowest,
+                      borderColor:
+                        settings.appearance === "dark"
+                          ? colors.primaryContainer
+                          : "transparent",
+                      borderWidth: 2,
+                    },
+                    pressed && { transform: [{ scale: 0.98 }] },
+                  ]}
+                >
+                  <View
+                    style={[
+                      styles.themePreview,
+                      { backgroundColor: Colors.dark.surface },
+                    ]}
+                  >
+                    <View style={styles.themePreviewDots}>
+                      <View
+                        style={[
+                          styles.previewDot,
+                          { backgroundColor: Colors.dark.primary },
+                        ]}
+                      />
+                      <View
+                        style={[
+                          styles.previewBarShort,
+                          { backgroundColor: Colors.dark.surfaceContainerHigh },
+                        ]}
+                      />
+                    </View>
+                    <View style={styles.previewBubbles}>
+                      <View
+                        style={[
+                          styles.previewBubbleLeft,
+                          { backgroundColor: Colors.dark.primaryContainer },
+                        ]}
+                      />
+                      <View
+                        style={[
+                          styles.previewBubbleRight,
+                          { backgroundColor: Colors.dark.secondaryContainer },
+                        ]}
+                      />
+                    </View>
+                  </View>
+                  <View style={styles.themeCardBottom}>
+                    <View style={styles.themeLabelRow}>
+                      <MaterialIcons
+                        name="dark-mode"
+                        size={18}
+                        color={
+                          settings.appearance === "dark"
+                            ? colors.primary
+                            : colors.onSurfaceVariant
+                        }
+                      />
+                      <Text
+                        style={[styles.themeTitle, { color: colors.onSurface }]}
+                      >
+                        Dark
+                      </Text>
+                    </View>
+                    <View
+                      style={[
+                        styles.checkCircle,
+                        {
+                          backgroundColor:
+                            settings.appearance === "dark"
+                              ? colors.primaryContainer
+                              : colors.surfaceContainerHigh,
+                        },
+                      ]}
+                    >
+                      {settings.appearance === "dark" ? (
+                        <MaterialIcons
+                          name="check"
+                          size={13}
+                          color={colors.onPrimary}
+                        />
+                      ) : null}
+                    </View>
+                  </View>
+                </Pressable>
+              </View>
+            </View>
+
+            <View style={isDesktop ? styles.desktopCols : undefined}>
+              {/* Account & Privacy */}
+              <View style={[styles.section, isDesktop && styles.desktopCol]}>
           <Text style={[styles.sectionLabel, { color: colors.primary }]}>
             ACCOUNT & PRIVACY
           </Text>
@@ -293,6 +559,26 @@ export default function SettingsScreen() {
               }}
             />
             <SettingsActionRow
+              title="E2EE key backup"
+              subtitle={
+                needsKeyRestore
+                  ? "Restore required on this device"
+                  : hasKeyBackup
+                  ? "Encrypted backup saved"
+                  : "Not backed up — set Recovery PIN"
+              }
+              chevronColor={colors.primary}
+              onPress={() => {
+                setPinInput("");
+                setPinStatus(null);
+                setDetailSheet({
+                  kind: "e2ee",
+                  title: "E2EE Key Backup",
+                  badge: "ENCRYPTION",
+                });
+              }}
+            />
+            <SettingsActionRow
               title="Cookies & session storage"
               subtitle={
                 cookieConsent
@@ -315,144 +601,60 @@ export default function SettingsScreen() {
           </View>
         </View>
 
-        {/* Messaging & Privacy */}
-        <View style={styles.section}>
-          <Text style={[styles.sectionLabel, { color: colors.secondary }]}>
-            MESSAGING & PRIVACY
-          </Text>
-          <View
-            style={[
-              styles.card,
-              { backgroundColor: colors.surfaceContainerLowest },
-            ]}
-          >
-            <ToggleRow
-              title="Read receipts"
-              subtitle="Let others know when you’ve read messages"
-              value={settings.readReceipts}
-              onToggle={toggleReadReceipts}
-            />
-            <ToggleRow
-              title="Message previews"
-              subtitle="Show message text in conversation list & notifications"
-              value={settings.messagePreviews}
-              onToggle={toggleMessagePreviews}
-            />
-            <ToggleRow
-              title="Browser notifications"
-              subtitle={
-                getNotificationPermission() === "denied"
-                  ? "Blocked in browser site settings"
-                  : getNotificationPermission() === "unsupported"
-                  ? "Web browser only"
-                  : "Alert when new messages or calls arrive"
-              }
-              value={browserNotificationsEnabled}
-              onToggle={() => void toggleBrowserNotifications()}
-              showDivider={false}
-            />
-          </View>
-        </View>
-
-        {/* Appearance */}
-        <View style={styles.section}>
-          <Text style={[styles.sectionLabel, { color: colors.primary }]}>
-            APPEARANCE
-          </Text>
-          <View style={styles.themeGrid}>
-            <Pressable
-              accessibilityRole="button"
-              onPress={() => setAppearance("light")}
-              style={({ pressed }) => [
-                styles.themeCard,
-                {
-                  backgroundColor:
-                    settings.appearance === "light"
-                      ? colors.secondaryFixed
-                      : colors.surfaceContainerLowest,
-                },
-                pressed && { transform: [{ scale: 0.98 }] },
-              ]}
-            >
-              <View style={styles.themeCardTop}>
+              {/* Messaging & Privacy */}
+              <View style={[styles.section, isDesktop && styles.desktopCol]}>
+                <Text style={[styles.sectionLabel, { color: colors.secondary }]}>
+                  MESSAGING & PRIVACY
+                </Text>
                 <View
                   style={[
-                    styles.swatch,
-                    { backgroundColor: colors.primary },
+                    styles.card,
+                    { backgroundColor: colors.surfaceContainerLowest },
                   ]}
-                />
-                {settings.appearance === "light" ? (
-                  <MaterialIcons
-                    name="check-circle"
-                    size={20}
-                    color={colors.secondary}
+                >
+                  <ToggleRow
+                    title="Read receipts"
+                    subtitle="Let others know when you’ve read messages"
+                    value={settings.readReceipts}
+                    onToggle={toggleReadReceipts}
                   />
-                ) : null}
-              </View>
-              <Text style={[styles.themeTitle, { color: colors.onSurface }]}>
-                Warm Editorial Light
-              </Text>
-              <Text
-                style={[styles.themeSub, { color: colors.onSurfaceVariant }]}
-              >
-                Paper & sage
-              </Text>
-            </Pressable>
-
-            <Pressable
-              accessibilityRole="button"
-              onPress={() => setAppearance("dark")}
-              style={({ pressed }) => [
-                styles.themeCard,
-                {
-                  backgroundColor:
-                    settings.appearance === "dark"
-                      ? colors.secondaryFixed
-                      : colors.surfaceContainerLowest,
-                },
-                pressed && { transform: [{ scale: 0.98 }] },
-              ]}
-            >
-              <View style={styles.themeCardTop}>
-                <View
-                  style={[
-                    styles.swatch,
-                    { backgroundColor: colors.inverseSurface },
-                  ]}
-                />
-                {settings.appearance === "dark" ? (
-                  <MaterialIcons
-                    name="check-circle"
-                    size={20}
-                    color={colors.secondary}
+                  <ToggleRow
+                    title="Message previews"
+                    subtitle="Show message text in conversation list & notifications"
+                    value={settings.messagePreviews}
+                    onToggle={toggleMessagePreviews}
                   />
-                ) : null}
+                  <ToggleRow
+                    title="Browser notifications"
+                    subtitle={
+                      getNotificationPermission() === "denied"
+                        ? "Blocked in browser site settings"
+                        : getNotificationPermission() === "unsupported"
+                        ? "Web browser only"
+                        : "Alert when new messages or calls arrive"
+                    }
+                    value={browserNotificationsEnabled}
+                    onToggle={() => void toggleBrowserNotifications()}
+                    showDivider={false}
+                  />
+                </View>
               </View>
-              <Text style={[styles.themeTitle, { color: colors.onSurface }]}>
-                Dark
-              </Text>
-              <Text
-                style={[styles.themeSub, { color: colors.onSurfaceVariant }]}
-              >
-                Charcoal & moss
-              </Text>
-            </Pressable>
-          </View>
-        </View>
+            </View>
 
-        <View style={styles.logoutWrap}>
-          <InkButton
-            label="Log Out"
-            variant="softPink"
-            size="md"
-            onPress={async () => {
-              await logout();
-              router.replace("/(auth)/login");
-            }}
-            fullWidth
-          />
+            <View style={[styles.logoutWrap, isDesktop && styles.desktopLogoutWrap]}>
+              <InkButton
+                label="Log Out"
+                variant="softPink"
+                size="md"
+                onPress={async () => {
+                  await logout();
+                  router.replace("/(auth)/login");
+                }}
+                fullWidth={!isDesktop}
+              />
+            </View>
+          </ScrollView>
         </View>
-      </ScrollView>
 
       <InkModal
         visible={detailSheet !== null}
@@ -606,21 +808,36 @@ export default function SettingsScreen() {
               </Text>
             </View>
 
-            {Platform.OS === "web" ? (
-              <InkButton
-                label="Choose Photo from Device"
-                variant="softPurple"
-                size="md"
-                onPress={async () => {
+            <InkButton
+              label="Choose Photo from Device"
+              variant="softPurple"
+              size="md"
+              onPress={async () => {
+                if (Platform.OS === "web") {
                   const picked = await pickWebImageDataUrl();
                   if (picked) {
                     setDraftAvatar(picked);
                     setAvatarError(null);
                   }
-                }}
-                fullWidth
-              />
-            ) : null}
+                  return;
+                }
+                const res = await ImagePicker.launchImageLibraryAsync({
+                  mediaTypes: ["images"],
+                  allowsEditing: true,
+                  aspect: [1, 1],
+                  quality: 0.7,
+                  base64: true,
+                });
+                const asset = res.assets?.[0];
+                if (!res.canceled && asset?.base64) {
+                  setDraftAvatar(
+                    `data:${asset.mimeType || "image/jpeg"};base64,${asset.base64}`
+                  );
+                  setAvatarError(null);
+                }
+              }}
+              fullWidth
+            />
 
             <View style={styles.avatarUrlField}>
               <Text style={[styles.avatarUrlLabel, { color: colors.primary }]}>
@@ -677,6 +894,75 @@ export default function SettingsScreen() {
           </View>
         ) : null}
 
+        {detailSheet?.kind === "e2ee" ? (
+          <View style={styles.avatarEditor}>
+            <Text style={[styles.detailBody, { color: colors.onSurfaceVariant }]}>
+              Your device uses an X25519 private key stored locally. Back it up with a Recovery PIN so new logins can decrypt previous conversations.
+            </Text>
+            <TextInput
+              value={pinInput}
+              onChangeText={(val) => {
+                setPinInput(val);
+                setPinStatus(null);
+              }}
+              secureTextEntry
+              placeholder="Recovery PIN (4+ characters)"
+              placeholderTextColor={colors.outline}
+              style={[
+                styles.avatarUrlInput,
+                {
+                  backgroundColor: colors.surfaceContainerLow,
+                  color: colors.onSurface,
+                },
+                inkShadow("sm", colors.ink),
+              ]}
+            />
+            {pinStatus ? (
+              <Text style={[styles.avatarHint, { color: colors.primary }]}>
+                {pinStatus}
+              </Text>
+            ) : null}
+            <View style={styles.avatarBtnRow}>
+              <InkButton
+                label={pinBusy ? "..." : "Save Backup"}
+                variant="primary"
+                size="md"
+                disabled={pinBusy}
+                onPress={async () => {
+                  setPinBusy(true);
+                  const res = await setupKeyBackupPin(pinInput);
+                  setPinBusy(false);
+                  setPinStatus(
+                    res.ok
+                      ? "Encrypted key backup saved!"
+                      : res.error || "Failed to save backup"
+                  );
+                }}
+                style={{ flex: 1 }}
+              />
+              {hasKeyBackup ? (
+                <InkButton
+                  label={pinBusy ? "..." : "Restore Keys"}
+                  variant="softPurple"
+                  size="md"
+                  disabled={pinBusy}
+                  onPress={async () => {
+                    setPinBusy(true);
+                    const res = await restoreKeyBackupPin(pinInput);
+                    setPinBusy(false);
+                    setPinStatus(
+                      res.ok
+                        ? "Keys restored and messages unlocked!"
+                        : res.error || "Failed to restore keys"
+                    );
+                  }}
+                  style={{ flex: 1 }}
+                />
+              ) : null}
+            </View>
+          </View>
+        ) : null}
+
         {detailSheet?.kind === "cookies" ? (
           <InkButton
             label="Reset Cookies"
@@ -698,13 +984,23 @@ export default function SettingsScreen() {
           />
         ) : null}
       </InkModal>
-    </SafeAreaView>
+      </SafeAreaView>
+    </CanvasBackground>
   );
 }
 
 const styles = StyleSheet.create({
   safe: {
     flex: 1,
+  },
+  flex: {
+    flex: 1,
+  },
+  outerRow: {
+    flex: 1,
+  },
+  outerRowDesktop: {
+    flexDirection: "row",
   },
   scroll: {
     width: "100%",
@@ -713,6 +1009,12 @@ const styles = StyleSheet.create({
     paddingHorizontal: 22,
     paddingTop: 12,
     paddingBottom: 40,
+  },
+  desktopScroll: {
+    maxWidth: 980,
+    paddingHorizontal: 36,
+    paddingTop: 32,
+    paddingBottom: 56,
   },
   header: {
     paddingVertical: 6,
@@ -731,11 +1033,56 @@ const styles = StyleSheet.create({
     paddingTop: 16,
     paddingBottom: 24,
   },
+  desktopTitleRow: {
+    justifyContent: "space-between",
+    alignItems: "flex-end",
+    paddingTop: 0,
+    paddingBottom: 28,
+  },
+  titleLeft: {
+    alignItems: "flex-start",
+    gap: 8,
+    flex: 1,
+  },
+  titleInline: {
+    flexDirection: "row",
+    alignItems: "center",
+    gap: 12,
+  },
   title: {
     fontFamily: FontFamilies.display,
     fontSize: 32,
     lineHeight: 38,
     letterSpacing: -0.64,
+  },
+  desktopTitle: {
+    fontSize: 40,
+    lineHeight: 46,
+  },
+  desktopSubtitle: {
+    fontFamily: FontFamilies.body,
+    fontSize: 15,
+    lineHeight: 22,
+  },
+  savedPill: {
+    flexDirection: "row",
+    alignItems: "center",
+    gap: 8,
+    paddingHorizontal: 16,
+    paddingVertical: 10,
+    borderRadius: Radii.full,
+  },
+  savedPillText: {
+    fontFamily: FontFamilies.heading,
+    fontSize: 13,
+  },
+  desktopCols: {
+    flexDirection: "row",
+    alignItems: "flex-start",
+    gap: 24,
+  },
+  desktopCol: {
+    flex: 1,
   },
   section: {
     marginBottom: 26,
@@ -755,10 +1102,66 @@ const styles = StyleSheet.create({
     flexDirection: "row",
     gap: 12,
   },
+  desktopThemeGrid: {
+    maxWidth: 560,
+  },
   themeCard: {
     flex: 1,
     borderRadius: Radii.xl,
-    padding: 16,
+    padding: 14,
+    gap: 12,
+  },
+  themePreview: {
+    height: 76,
+    borderRadius: Radii.lg,
+    padding: 10,
+    justifyContent: "space-between",
+  },
+  themePreviewDots: {
+    flexDirection: "row",
+    alignItems: "center",
+    gap: 6,
+  },
+  previewDot: {
+    width: 8,
+    height: 8,
+    borderRadius: 4,
+  },
+  previewBarShort: {
+    width: 44,
+    height: 6,
+    borderRadius: 3,
+  },
+  previewBubbles: {
+    gap: 6,
+  },
+  previewBubbleLeft: {
+    width: "72%",
+    height: 10,
+    borderRadius: 5,
+  },
+  previewBubbleRight: {
+    width: "52%",
+    height: 10,
+    borderRadius: 5,
+    alignSelf: "flex-end",
+  },
+  themeCardBottom: {
+    flexDirection: "row",
+    alignItems: "center",
+    justifyContent: "space-between",
+  },
+  themeLabelRow: {
+    flexDirection: "row",
+    alignItems: "center",
+    gap: 7,
+  },
+  checkCircle: {
+    width: 22,
+    height: 22,
+    borderRadius: 11,
+    alignItems: "center",
+    justifyContent: "center",
   },
   themeCardTop: {
     flexDirection: "row",
@@ -773,14 +1176,17 @@ const styles = StyleSheet.create({
   },
   themeTitle: {
     fontFamily: FontFamilies.bodyBold,
-    fontSize: 15,
-    lineHeight: 20,
+    fontSize: 14,
+    lineHeight: 18,
   },
   themeSub: {
     fontFamily: FontFamilies.body,
     fontSize: 12,
     lineHeight: 16,
     marginTop: 2,
+  },
+  desktopLogoutWrap: {
+    alignItems: "flex-start",
   },
   logoutWrap: {
     paddingTop: 4,

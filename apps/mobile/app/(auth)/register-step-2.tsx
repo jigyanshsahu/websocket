@@ -12,16 +12,20 @@ import {
 import { MaterialIcons } from "@expo/vector-icons";
 import { Href, useRouter } from "expo-router";
 import { SafeAreaView } from "react-native-safe-area-context";
+import { CanvasBackground } from "../../components/CanvasBackground";
 import { InkBadge } from "../../components/InkBadge";
 import { InkButton } from "../../components/InkButton";
+import { KryptLogo } from "../../components/KryptLogo";
 import { FontFamilies, inkShadow, Radii, webNoOutline } from "../../constants/theme";
 import { useDebounce } from "../../hooks/useDebounce";
+import { useResponsiveLayout } from "../../hooks/useResponsiveLayout";
 import { apiService } from "../../services/api";
 import { useAppStore, useThemeColors } from "../../store/useAppStore";
 
 export default function RegisterStep2Screen() {
   const router = useRouter();
   const colors = useThemeColors();
+  const { isDesktop } = useResponsiveLayout();
 
   const authDraft = useAppStore((s) => s.authDraft);
   const authLoading = useAppStore((s) => s.authLoading);
@@ -94,51 +98,144 @@ export default function RegisterStep2Screen() {
   };
 
   return (
-    <SafeAreaView style={[styles.safe, { backgroundColor: colors.surface }]}>
-      <KeyboardAvoidingView
-        style={{ flex: 1 }}
-        behavior={Platform.OS === "ios" ? "padding" : undefined}
-      >
-        <ScrollView
-          contentContainerStyle={styles.scroll}
-          keyboardShouldPersistTaps="handled"
+    <CanvasBackground tone="surface">
+      <SafeAreaView style={styles.safe}>
+        <KeyboardAvoidingView
+          style={{ flex: 1 }}
+          behavior={Platform.OS === "ios" ? "padding" : undefined}
         >
-          <View>
+          <ScrollView
+            contentContainerStyle={[
+              styles.scroll,
+              isDesktop && styles.desktopScroll,
+            ]}
+            keyboardShouldPersistTaps="handled"
+          >
             {/* Header */}
             <View style={styles.header}>
-              <Pressable
-                accessibilityRole="button"
-                accessibilityLabel="Go back"
-                onPress={() => router.back()}
-                style={({ pressed }) => [
-                  styles.backBtn,
-                  { backgroundColor: colors.surfaceContainerLowest },
-                  inkShadow("sm", colors.ink),
-                  pressed && { transform: [{ scale: 0.95 }] },
-                ]}
-              >
-                <MaterialIcons
-                  name="arrow-back"
-                  size={20}
-                  color={colors.onSurface}
-                />
-              </Pressable>
+              {isDesktop ? (
+                <>
+                  <View style={styles.brandRow}>
+                    <KryptLogo size={34} inked />
+                    <Text style={[styles.brandName, { color: colors.primary }]}>
+                      KRYPT
+                    </Text>
+                    <InkBadge label="CREATE ACCOUNT" tone="secondaryFixed" inked />
+                  </View>
+                  <View style={styles.desktopHeaderRight}>
+                    <Text
+                      style={[
+                        styles.desktopLoginPrompt,
+                        { color: colors.onSurfaceVariant },
+                      ]}
+                    >
+                      Already have an account?
+                    </Text>
+                    <InkButton
+                      label="Log In"
+                      variant="surface"
+                      size="sm"
+                      inked
+                      onPress={() => router.push("/(auth)/login")}
+                    />
+                  </View>
+                </>
+              ) : (
+                <>
+                  <Pressable
+                    accessibilityRole="button"
+                    accessibilityLabel="Go back"
+                    onPress={() => router.back()}
+                    style={({ pressed }) => [
+                      styles.backBtn,
+                      { backgroundColor: colors.surfaceContainerLowest },
+                      inkShadow("sm", colors.ink),
+                      pressed && { transform: [{ scale: 0.95 }] },
+                    ]}
+                  >
+                    <MaterialIcons
+                      name="arrow-back"
+                      size={20}
+                      color={colors.onSurface}
+                    />
+                  </Pressable>
 
-              <InkBadge label="STEP 02 / 02" tone="secondaryContainer" inked />
+                  <InkBadge label="STEP 02 / 02" tone="secondaryContainer" inked />
+                </>
+              )}
             </View>
 
-            {/* Editorial Title */}
-            <View style={styles.headingBlock}>
-              <Text style={[styles.title, { color: colors.onSurface }]}>
-                Who are you?
-              </Text>
-              <Text
-                style={[styles.subtitle, { color: colors.onSurfaceVariant }]}
-              >
-                Choose your display name and a unique @username for your
-                profile.
-              </Text>
-            </View>
+            <View
+              style={
+                isDesktop
+                  ? [
+                      styles.desktopCard,
+                      { backgroundColor: colors.surfaceContainerLowest },
+                      inkShadow("md", colors.ink),
+                    ]
+                  : undefined
+              }
+            >
+              {isDesktop ? (
+                <View style={styles.stepPillsRow}>
+                  <View
+                    style={[
+                      styles.stepPill,
+                      { backgroundColor: colors.surfaceContainerLow },
+                    ]}
+                  >
+                    <MaterialIcons
+                      name="check"
+                      size={15}
+                      color={colors.primary}
+                    />
+                    <Text
+                      style={[
+                        styles.stepPillLabel,
+                        { color: colors.onSurfaceVariant },
+                      ]}
+                    >
+                      Step 1: Phone & OTP
+                    </Text>
+                  </View>
+                  <MaterialIcons
+                    name="chevron-right"
+                    size={18}
+                    color={colors.outline}
+                  />
+                  <View
+                    style={[
+                      styles.stepPill,
+                      { backgroundColor: colors.primaryFixed },
+                    ]}
+                  >
+                    <Text
+                      style={[styles.stepPillNum, { color: colors.primary }]}
+                    >
+                      2
+                    </Text>
+                    <Text
+                      style={[styles.stepPillLabel, { color: colors.primary }]}
+                    >
+                      Step 2: Name & Username
+                    </Text>
+                  </View>
+                </View>
+              ) : null}
+
+              {/* Editorial Title */}
+              <View style={styles.headingBlock}>
+                <Text style={[styles.title, { color: colors.onSurface }]}>
+                  {isDesktop ? "Set up your profile" : "Who are you?"}
+                </Text>
+                <Text
+                  style={[styles.subtitle, { color: colors.onSurfaceVariant }]}
+                >
+                  {isDesktop
+                    ? "Pick a name and claim your @handle."
+                    : "Choose your display name and a unique @username for your profile."}
+                </Text>
+              </View>
 
             {/* Form */}
             <View style={styles.form}>
@@ -239,7 +336,8 @@ export default function RegisterStep2Screen() {
           </View>
         </ScrollView>
       </KeyboardAvoidingView>
-    </SafeAreaView>
+      </SafeAreaView>
+    </CanvasBackground>
   );
 }
 
@@ -334,5 +432,61 @@ const styles = StyleSheet.create({
     fontFamily: FontFamilies.body,
     fontSize: 12,
     textAlign: "center",
+  },
+  desktopScroll: {
+    maxWidth: 1080,
+    paddingHorizontal: 36,
+    paddingVertical: 28,
+  },
+  brandRow: {
+    flexDirection: "row",
+    alignItems: "center",
+    gap: 10,
+  },
+  brandName: {
+    fontFamily: FontFamilies.display,
+    fontSize: 20,
+    letterSpacing: -0.4,
+  },
+  desktopHeaderRight: {
+    flexDirection: "row",
+    alignItems: "center",
+    gap: 12,
+  },
+  desktopLoginPrompt: {
+    fontFamily: FontFamilies.body,
+    fontSize: 14,
+  },
+  desktopCard: {
+    width: "100%",
+    maxWidth: 540,
+    alignSelf: "center",
+    borderRadius: 28,
+    padding: 34,
+    gap: 8,
+  },
+  stepPillsRow: {
+    flexDirection: "row",
+    alignItems: "center",
+    justifyContent: "center",
+    gap: 8,
+    flexWrap: "wrap",
+    marginBottom: 8,
+  },
+  stepPill: {
+    flexDirection: "row",
+    alignItems: "center",
+    gap: 8,
+    paddingHorizontal: 14,
+    paddingVertical: 7,
+    borderRadius: Radii.full,
+  },
+  stepPillNum: {
+    fontFamily: FontFamilies.heading,
+    fontSize: 12,
+  },
+  stepPillLabel: {
+    fontFamily: FontFamilies.heading,
+    fontSize: 12,
   },
 });

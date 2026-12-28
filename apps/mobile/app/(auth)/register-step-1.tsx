@@ -11,6 +11,8 @@ import {
 } from "react-native";
 import { useRouter } from "expo-router";
 import { SafeAreaView } from "react-native-safe-area-context";
+import { MaterialIcons } from "@expo/vector-icons";
+import { CanvasBackground } from "../../components/CanvasBackground";
 import { CountryCodePicker } from "../../components/CountryCodePicker";
 import { InkBadge } from "../../components/InkBadge";
 import { InkButton } from "../../components/InkButton";
@@ -18,11 +20,13 @@ import { InkModal } from "../../components/InkModal";
 import { KryptLogo } from "../../components/KryptLogo";
 import { OtpInput } from "../../components/OtpInput";
 import { FontFamilies, inkShadow, Radii, webNoOutline } from "../../constants/theme";
+import { useResponsiveLayout } from "../../hooks/useResponsiveLayout";
 import { useAppStore, useThemeColors } from "../../store/useAppStore";
 
 export default function RegisterStep1Screen() {
   const router = useRouter();
   const colors = useThemeColors();
+  const { isDesktop } = useResponsiveLayout();
 
   const authDraft = useAppStore((s) => s.authDraft);
   const setAuthCountry = useAppStore((s) => s.setAuthCountry);
@@ -76,28 +80,118 @@ export default function RegisterStep1Screen() {
   };
 
   return (
-    <SafeAreaView style={[styles.safe, { backgroundColor: colors.surface }]}>
-      <KeyboardAvoidingView
-        style={{ flex: 1 }}
-        behavior={Platform.OS === "ios" ? "padding" : undefined}
-      >
-        <ScrollView
-          contentContainerStyle={styles.scroll}
-          keyboardShouldPersistTaps="handled"
+    <CanvasBackground tone="surface">
+      <SafeAreaView style={styles.safe}>
+        <KeyboardAvoidingView
+          style={{ flex: 1 }}
+          behavior={Platform.OS === "ios" ? "padding" : undefined}
         >
-          {/* Header */}
-          <View style={styles.header}>
-            <View style={styles.brandRow}>
-              <KryptLogo size={34} inked />
-              <Text style={[styles.brandName, { color: colors.onSurface }]}>
-                KRYPT
-              </Text>
+          <ScrollView
+            contentContainerStyle={[
+              styles.scroll,
+              isDesktop && styles.desktopScroll,
+            ]}
+            keyboardShouldPersistTaps="handled"
+          >
+            {/* Header */}
+            <View style={styles.header}>
+              <View style={styles.brandRow}>
+                <KryptLogo size={34} inked />
+                <Text
+                  style={[
+                    styles.brandName,
+                    { color: isDesktop ? colors.primary : colors.onSurface },
+                  ]}
+                >
+                  KRYPT
+                </Text>
+                {isDesktop ? (
+                  <InkBadge
+                    label="CREATE ACCOUNT"
+                    tone="secondaryFixed"
+                    inked
+                  />
+                ) : null}
+              </View>
+              {isDesktop ? (
+                <View style={styles.desktopHeaderRight}>
+                  <Text
+                    style={[
+                      styles.loginPrompt,
+                      { color: colors.onSurfaceVariant },
+                    ]}
+                  >
+                    Already have an account?
+                  </Text>
+                  <InkButton
+                    label="Log In"
+                    variant="surface"
+                    size="sm"
+                    inked
+                    onPress={() => router.push("/(auth)/login")}
+                  />
+                </View>
+              ) : (
+                <InkBadge
+                  label="STEP 01 / 02"
+                  tone="secondaryContainer"
+                  inked
+                />
+              )}
             </View>
-            <InkBadge label="STEP 01 / 02" tone="secondaryContainer" inked />
-          </View>
 
-          <View style={styles.body}>
-            {/* Heading */}
+            <View
+              style={[
+                styles.body,
+                isDesktop && [
+                  styles.desktopCard,
+                  { backgroundColor: colors.surfaceContainerLowest },
+                  inkShadow("md", colors.ink),
+                ],
+              ]}
+            >
+              {isDesktop ? (
+                <View style={styles.stepPillsRow}>
+                  <View
+                    style={[
+                      styles.stepPill,
+                      { backgroundColor: colors.primaryFixed },
+                    ]}
+                  >
+                    <Text
+                      style={[styles.stepPillNum, { color: colors.primary }]}
+                    >
+                      1
+                    </Text>
+                    <Text
+                      style={[styles.stepPillLabel, { color: colors.primary }]}
+                    >
+                      Step 1: Phone & OTP
+                    </Text>
+                  </View>
+                  <MaterialIcons
+                    name="chevron-right"
+                    size={18}
+                    color={colors.outline}
+                  />
+                  <View
+                    style={[
+                      styles.stepPill,
+                      { backgroundColor: colors.surfaceContainerLow },
+                    ]}
+                  >
+                    <Text
+                      style={[
+                        styles.stepPillLabel,
+                        { color: colors.onSurfaceVariant },
+                      ]}
+                    >
+                      Step 2: Name & Username
+                    </Text>
+                  </View>
+                </View>
+              ) : null}
+              {/* Heading */}
             <View style={styles.headingBlock}>
               <Text style={[styles.title, { color: colors.onSurface }]}>
                 Create account.
@@ -285,7 +379,8 @@ export default function RegisterStep1Screen() {
           fullWidth
         />
       </InkModal>
-    </SafeAreaView>
+      </SafeAreaView>
+    </CanvasBackground>
   );
 }
 
@@ -428,5 +523,49 @@ const styles = StyleSheet.create({
     fontFamily: FontFamilies.bodyBold,
     fontSize: 12,
     lineHeight: 16,
+  },
+  desktopScroll: {
+    maxWidth: 1080,
+    paddingHorizontal: 36,
+    paddingVertical: 28,
+    justifyContent: "space-between",
+  },
+  desktopHeaderRight: {
+    flexDirection: "row",
+    alignItems: "center",
+    gap: 12,
+  },
+  desktopCard: {
+    flex: 0,
+    width: "100%",
+    maxWidth: 540,
+    alignSelf: "center",
+    borderRadius: 28,
+    padding: 34,
+    marginVertical: 24,
+  },
+  stepPillsRow: {
+    flexDirection: "row",
+    alignItems: "center",
+    justifyContent: "center",
+    gap: 8,
+    flexWrap: "wrap",
+    marginBottom: 4,
+  },
+  stepPill: {
+    flexDirection: "row",
+    alignItems: "center",
+    gap: 8,
+    paddingHorizontal: 14,
+    paddingVertical: 7,
+    borderRadius: Radii.full,
+  },
+  stepPillNum: {
+    fontFamily: FontFamilies.heading,
+    fontSize: 12,
+  },
+  stepPillLabel: {
+    fontFamily: FontFamilies.heading,
+    fontSize: 12,
   },
 });

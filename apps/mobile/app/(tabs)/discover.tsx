@@ -12,13 +12,16 @@ import * as Clipboard from "expo-clipboard";
 import { MaterialIcons } from "@expo/vector-icons";
 import { useFocusEffect, useRouter } from "expo-router";
 import { SafeAreaView } from "react-native-safe-area-context";
+import { CanvasBackground } from "../../components/CanvasBackground";
 import { ContactCard } from "../../components/ContactCard";
 import { InkBadge } from "../../components/InkBadge";
 import { InkButton } from "../../components/InkButton";
 import { InkModal } from "../../components/InkModal";
+import { OfflineStatusBanner } from "../../components/OfflineStatusBanner";
 import { TopAppBar } from "../../components/TopAppBar";
 import { FontFamilies, inkShadow, Radii, webNoOutline } from "../../constants/theme";
 import { useDebounce } from "../../hooks/useDebounce";
+import { useResponsiveLayout } from "../../hooks/useResponsiveLayout";
 import { useAppStore, useThemeColors } from "../../store/useAppStore";
 import { DiscoverContact } from "../../types";
 
@@ -44,6 +47,8 @@ function extractConnectHandle(raw: string): string {
 export default function DiscoverScreen() {
   const router = useRouter();
   const colors = useThemeColors();
+  const { isDesktop, isWideDesktop } = useResponsiveLayout();
+  const gridColumns = isWideDesktop ? 3 : isDesktop ? 2 : 1;
 
   const profile = useAppStore((s) => s.profile);
   const contacts = useAppStore((s) => s.discoverContacts);
@@ -74,6 +79,9 @@ export default function DiscoverScreen() {
   );
 
   const [query, setQuery] = useState("");
+  const [filterChip, setFilterChip] = useState<"all" | "connected" | "requests">(
+    "all"
+  );
   const [inviteOpen, setInviteOpen] = useState(false);
   const [inviteHandle, setInviteHandle] = useState("");
   const [inviteStatus, setInviteStatus] = useState<{
@@ -105,14 +113,24 @@ export default function DiscoverScreen() {
 
   const filtered = useMemo(() => {
     const q = debouncedQuery.trim().toLowerCase().replace(/^@/, "");
-    if (!q) return contacts;
-    return contacts.filter(
-      (c) =>
+    return contacts.filter((c) => {
+      const status = c.connectionStatus ?? (c.added ? "connected" : "none");
+      if (filterChip === "connected" && status !== "connected") return false;
+      if (
+        filterChip === "requests" &&
+        status !== "incoming_pending" &&
+        status !== "outgoing_pending"
+      ) {
+        return false;
+      }
+      if (!q) return true;
+      return (
         c.name.toLowerCase().includes(q) ||
         c.username.toLowerCase().includes(q) ||
         c.bio.toLowerCase().includes(q)
-    );
-  }, [contacts, debouncedQuery]);
+      );
+    });
+  }, [contacts, debouncedQuery, filterChip]);
 
   const handleCopyInvite = async () => {
     await Clipboard.setStringAsync(inviteLink);
@@ -145,6 +163,8 @@ export default function DiscoverScreen() {
       text:
         res.status === "connected"
           ? `Connected with @${clean}!`
+          : res.status === "queued"
+          ? `Offline — request to @${clean} queued (pending).`
           : `Connection request sent to @${clean}.`,
     });
     setInviteHandle("");
@@ -207,118 +227,244 @@ export default function DiscoverScreen() {
   };
 
   return (
-    <SafeAreaView
-      edges={["top"]}
-      style={[styles.safe, { backgroundColor: colors.surface }]}
-    >
-      <TopAppBar
-        title="Discover"
-        tintedIcons
-        onMenuPress={() => router.push("/settings")}
-        onSearchPress={() => inputRef.current?.focus()}
-      />
+    <CanvasBackground tone="surface">
+      <SafeAreaView edges={["top"]} style={styles.safe}>
+        {!isDesktop ? (
+          <TopAppBar
+            title="Discover"
+            tintedIcons
+            onMenuPress={() => router.push("/settings")}
+            onSearchPress={() => inputRef.current?.focus()}
+          />
+        ) : null}
 
-      <View style={styles.container}>
-        <FlatList
-          data={filtered}
-          keyExtractor={(item) => item.id}
-          contentContainerStyle={styles.listContent}
-          showsVerticalScrollIndicator={false}
-          keyboardShouldPersistTaps="handled"
-          ListHeaderComponent={
-            <View>
-              {/* Editorial Header */}
-              <View style={styles.headingBlock}>
-                <InkBadge label="Directory & Connections" tone="tertiaryFixed" />
-                <Text style={[styles.title, { color: colors.onSurface }]}>
-                  Discover.
-                </Text>
-              </View>
-
-              {/* Search & QR Code Scanner Row */}
-              <View style={styles.searchRow}>
+        <View style={[styles.container, isDesktop && styles.desktopContainer]}>
+          <OfflineStatusBanner />
+          <FlatList
+            key={`discover-cols-${gridColumns}`}
+            numColumns={gridColumns}
+            columnWrapperStyle={
+              gridColumns > 1 ? styles.gridRow : undefined
+            }
+            data={filtered}
+            keyExtractor={(item) => item.id}
+            contentContainerStyle={[
+              styles.listContent,
+              isDesktop && styles.desktopListContent,
+            ]}
+            showsVerticalScrollIndicator={false}
+            keyboardShouldPersistTaps="handled"
+            ListHeaderComponent={
+              <View>
+                {/* Editorial Header */}
                 <View
                   style={[
-                    styles.searchPill,
-                    { backgroundColor: colors.surfaceContainerLow },
+                    styles.headingBlock,
+                    isDesktop && styles.desktopHeadingBlock,
                   ]}
                 >
-                  <MaterialIcons
-                    name="alternate-email"
-                    size={20}
-                    color={colors.primary}
-                  />
-                  <TextInput
-                    ref={inputRef}
-                    value={query}
-                    onChangeText={setQuery}
-                    placeholder="Find by @username"
-                    placeholderTextColor={colors.outline}
-                    autoCapitalize="none"
-                    autoCorrect={false}
-                    style={[styles.searchInput, { color: colors.onSurface }]}
-                  />
-                  {query.length > 0 ? (
-                    <Pressable
-                      accessibilityLabel="Clear search"
-                      onPress={() => setQuery("")}
+                  <View style={styles.headingLeft}>
+                    <InkBadge
+                      label={
+                        isDesktop
+                          ? "Community & Friends"
+                          : "Directory & Connections"
+                      }
+                      tone={isDesktop ? "secondaryFixed" : "tertiaryFixed"}
+                    />
+                    <Text
                       style={[
-                        styles.clearBtn,
-                        { backgroundColor: colors.surfaceContainerHigh },
+                        styles.title,
+                        isDesktop && styles.desktopTitle,
+                        { color: colors.onSurface },
                       ]}
                     >
-                      <MaterialIcons
-                        name="close"
-                        size={15}
-                        color={colors.onSurfaceVariant}
-                      />
-                    </Pressable>
+                      {isDesktop ? "Discover People." : "Discover."}
+                    </Text>
+                  </View>
+                  {isDesktop ? (
+                    <Text
+                      style={[
+                        styles.desktopSubtitle,
+                        { color: colors.onSurfaceVariant },
+                      ]}
+                    >
+                      Find close friends, connect by @username, and jump into
+                      encrypted chats on KRYPT.
+                    </Text>
                   ) : null}
                 </View>
 
-                <Pressable
-                  accessibilityRole="button"
-                  accessibilityLabel="Invite or connect by handle"
-                  onPress={() => {
-                    setInviteStatus(null);
-                    setInviteOpen(true);
-                  }}
-                  style={({ pressed }) => [
-                    styles.qrBtn,
-                    { backgroundColor: colors.secondaryFixed },
-                    pressed && { transform: [{ scale: 0.94 }] },
+                {/* Search & QR Code Scanner Row */}
+                <View
+                  style={[
+                    styles.searchRow,
+                    isDesktop && styles.desktopSearchBarWrap,
+                    isDesktop && {
+                      backgroundColor: colors.surfaceContainerLow,
+                    },
                   ]}
                 >
-                  <MaterialIcons
-                    name="qr-code-2"
-                    size={22}
-                    color={colors.onSecondaryFixed}
-                  />
-                </Pressable>
-              </View>
+                  <View
+                    style={[
+                      styles.searchPill,
+                      {
+                        backgroundColor: isDesktop
+                          ? colors.surfaceContainerLowest
+                          : colors.surfaceContainerLow,
+                      },
+                    ]}
+                  >
+                    <MaterialIcons
+                      name="alternate-email"
+                      size={20}
+                      color={colors.primary}
+                    />
+                    <TextInput
+                      ref={inputRef}
+                      value={query}
+                      onChangeText={setQuery}
+                      placeholder={
+                        isDesktop
+                          ? "Search by @username, name, or bio..."
+                          : "Find by @username"
+                      }
+                      placeholderTextColor={colors.outline}
+                      autoCapitalize="none"
+                      autoCorrect={false}
+                      style={[styles.searchInput, { color: colors.onSurface }]}
+                    />
+                    {query.length > 0 ? (
+                      <Pressable
+                        accessibilityLabel="Clear search"
+                        onPress={() => setQuery("")}
+                        style={[
+                          styles.clearBtn,
+                          { backgroundColor: colors.surfaceContainerHigh },
+                        ]}
+                      >
+                        <MaterialIcons
+                          name="close"
+                          size={15}
+                          color={colors.onSurfaceVariant}
+                        />
+                      </Pressable>
+                    ) : null}
+                  </View>
 
-              {/* Suggested Contacts Header */}
-              <View style={styles.sectionHeader}>
-                <Text
-                  style={[styles.sectionTitle, { color: colors.onSurface }]}
-                >
-                  {pendingConnections.incoming.length > 0
-                    ? `People & Requests (${pendingConnections.incoming.length} pending)`
-                    : "Suggested contacts"}
-                </Text>
-                <InkBadge label="Connections" tone="primaryFixed" />
+                  <Pressable
+                    accessibilityRole="button"
+                    accessibilityLabel="Invite or connect by handle"
+                    onPress={() => {
+                      setInviteStatus(null);
+                      setInviteOpen(true);
+                    }}
+                    style={({ pressed }) => [
+                      styles.qrBtn,
+                      isDesktop && styles.desktopQrBtn,
+                      { backgroundColor: colors.secondaryFixed },
+                      pressed && { transform: [{ scale: 0.96 }] },
+                    ]}
+                  >
+                    <MaterialIcons
+                      name="qr-code-2"
+                      size={20}
+                      color={colors.onSecondaryFixed}
+                    />
+                    {isDesktop ? (
+                      <Text
+                        style={[
+                          styles.desktopQrText,
+                          { color: colors.onSecondaryFixed },
+                        ]}
+                      >
+                        Invite / Handle
+                      </Text>
+                    ) : null}
+                  </Pressable>
+                </View>
+
+                {/* Filter Chips */}
+                <View style={styles.filterRow}>
+                  {(
+                    [
+                      { key: "all", label: "All Suggested" },
+                      { key: "connected", label: "Connected" },
+                      {
+                        key: "requests",
+                        label:
+                          pendingConnections.incoming.length > 0
+                            ? `Requests (${pendingConnections.incoming.length})`
+                            : "Requests",
+                      },
+                    ] as const
+                  ).map((chip) => {
+                    const active = filterChip === chip.key;
+                    return (
+                      <Pressable
+                        key={chip.key}
+                        accessibilityRole="button"
+                        onPress={() => setFilterChip(chip.key)}
+                        style={({ pressed }) => [
+                          styles.filterChip,
+                          {
+                            backgroundColor: active
+                              ? colors.primaryContainer
+                              : colors.surfaceContainerLow,
+                          },
+                          pressed && { opacity: 0.85 },
+                        ]}
+                      >
+                        <Text
+                          style={[
+                            styles.filterChipText,
+                            {
+                              color: active
+                                ? colors.onPrimary
+                                : colors.onSurfaceVariant,
+                            },
+                          ]}
+                        >
+                          {chip.label}
+                        </Text>
+                      </Pressable>
+                    );
+                  })}
+                </View>
+
+                {/* Suggested Contacts Header */}
+                <View style={styles.sectionHeader}>
+                  <Text
+                    style={[styles.sectionTitle, { color: colors.onSurface }]}
+                  >
+                    {pendingConnections.incoming.length > 0
+                      ? `People & Requests (${pendingConnections.incoming.length} pending)`
+                      : "Suggested contacts"}
+                  </Text>
+                  <InkBadge
+                    label={`${filtered.length} ${
+                      filtered.length === 1 ? "person" : "people"
+                    }`}
+                    tone="primaryFixed"
+                  />
+                </View>
               </View>
-            </View>
-          }
-          ItemSeparatorComponent={() => <View style={{ height: 14 }} />}
-          renderItem={({ item }) => (
-            <ContactCard
-              contact={item}
-              onActionPress={() => void handleContactAction(item)}
-              onDeclinePress={() => void handleDeclineContact(item)}
-            />
-          )}
-          ListEmptyComponent={
+            }
+            ItemSeparatorComponent={
+              gridColumns > 1 ? undefined : () => <View style={{ height: 14 }} />
+            }
+            renderItem={({ item }) => (
+              <ContactCard
+                contact={item}
+                gridMode={gridColumns > 1}
+                style={
+                  gridColumns > 1 ? { maxWidth: `${100 / gridColumns}%` } : undefined
+                }
+                onActionPress={() => void handleContactAction(item)}
+                onDeclinePress={() => void handleDeclineContact(item)}
+              />
+            )}
+            ListEmptyComponent={
             <View
               style={[
                 styles.emptyCard,
@@ -439,7 +585,8 @@ export default function DiscoverScreen() {
           />
         </View>
       </InkModal>
-    </SafeAreaView>
+      </SafeAreaView>
+    </CanvasBackground>
   );
 }
 
@@ -453,14 +600,43 @@ const styles = StyleSheet.create({
     maxWidth: 448,
     alignSelf: "center",
   },
+  desktopContainer: {
+    maxWidth: 1120,
+  },
   listContent: {
     paddingHorizontal: 18,
     paddingTop: 18,
     paddingBottom: 40,
   },
+  desktopListContent: {
+    paddingHorizontal: 36,
+    paddingTop: 32,
+    paddingBottom: 48,
+  },
+  gridRow: {
+    gap: 16,
+    marginBottom: 16,
+  },
   headingBlock: {
     gap: 8,
     marginBottom: 20,
+  },
+  desktopHeadingBlock: {
+    flexDirection: "row",
+    alignItems: "flex-end",
+    justifyContent: "space-between",
+    gap: 24,
+  },
+  headingLeft: {
+    alignItems: "flex-start",
+    gap: 10,
+  },
+  desktopSubtitle: {
+    fontFamily: FontFamilies.body,
+    fontSize: 15,
+    lineHeight: 22,
+    maxWidth: 360,
+    textAlign: "right",
   },
   title: {
     fontFamily: FontFamilies.display,
@@ -468,11 +644,20 @@ const styles = StyleSheet.create({
     lineHeight: 38,
     letterSpacing: -0.64,
   },
+  desktopTitle: {
+    fontSize: 40,
+    lineHeight: 46,
+  },
   searchRow: {
     flexDirection: "row",
     alignItems: "center",
     gap: 10,
-    marginBottom: 28,
+    marginBottom: 16,
+  },
+  desktopSearchBarWrap: {
+    padding: 8,
+    borderRadius: Radii.full,
+    marginBottom: 18,
   },
   searchPill: {
     flex: 1,
@@ -503,6 +688,32 @@ const styles = StyleSheet.create({
     borderRadius: Radii.xl,
     alignItems: "center",
     justifyContent: "center",
+  },
+  desktopQrBtn: {
+    width: "auto",
+    flexDirection: "row",
+    paddingHorizontal: 18,
+    borderRadius: Radii.full,
+    gap: 8,
+  },
+  desktopQrText: {
+    fontFamily: FontFamilies.heading,
+    fontSize: 13,
+  },
+  filterRow: {
+    flexDirection: "row",
+    flexWrap: "wrap",
+    gap: 8,
+    marginBottom: 22,
+  },
+  filterChip: {
+    paddingHorizontal: 14,
+    paddingVertical: 8,
+    borderRadius: Radii.full,
+  },
+  filterChipText: {
+    fontFamily: FontFamilies.heading,
+    fontSize: 12,
   },
   sectionHeader: {
     flexDirection: "row",

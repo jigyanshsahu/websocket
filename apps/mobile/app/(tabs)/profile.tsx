@@ -13,16 +13,20 @@ import { MaterialIcons } from "@expo/vector-icons";
 import { useFocusEffect, useRouter } from "expo-router";
 import { SafeAreaView } from "react-native-safe-area-context";
 import { Avatar } from "../../components/Avatar";
+import { CanvasBackground } from "../../components/CanvasBackground";
 import { InkBadge } from "../../components/InkBadge";
 import { InkButton } from "../../components/InkButton";
+import { OfflineStatusBanner } from "../../components/OfflineStatusBanner";
 import { ProfileQrMatrix } from "../../components/ProfileQrMatrix";
 import { TopAppBar } from "../../components/TopAppBar";
 import { FontFamilies, inkShadow, Radii, webNoOutline } from "../../constants/theme";
+import { useResponsiveLayout } from "../../hooks/useResponsiveLayout";
 import { useAppStore, useThemeColors } from "../../store/useAppStore";
 
 export default function ProfileScreen() {
   const router = useRouter();
   const colors = useThemeColors();
+  const { isDesktop } = useResponsiveLayout();
 
   const profile = useAppStore((s) => s.profile);
   const settings = useAppStore((s) => s.settings);
@@ -124,188 +128,306 @@ export default function ProfileScreen() {
   ];
 
   return (
-    <SafeAreaView
-      edges={["top"]}
-      style={[styles.safe, { backgroundColor: colors.surface }]}
-    >
-      <TopAppBar
-        title="Profile"
-        accentPeriod
-        onMenuPress={() => router.push("/settings")}
-        onSearchPress={() => router.push("/(tabs)")}
-      />
+    <CanvasBackground tone="surface">
+      <SafeAreaView edges={["top"]} style={styles.safe}>
+        {!isDesktop ? (
+          <TopAppBar
+            title="Profile"
+            accentPeriod
+            onMenuPress={() => router.push("/settings")}
+            onSearchPress={() => router.push("/(tabs)")}
+          />
+        ) : null}
 
-      <ScrollView
-        contentContainerStyle={styles.scroll}
-        showsVerticalScrollIndicator={false}
-      >
-        {/* Editorial Profile Identity */}
-        <View style={styles.identitySection}>
-          <View style={styles.avatarRow}>
-            <Pressable
-              accessibilityRole="button"
-              accessibilityLabel="Change profile picture in settings"
-              onPress={() => router.push("/settings")}
-              style={({ pressed }) => [
-                styles.avatarPressable,
-                pressed && { opacity: 0.88 },
-              ]}
-            >
-              <Avatar
-                uri={profile.avatar}
-                name={profile.name}
-                size={112}
-                bgTone={colors.primaryFixed}
-              />
+        <ScrollView
+          contentContainerStyle={[
+            styles.scroll,
+            isDesktop && styles.desktopScroll,
+          ]}
+          showsVerticalScrollIndicator={false}
+        >
+          <OfflineStatusBanner />
+
+          {isDesktop ? (
+            <View style={styles.desktopHeader}>
+              <Text style={[styles.desktopHeading, { color: colors.onSurface }]}>
+                Profile.
+              </Text>
               <View
                 style={[
-                  styles.avatarEditBadge,
-                  {
-                    backgroundColor: colors.surfaceContainerLowest,
-                    borderColor: colors.ink,
-                  },
+                  styles.activeNowPill,
+                  { backgroundColor: colors.secondaryFixed },
                 ]}
               >
-                <MaterialIcons
-                  name="photo-camera"
-                  size={16}
-                  color={colors.primary}
+                <View
+                  style={[
+                    styles.activeDot,
+                    { backgroundColor: colors.secondaryContainer },
+                  ]}
                 />
+                <Text
+                  style={[
+                    styles.activeNowText,
+                    { color: colors.onSecondaryFixedVariant },
+                  ]}
+                >
+                  Active Now
+                </Text>
               </View>
-            </Pressable>
+            </View>
+          ) : null}
 
-            <Pressable
-              accessibilityRole="button"
-              onPress={openEditor}
-              style={({ pressed }) => [
-                styles.editBtn,
-                { backgroundColor: colors.primaryContainer },
-                pressed && { transform: [{ scale: 0.96 }] },
-              ]}
-            >
-              <Text style={[styles.editBtnText, { color: colors.onPrimary }]}>
-                Edit Profile
-              </Text>
-            </Pressable>
-          </View>
-
-          <View style={styles.bioBlock}>
-            <Text style={[styles.name, { color: colors.onSurface }]}>
-              {profile.name}
-            </Text>
-            <Text style={[styles.handle, { color: colors.secondary }]}>
-              @{profile.username}
-            </Text>
-            <Text style={[styles.bio, { color: colors.onSurfaceVariant }]}>
-              {profile.bio}
-            </Text>
-          </View>
-        </View>
-
-        {/* Share Profile QR Card */}
-        <View
-          style={[
-            styles.shareCard,
-            { backgroundColor: colors.surfaceContainerLow },
-          ]}
-        >
-          <View style={styles.shareLeft}>
-            <InkBadge label="SHARE PROFILE" tone="secondaryFixed" />
-            <Text style={[styles.shareTitle, { color: colors.onSurface }]}>
-              Direct Invitation
-            </Text>
-            <Text style={[styles.shareSub, { color: colors.onSurfaceVariant }]}>
-              Share your handle to start a private thread.
-            </Text>
-
-            <Pressable
-              accessibilityRole="button"
-              onPress={handleCopy}
-              style={({ pressed }) => [
-                styles.copyBtn,
-                pressed && { opacity: 0.75 },
-              ]}
-            >
-              <MaterialIcons
-                name="content-copy"
-                size={16}
-                color={colors.primary}
-              />
-              <Text style={[styles.copyLabel, { color: colors.primary }]}>
-                {copied ? "Copied to clipboard" : `Copy @${profile.username}`}
-              </Text>
-            </Pressable>
-          </View>
-
-          <ProfileQrMatrix />
-        </View>
-
-        {/* Privacy & Security Section */}
-        <View style={styles.privacySection}>
-          <Text style={[styles.sectionKicker, { color: colors.primary }]}>
-            PRIVACY & SECURITY
-          </Text>
-
+          {/* Editorial Profile Identity */}
           <View
             style={[
-              styles.privacyCard,
-              { backgroundColor: colors.surfaceContainerLow },
+              styles.identitySection,
+              isDesktop && [
+                styles.desktopHeroCard,
+                { backgroundColor: colors.surfaceContainerLowest },
+              ],
             ]}
           >
-            {securityItems.map((item, idx) => (
+            <View
+              style={[
+                styles.avatarRow,
+                isDesktop && styles.desktopAvatarRow,
+              ]}
+            >
               <Pressable
-                key={item.key}
                 accessibilityRole="button"
+                accessibilityLabel="Change profile picture in settings"
                 onPress={() => router.push("/settings")}
                 style={({ pressed }) => [
-                  styles.privacyRow,
-                  idx < securityItems.length - 1 && {
-                    borderBottomWidth: StyleSheet.hairlineWidth,
-                    borderBottomColor: colors.outlineVariant + "60",
-                  },
-                  pressed && { backgroundColor: colors.primaryFixed + "40" },
+                  styles.avatarPressable,
+                  pressed && { opacity: 0.88 },
                 ]}
               >
-                <View style={styles.privacyLeft}>
-                  <View
-                    style={[
-                      styles.privacyIcon,
-                      { backgroundColor: item.badgeBg },
-                    ]}
-                  >
-                    <MaterialIcons
-                      name={item.icon}
-                      size={18}
-                      color={item.badgeFg}
-                    />
-                  </View>
-                  <View>
-                    <Text
-                      style={[styles.privacyTitle, { color: colors.onSurface }]}
-                    >
-                      {item.title}
+                <Avatar
+                  uri={profile.avatar}
+                  name={profile.name}
+                  size={isDesktop ? 96 : 112}
+                  bgTone={colors.primaryFixed}
+                />
+                <View
+                  style={[
+                    styles.avatarEditBadge,
+                    {
+                      backgroundColor: colors.surfaceContainerLowest,
+                      borderColor: colors.ink,
+                    },
+                  ]}
+                >
+                  <MaterialIcons
+                    name="photo-camera"
+                    size={16}
+                    color={colors.primary}
+                  />
+                </View>
+              </Pressable>
+
+              {isDesktop ? (
+                <View style={styles.desktopIdentityMeta}>
+                  <View style={styles.desktopNameRow}>
+                    <Text style={[styles.name, { color: colors.onSurface }]}>
+                      {profile.name}
                     </Text>
-                    <Text
-                      style={[
-                        styles.privacySub,
-                        { color: colors.onSurfaceVariant },
+                    <InkBadge label="Verified" tone="primaryFixed" />
+                  </View>
+                  <View style={styles.desktopHandleRow}>
+                    <Text style={[styles.handle, { color: colors.secondary }]}>
+                      @{profile.username}
+                    </Text>
+                    <Pressable
+                      accessibilityRole="button"
+                      onPress={handleCopy}
+                      style={({ pressed }) => [
+                        styles.inlineCopyPill,
+                        { backgroundColor: colors.surfaceContainerLow },
+                        pressed && { opacity: 0.8 },
                       ]}
                     >
-                      {item.subtitle}
-                    </Text>
+                      <MaterialIcons
+                        name="content-copy"
+                        size={14}
+                        color={colors.primary}
+                      />
+                      <Text
+                        style={[
+                          styles.inlineCopyText,
+                          { color: colors.primary },
+                        ]}
+                      >
+                        {copied ? "Copied!" : `Copy @${profile.username}`}
+                      </Text>
+                    </Pressable>
                   </View>
+                  <Text
+                    style={[
+                      styles.bio,
+                      styles.desktopBio,
+                      { color: colors.onSurfaceVariant },
+                    ]}
+                  >
+                    {profile.bio}
+                  </Text>
                 </View>
+              ) : null}
 
-                <MaterialIcons
-                  name="chevron-right"
-                  size={20}
-                  color={colors.onSurface}
-                />
+              <Pressable
+                accessibilityRole="button"
+                onPress={openEditor}
+                style={({ pressed }) => [
+                  styles.editBtn,
+                  { backgroundColor: colors.primaryContainer },
+                  pressed && { transform: [{ scale: 0.96 }] },
+                ]}
+              >
+                <Text style={[styles.editBtnText, { color: colors.onPrimary }]}>
+                  Edit Profile
+                </Text>
               </Pressable>
-            ))}
+            </View>
+
+            {!isDesktop ? (
+              <View style={styles.bioBlock}>
+                <Text style={[styles.name, { color: colors.onSurface }]}>
+                  {profile.name}
+                </Text>
+                <Text style={[styles.handle, { color: colors.secondary }]}>
+                  @{profile.username}
+                </Text>
+                <Text style={[styles.bio, { color: colors.onSurfaceVariant }]}>
+                  {profile.bio}
+                </Text>
+              </View>
+            ) : null}
           </View>
-        </View>
-      </ScrollView>
+
+          <View style={isDesktop ? styles.desktopColumns : styles.mobileStack}>
+            {/* Share Profile QR Card */}
+            <View
+              style={[
+                styles.shareCard,
+                isDesktop && styles.desktopColCard,
+                {
+                  backgroundColor: isDesktop
+                    ? colors.surfaceContainerLowest
+                    : colors.surfaceContainerLow,
+                },
+              ]}
+            >
+              <View style={styles.shareLeft}>
+                <InkBadge label="SHARE PROFILE" tone="secondaryFixed" />
+                <Text style={[styles.shareTitle, { color: colors.onSurface }]}>
+                  Direct Invitation
+                </Text>
+                <Text
+                  style={[styles.shareSub, { color: colors.onSurfaceVariant }]}
+                >
+                  Share your handle to start a private thread.
+                </Text>
+
+                <Pressable
+                  accessibilityRole="button"
+                  onPress={handleCopy}
+                  style={({ pressed }) => [
+                    styles.copyBtn,
+                    pressed && { opacity: 0.75 },
+                  ]}
+                >
+                  <MaterialIcons
+                    name="content-copy"
+                    size={16}
+                    color={colors.primary}
+                  />
+                  <Text style={[styles.copyLabel, { color: colors.primary }]}>
+                    {copied ? "Copied to clipboard" : `Copy @${profile.username}`}
+                  </Text>
+                </Pressable>
+              </View>
+
+              <ProfileQrMatrix />
+            </View>
+
+            {/* Privacy & Security Section */}
+            <View
+              style={[
+                styles.privacySection,
+                isDesktop && styles.desktopColCard,
+              ]}
+            >
+              <Text style={[styles.sectionKicker, { color: colors.primary }]}>
+                PRIVACY & SECURITY
+              </Text>
+
+              <View
+                style={[
+                  styles.privacyCard,
+                  {
+                    backgroundColor: isDesktop
+                      ? colors.surfaceContainerLowest
+                      : colors.surfaceContainerLow,
+                  },
+                ]}
+              >
+                {securityItems.map((item, idx) => (
+                  <Pressable
+                    key={item.key}
+                    accessibilityRole="button"
+                    onPress={() => router.push("/settings")}
+                    style={({ pressed }) => [
+                      styles.privacyRow,
+                      idx < securityItems.length - 1 && {
+                        borderBottomWidth: StyleSheet.hairlineWidth,
+                        borderBottomColor: colors.outlineVariant + "60",
+                      },
+                      pressed && { backgroundColor: colors.primaryFixed + "40" },
+                    ]}
+                  >
+                    <View style={styles.privacyLeft}>
+                      <View
+                        style={[
+                          styles.privacyIcon,
+                          { backgroundColor: item.badgeBg },
+                        ]}
+                      >
+                        <MaterialIcons
+                          name={item.icon}
+                          size={18}
+                          color={item.badgeFg}
+                        />
+                      </View>
+                      <View>
+                        <Text
+                          style={[
+                            styles.privacyTitle,
+                            { color: colors.onSurface },
+                          ]}
+                        >
+                          {item.title}
+                        </Text>
+                        <Text
+                          style={[
+                            styles.privacySub,
+                            { color: colors.onSurfaceVariant },
+                          ]}
+                        >
+                          {item.subtitle}
+                        </Text>
+                      </View>
+                    </View>
+
+                    <MaterialIcons
+                      name="chevron-right"
+                      size={20}
+                      color={colors.onSurface}
+                    />
+                  </Pressable>
+                ))}
+              </View>
+            </View>
+          </View>
+        </ScrollView>
 
       {/* Edit Profile Modal */}
       <Modal
@@ -410,7 +532,8 @@ export default function ProfileScreen() {
           </View>
         </View>
       </Modal>
-    </SafeAreaView>
+      </SafeAreaView>
+    </CanvasBackground>
   );
 }
 
@@ -427,13 +550,99 @@ const styles = StyleSheet.create({
     paddingBottom: 40,
     gap: 28,
   },
+  desktopScroll: {
+    maxWidth: 980,
+    paddingHorizontal: 36,
+    paddingTop: 32,
+    paddingBottom: 56,
+    gap: 24,
+  },
+  desktopHeader: {
+    flexDirection: "row",
+    alignItems: "center",
+    justifyContent: "space-between",
+  },
+  desktopHeading: {
+    fontFamily: FontFamilies.display,
+    fontSize: 38,
+    lineHeight: 44,
+    letterSpacing: -0.7,
+  },
+  activeNowPill: {
+    flexDirection: "row",
+    alignItems: "center",
+    gap: 8,
+    paddingHorizontal: 14,
+    paddingVertical: 8,
+    borderRadius: Radii.full,
+  },
+  activeDot: {
+    width: 8,
+    height: 8,
+    borderRadius: 4,
+  },
+  activeNowText: {
+    fontFamily: FontFamilies.heading,
+    fontSize: 12,
+  },
   identitySection: {
     gap: 18,
+  },
+  desktopHeroCard: {
+    borderRadius: Radii.xxl,
+    padding: 28,
   },
   avatarRow: {
     flexDirection: "row",
     alignItems: "center",
     justifyContent: "space-between",
+  },
+  desktopAvatarRow: {
+    gap: 24,
+    alignItems: "center",
+  },
+  desktopIdentityMeta: {
+    flex: 1,
+    minWidth: 0,
+    gap: 6,
+  },
+  desktopNameRow: {
+    flexDirection: "row",
+    alignItems: "center",
+    flexWrap: "wrap",
+    gap: 10,
+  },
+  desktopHandleRow: {
+    flexDirection: "row",
+    alignItems: "center",
+    flexWrap: "wrap",
+    gap: 10,
+  },
+  inlineCopyPill: {
+    flexDirection: "row",
+    alignItems: "center",
+    gap: 6,
+    paddingHorizontal: 10,
+    paddingVertical: 4,
+    borderRadius: Radii.full,
+  },
+  inlineCopyText: {
+    fontFamily: FontFamilies.heading,
+    fontSize: 11,
+  },
+  desktopBio: {
+    maxWidth: 520,
+  },
+  mobileStack: {
+    gap: 28,
+  },
+  desktopColumns: {
+    flexDirection: "row",
+    alignItems: "flex-start",
+    gap: 24,
+  },
+  desktopColCard: {
+    flex: 1,
   },
   avatarPressable: {
     position: "relative",

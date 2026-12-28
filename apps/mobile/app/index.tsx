@@ -17,11 +17,13 @@ import { MaterialIcons } from "@expo/vector-icons";
 import { Redirect, useRouter } from "expo-router";
 import { SafeAreaView } from "react-native-safe-area-context";
 import { Avatar } from "../components/Avatar";
+import { CanvasBackground } from "../components/CanvasBackground";
 import { InkBadge } from "../components/InkBadge";
 import { InkButton } from "../components/InkButton";
 import { KryptLogo } from "../components/KryptLogo";
 import { ONBOARDING_AVATARS } from "../constants/mockData";
 import { FontFamilies, inkShadow, Radii } from "../constants/theme";
+import { useResponsiveLayout } from "../hooks/useResponsiveLayout";
 import { useAppStore, useThemeColors } from "../store/useAppStore";
 
 const USE_NATIVE_DRIVER = Platform.OS !== "web";
@@ -53,7 +55,7 @@ const SLIDES = [
 export default function OnboardingLandingScreen() {
   const router = useRouter();
   const colors = useThemeColors();
-  const { width } = useWindowDimensions();
+  const { width, isDesktop } = useResponsiveLayout();
   const slideWidth = Math.min(width, 448);
 
   const activeSlide = useAppStore((s) => s.onboardingSlide);
@@ -171,6 +173,437 @@ export default function OnboardingLandingScreen() {
 
   if (isAuthenticated) {
     return <Redirect href="/(tabs)" />;
+  }
+
+  if (isDesktop) {
+    return (
+      <CanvasBackground tone="surface">
+        <SafeAreaView style={styles.safe}>
+          <ScrollView
+            contentContainerStyle={styles.desktopScroll}
+            showsVerticalScrollIndicator={false}
+          >
+            <View style={styles.desktopInner}>
+              {/* Top Header */}
+              <View style={styles.desktopHeader}>
+                <View style={styles.brandRow}>
+                  <KryptLogo size={38} inked />
+                  <Text style={[styles.brandName, { color: colors.primary }]}>
+                    KRYPT
+                  </Text>
+                </View>
+
+                <View style={styles.desktopNavActions}>
+                  <InkButton
+                    label="Log In"
+                    variant="surface"
+                    size="md"
+                    inked
+                    onPress={() => router.push("/(auth)/login")}
+                  />
+                  <InkButton
+                    label="Sign Up"
+                    variant="primary"
+                    size="md"
+                    inked
+                    onPress={() => router.push("/(auth)/register-step-1")}
+                  />
+                </View>
+              </View>
+
+              {/* 2-Column Hero */}
+              <View style={styles.desktopHeroGrid}>
+                <View style={styles.desktopHeroLeft}>
+                  <InkBadge
+                    label="Now with live crew reactions"
+                    tone="secondaryFixed"
+                    uppercase={false}
+                  />
+                  <Text
+                    style={[
+                      styles.desktopHeroHeadline,
+                      { color: colors.onSurface },
+                    ]}
+                  >
+                    Messaging,{"\n"}but make it{" "}
+                    <Text style={{ color: colors.primaryContainer }}>fun.</Text>
+                  </Text>
+                  <Text
+                    style={[
+                      styles.desktopHeroSub,
+                      { color: colors.onSurfaceVariant },
+                    ]}
+                  >
+                    Ditch sterile chat rooms. KRYPT brings your crew together
+                    with expressive stickers, instant emoji reactions, and
+                    end-to-end encrypted threads that feel like hanging out in
+                    person.
+                  </Text>
+
+                  <View style={styles.desktopHeroCtas}>
+                    <InkButton
+                      label="Get Started"
+                      inked
+                      onPress={() => router.push("/(auth)/register-step-1")}
+                      rightIcon={
+                        <MaterialIcons
+                          name="arrow-forward"
+                          size={18}
+                          color={colors.onPrimary}
+                        />
+                      }
+                    />
+                    <InkButton
+                      label="Log In"
+                      variant="surface"
+                      inked
+                      onPress={() => router.push("/(auth)/login")}
+                    />
+                  </View>
+
+                  <View style={styles.socialProofRow}>
+                    <View style={styles.avatarCluster}>
+                      <Avatar
+                        uri={ONBOARDING_AVATARS.womanGlasses}
+                        name="Maya"
+                        size={32}
+                        bgTone={colors.primaryFixed}
+                      />
+                      <Avatar
+                        uri={ONBOARDING_AVATARS.manBeanie}
+                        name="Leo"
+                        size={32}
+                        bgTone={colors.secondaryFixed}
+                        style={{ marginLeft: -8 }}
+                      />
+                      <Avatar
+                        uri=""
+                        name="Sora"
+                        size={32}
+                        bgTone={colors.tertiaryFixed}
+                        style={{ marginLeft: -8 }}
+                      />
+                    </View>
+                    <Text
+                      style={[
+                        styles.socialProofText,
+                        { color: colors.onSurfaceVariant },
+                      ]}
+                    >
+                      <Text
+                        style={{
+                          fontFamily: FontFamilies.bodyBold,
+                          color: colors.onSurface,
+                        }}
+                      >
+                        12,000+
+                      </Text>{" "}
+                      friend crews already chatting
+                    </Text>
+                  </View>
+                </View>
+
+                {/* Right Interactive Comic Preview Window */}
+                <View
+                  style={[
+                    styles.previewWindow,
+                    { backgroundColor: colors.surfaceContainerLowest },
+                    inkShadow("md", colors.ink),
+                  ]}
+                >
+                  <View
+                    style={[
+                      styles.previewHeaderCard,
+                      { backgroundColor: colors.surface },
+                      inkShadow("sm", colors.ink),
+                    ]}
+                  >
+                    <View style={styles.previewHeaderLeft}>
+                      <View
+                        style={[
+                          styles.previewGroupIcon,
+                          { backgroundColor: colors.primaryFixed },
+                        ]}
+                      >
+                        <MaterialIcons
+                          name="auto-awesome"
+                          size={20}
+                          color={colors.primary}
+                        />
+                      </View>
+                      <View>
+                        <Text
+                          style={[
+                            styles.previewTitle,
+                            { color: colors.onSurface },
+                          ]}
+                        >
+                          Weekend Crew
+                        </Text>
+                        <Text
+                          style={[
+                            styles.previewMeta,
+                            { color: colors.secondary },
+                          ]}
+                        >
+                          ● 4 online now
+                        </Text>
+                      </View>
+                    </View>
+                    <View style={styles.previewHeaderIcons}>
+                      <MaterialIcons
+                        name="call"
+                        size={18}
+                        color={colors.onSurfaceVariant}
+                      />
+                      <MaterialIcons
+                        name="videocam"
+                        size={18}
+                        color={colors.onSurfaceVariant}
+                      />
+                    </View>
+                  </View>
+
+                  <View style={styles.previewThread}>
+                    <Text
+                      style={[
+                        styles.previewSender,
+                        { color: colors.onSurfaceVariant },
+                      ]}
+                    >
+                      Maya • 4:18 PM
+                    </Text>
+                    <View
+                      style={[
+                        styles.previewBubbleIn,
+                        { backgroundColor: colors.surface },
+                        inkShadow("sm", colors.ink),
+                      ]}
+                    >
+                      <Text
+                        style={[
+                          styles.previewBubbleText,
+                          { color: colors.onSurface },
+                        ]}
+                      >
+                        Who’s down for rooftop tacos + arcade night? 🌮🕹️
+                      </Text>
+                    </View>
+                    <View style={styles.previewReactions}>
+                      <View
+                        style={[
+                          styles.previewReactionPill,
+                          { backgroundColor: colors.secondaryFixed },
+                        ]}
+                      >
+                        <Text style={styles.previewReactionText}>🔥 3</Text>
+                      </View>
+                      <View
+                        style={[
+                          styles.previewReactionPill,
+                          { backgroundColor: colors.primaryFixed },
+                        ]}
+                      >
+                        <Text style={styles.previewReactionText}>🙌 2</Text>
+                      </View>
+                    </View>
+
+                    <View
+                      style={[
+                        styles.previewBubbleOut,
+                        { backgroundColor: colors.primaryContainer },
+                        inkShadow("sm", colors.ink),
+                      ]}
+                    >
+                      <Text
+                        style={[
+                          styles.previewBubbleText,
+                          { color: colors.onPrimary },
+                        ]}
+                      >
+                        Say less!! Bringing my camera too 📸✨
+                      </Text>
+                    </View>
+
+                    <View
+                      style={[
+                        styles.previewBubbleIn,
+                        { backgroundColor: colors.secondaryFixed },
+                        inkShadow("sm", colors.ink),
+                      ]}
+                    >
+                      <Text
+                        style={[
+                          styles.previewBubbleText,
+                          { color: colors.onSecondaryFixed },
+                        ]}
+                      >
+                        🪩 OMW in 10 mins!
+                      </Text>
+                    </View>
+                  </View>
+
+                  <View
+                    style={[
+                      styles.previewComposer,
+                      { backgroundColor: colors.surfaceContainerLow },
+                      inkShadow("sm", colors.ink),
+                    ]}
+                  >
+                    <Text
+                      style={[
+                        styles.previewComposerPlaceholder,
+                        { color: colors.outline },
+                      ]}
+                    >
+                      Drop a message or sticker...
+                    </Text>
+                    <View
+                      style={[
+                        styles.previewSendPill,
+                        { backgroundColor: colors.primaryContainer },
+                      ]}
+                    >
+                      <Text
+                        style={[
+                          styles.previewSendText,
+                          { color: colors.onPrimary },
+                        ]}
+                      >
+                        Send
+                      </Text>
+                    </View>
+                  </View>
+                </View>
+              </View>
+
+              {/* 3 Feature Cards */}
+              <View style={styles.featureGrid}>
+                <View
+                  style={[
+                    styles.featureCard,
+                    { backgroundColor: colors.secondaryFixed },
+                    inkShadow("md", colors.ink),
+                  ]}
+                >
+                  <View
+                    style={[
+                      styles.featureIcon,
+                      { backgroundColor: colors.secondaryContainer },
+                    ]}
+                  >
+                    <MaterialIcons
+                      name="mood"
+                      size={22}
+                      color={colors.onSecondaryContainer}
+                    />
+                  </View>
+                  <Text
+                    style={[styles.featureTitle, { color: colors.onSurface }]}
+                  >
+                    Stickers & Reactions
+                  </Text>
+                  <Text
+                    style={[
+                      styles.featureDesc,
+                      { color: colors.onSurfaceVariant },
+                    ]}
+                  >
+                    React to any message in a tap with expressive emoji bursts
+                    and playful quick replies.
+                  </Text>
+                </View>
+
+                <View
+                  style={[
+                    styles.featureCard,
+                    { backgroundColor: colors.primaryFixed },
+                    inkShadow("md", colors.ink),
+                  ]}
+                >
+                  <View
+                    style={[
+                      styles.featureIcon,
+                      { backgroundColor: colors.primaryContainer },
+                    ]}
+                  >
+                    <MaterialIcons
+                      name="groups"
+                      size={22}
+                      color={colors.onPrimary}
+                    />
+                  </View>
+                  <Text
+                    style={[styles.featureTitle, { color: colors.onSurface }]}
+                  >
+                    Friends & Live Calls
+                  </Text>
+                  <Text
+                    style={[
+                      styles.featureDesc,
+                      { color: colors.onSurfaceVariant },
+                    ]}
+                  >
+                    Discover friends by @username, jump into P2P voice or video
+                    calls, and share files cleanly.
+                  </Text>
+                </View>
+
+                <View
+                  style={[
+                    styles.featureCard,
+                    { backgroundColor: colors.tertiaryFixed },
+                    inkShadow("md", colors.ink),
+                  ]}
+                >
+                  <View
+                    style={[
+                      styles.featureIcon,
+                      { backgroundColor: colors.tertiaryContainer },
+                    ]}
+                  >
+                    <MaterialIcons
+                      name="verified-user"
+                      size={22}
+                      color={colors.onTertiary}
+                    />
+                  </View>
+                  <Text
+                    style={[styles.featureTitle, { color: colors.onSurface }]}
+                  >
+                    End-to-End Privacy
+                  </Text>
+                  <Text
+                    style={[
+                      styles.featureDesc,
+                      { color: colors.onSurfaceVariant },
+                    ]}
+                  >
+                    Your late-night chats and shared media stay strictly between
+                    you and your friends with built-in E2EE.
+                  </Text>
+                </View>
+              </View>
+
+              {/* Footer */}
+              <View style={styles.desktopFooter}>
+                <Text style={[styles.footerBrand, { color: colors.primary }]}>
+                  KRYPT
+                </Text>
+                <Text
+                  style={[
+                    styles.footerLinks,
+                    { color: colors.onSurfaceVariant },
+                  ]}
+                >
+                  Encrypted Messaging · Offline Ready · Web & Mobile
+                </Text>
+              </View>
+            </View>
+          </ScrollView>
+        </SafeAreaView>
+      </CanvasBackground>
+    );
   }
 
   return (
@@ -955,5 +1388,217 @@ const styles = StyleSheet.create({
   loginHighlight: {
     fontFamily: FontFamilies.bodyBold,
     textDecorationLine: "underline",
+  },
+  desktopScroll: {
+    flexGrow: 1,
+    paddingHorizontal: 36,
+    paddingVertical: 28,
+  },
+  desktopInner: {
+    width: "100%",
+    maxWidth: 1180,
+    alignSelf: "center",
+    gap: 48,
+  },
+  desktopHeader: {
+    flexDirection: "row",
+    alignItems: "center",
+    justifyContent: "space-between",
+  },
+  desktopNavActions: {
+    flexDirection: "row",
+    alignItems: "center",
+    gap: 12,
+  },
+  desktopHeroGrid: {
+    flexDirection: "row",
+    alignItems: "center",
+    gap: 44,
+    flexWrap: "wrap",
+  },
+  desktopHeroLeft: {
+    flex: 1,
+    minWidth: 340,
+    alignItems: "flex-start",
+    gap: 18,
+  },
+  desktopHeroHeadline: {
+    fontFamily: FontFamilies.display,
+    fontSize: 54,
+    lineHeight: 60,
+    letterSpacing: -1.1,
+  },
+  desktopHeroSub: {
+    fontFamily: FontFamilies.body,
+    fontSize: 17,
+    lineHeight: 26,
+    maxWidth: 500,
+  },
+  desktopHeroCtas: {
+    flexDirection: "row",
+    alignItems: "center",
+    gap: 14,
+    marginTop: 4,
+  },
+  socialProofRow: {
+    flexDirection: "row",
+    alignItems: "center",
+    gap: 12,
+    marginTop: 8,
+  },
+  avatarCluster: {
+    flexDirection: "row",
+    alignItems: "center",
+  },
+  socialProofText: {
+    fontFamily: FontFamilies.body,
+    fontSize: 13,
+  },
+  previewWindow: {
+    flex: 1,
+    minWidth: 360,
+    maxWidth: 520,
+    borderRadius: 28,
+    padding: 22,
+    gap: 18,
+  },
+  previewHeaderCard: {
+    flexDirection: "row",
+    alignItems: "center",
+    justifyContent: "space-between",
+    paddingHorizontal: 16,
+    paddingVertical: 12,
+    borderRadius: Radii.xl,
+  },
+  previewHeaderLeft: {
+    flexDirection: "row",
+    alignItems: "center",
+    gap: 12,
+  },
+  previewGroupIcon: {
+    width: 38,
+    height: 38,
+    borderRadius: 19,
+    alignItems: "center",
+    justifyContent: "center",
+  },
+  previewTitle: {
+    fontFamily: FontFamilies.bodyBold,
+    fontSize: 15,
+  },
+  previewMeta: {
+    fontFamily: FontFamilies.bodySemi,
+    fontSize: 12,
+  },
+  previewHeaderIcons: {
+    flexDirection: "row",
+    alignItems: "center",
+    gap: 14,
+  },
+  previewThread: {
+    gap: 10,
+  },
+  previewSender: {
+    fontFamily: FontFamilies.bodySemi,
+    fontSize: 11,
+    marginLeft: 4,
+  },
+  previewBubbleIn: {
+    alignSelf: "flex-start",
+    paddingHorizontal: 16,
+    paddingVertical: 11,
+    borderRadius: Radii.xl,
+    maxWidth: "85%",
+  },
+  previewBubbleOut: {
+    alignSelf: "flex-end",
+    paddingHorizontal: 16,
+    paddingVertical: 11,
+    borderRadius: Radii.xl,
+    maxWidth: "85%",
+  },
+  previewBubbleText: {
+    fontFamily: FontFamilies.bodySemi,
+    fontSize: 14,
+    lineHeight: 20,
+  },
+  previewReactions: {
+    flexDirection: "row",
+    gap: 8,
+    marginLeft: 4,
+  },
+  previewReactionPill: {
+    paddingHorizontal: 10,
+    paddingVertical: 4,
+    borderRadius: Radii.full,
+  },
+  previewReactionText: {
+    fontFamily: FontFamilies.heading,
+    fontSize: 12,
+  },
+  previewComposer: {
+    flexDirection: "row",
+    alignItems: "center",
+    justifyContent: "space-between",
+    borderRadius: Radii.full,
+    paddingLeft: 18,
+    paddingRight: 8,
+    paddingVertical: 8,
+  },
+  previewComposerPlaceholder: {
+    fontFamily: FontFamilies.body,
+    fontSize: 13,
+  },
+  previewSendPill: {
+    paddingHorizontal: 16,
+    paddingVertical: 8,
+    borderRadius: Radii.full,
+  },
+  previewSendText: {
+    fontFamily: FontFamilies.heading,
+    fontSize: 12,
+  },
+  featureGrid: {
+    flexDirection: "row",
+    gap: 20,
+    flexWrap: "wrap",
+  },
+  featureCard: {
+    flex: 1,
+    minWidth: 260,
+    borderRadius: Radii.xxl,
+    padding: 24,
+    gap: 12,
+  },
+  featureIcon: {
+    width: 44,
+    height: 44,
+    borderRadius: Radii.xl,
+    alignItems: "center",
+    justifyContent: "center",
+  },
+  featureTitle: {
+    fontFamily: FontFamilies.display,
+    fontSize: 20,
+    lineHeight: 26,
+  },
+  featureDesc: {
+    fontFamily: FontFamilies.body,
+    fontSize: 14,
+    lineHeight: 21,
+  },
+  desktopFooter: {
+    flexDirection: "row",
+    alignItems: "center",
+    justifyContent: "space-between",
+    paddingTop: 8,
+  },
+  footerBrand: {
+    fontFamily: FontFamilies.display,
+    fontSize: 18,
+  },
+  footerLinks: {
+    fontFamily: FontFamilies.body,
+    fontSize: 13,
   },
 });

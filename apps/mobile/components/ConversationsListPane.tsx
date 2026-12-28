@@ -1,0 +1,658 @@
+import React, { ComponentRef, useImperativeHandle, useMemo, useRef, useState } from "react";
+import {
+  FlatList,
+  Pressable,
+  StyleSheet,
+  Text,
+  TextInput,
+  View,
+} from "react-native";
+import { MaterialIcons } from "@expo/vector-icons";
+import { useRouter } from "expo-router";
+import { FontFamilies, Radii, webNoOutline } from "../constants/theme";
+import { useDebounce } from "../hooks/useDebounce";
+import { useAppStore, useThemeColors } from "../store/useAppStore";
+import { Avatar } from "./Avatar";
+import { ConversationRow } from "./ConversationRow";
+import { InkButton } from "./InkButton";
+import { InkModal } from "./InkModal";
+import { OfflineStatusBanner } from "./OfflineStatusBanner";
+
+function buildDynamicKicker(): string {
+  const now = new Date();
+  const hour = now.getHours();
+  const greeting =
+    hour < 12 ? "GOOD MORNING" : hour < 18 ? "GOOD AFTERNOON" : "GOOD EVENING";
+  const dateLabel = now
+    .toLocaleDateString("en-US", { month: "short", day: "numeric" })
+    .toUpperCase();
+  return `${greeting} — ${dateLabel}`;
+}
+
+export interface ConversationsListPaneHandle {
+  focusSearch: () => void;
+}
+
+interface ConversationsListPaneProps {
+  desktopColumn?: boolean;
+  selectedChatId?: string | null;
+  onSelectChat: (chatId: string) => void;
+}
+
+export const ConversationsListPane = React.forwardRef<
+  ConversationsListPaneHandle,
+  ConversationsListPaneProps
+>(function ConversationsListPane(
+  { desktopColumn = false, selectedChatId = null, onSelectChat },
+  ref
+) {
+  const router = useRouter();
+  const colors = useThemeColors();
+  const conversations = useAppStore((s) => s.conversations);
+  const discoverContacts = useAppStore((s) => s.discoverContacts);
+  const isOnline = useAppStore((s) => s.isOnline);
+  const wsConnected = useAppStore((s) => s.wsConnected);
+  const ensureConversationForContact = useAppStore(
+    (s) => s.ensureConversationForContact
+  );
+  const markChatRead = useAppStore((s) => s.markChatRead);
+
+  const [query, setQuery] = useState("");
+  const [searchFocused, setSearchFocused] = useState(false);
+  const [composeOpen, setComposeOpen] = useState(false);
+  const [composeError, setComposeError] = useState<string | null>(null);
+  const debouncedQuery = useDebounce(query, 120);
+  const searchRef = useRef<ComponentRef<typeof TextInput>>(null);
+  const kickerLabel = useMemo(() => buildDynamicKicker(), []);
+
+  useImperativeHandle(ref, () => ({
+    focusSearch: () => searchRef.current?.focus(),
+  }));
+
+  const trimmed = debouncedQuery.trim().toLowerCase();
+  const isSearching = trimmed.length > 0;
+
+  const filtered = useMemo(() => {
+    if (!trimmed) return conversations;
+    return conversations.filter(
+      (c) =>
+        c.name.toLowerCase().includes(trimmed) ||
+        c.username.toLowerCase().includes(trimmed) ||
+        c.lastMessage.toLowerCase().includes(trimmed)
+    );
+  }, [conversations, trimmed]);
+
+  const handleOpenChat = (chatId: string) => {
+    markChatRead(chatId);
+    onSelectChat(chatId);
+  };
+
+  return (
+    <View
+      style={[
+        styles.container,
+        desktopColumn && [
+          styles.desktopColumn,
+          {
+            backgroundColor: colors.surface,
+            borderRightColor: colors.outlineVariant + "35",
+          },
+        ],
+      ]}
+    >
+      <OfflineStatusBanner />
+
+      {desktopColumn ? (
+        <View style={styles.desktopHeader}>
+          <View style={styles.desktopTitleRow}>
+            <Text style={[styles.desktopTitle, { color: colors.onSurface }]}>
+              Conversations.
+            </Text>
+            <Pressable
+              accessibilityRole="button"
+              accessibilityLabel="New message"
+              onPress={() => setComposeOpen(true)}
+              style={({ pressed }) => [
+                styles.desktopComposeBtn,
+                { backgroundColor: colors.primaryContainer },
+                pressed && { transform: [{ scale: 0.94 }] },
+              ]}
+            >
+              <MaterialIcons
+                name="edit"
+                size={18}
+                color={colors.onPrimary}
+              />
+            </Pressable>
+          </View>
+
+          <View
+            style={[
+              styles.searchPill,
+              styles.desktopSearchPill,
+              {
+                backgroundColor: colors.surfaceContainerLowest,
+                borderColor:
+                  searchFocused || isSearching
+                    ? colors.primary
+                    : colors.outlineVariant + "40",
+                borderWidth: searchFocused || isSearching ? 2 : 1,
+              },
+            ]}
+          >
+            <MaterialIcons
+              name="search"
+              size={20}
+              color={searchFocused || isSearching ? colors.primary : colors.onSurfaceVariant}
+            />
+            <TextInput
+              ref={searchRef}
+              value={query}
+              onChangeText={setQuery}
+              onFocus={() => setSearchFocused(true)}
+              onBlur={() => setSearchFocused(false)}
+              placeholder="Search friends or groups..."
+              placeholderTextColor={colors.outline}
+              style={[styles.searchInput, { color: colors.onSurface }]}
+            />
+            {query.length > 0 ? (
+              <Pressable
+                accessibilityLabel="Clear search"
+                onPress={() => setQuery("")}
+                style={[
+                  styles.clearBtn,
+                  { backgroundColor: colors.surfaceContainerHigh },
+                ]}
+              >
+                <MaterialIcons
+                  name="close"
+                  size={15}
+                  color={colors.onSurfaceVariant}
+                />
+              </Pressable>
+            ) : null}
+          </View>
+
+          {isSearching ? (
+            <Text
+              style={[
+                styles.resultsLabel,
+                styles.desktopResultsLabel,
+                { color: colors.onSurfaceVariant },
+              ]}
+            >
+              SEARCH RESULTS ({filtered.length})
+            </Text>
+          ) : null}
+        </View>
+      ) : null}
+
+      <FlatList
+        data={filtered}
+        keyExtractor={(item) => item.id}
+        contentContainerStyle={[
+          styles.listContent,
+          desktopColumn && styles.desktopListContent,
+        ]}
+        showsVerticalScrollIndicator={false}
+        keyboardShouldPersistTaps="handled"
+        ListHeaderComponent={
+          desktopColumn ? undefined : (
+            <View>
+              {/* Editorial Greeting & Heading */}
+              <View style={styles.heroHeading}>
+                <View style={styles.kickerRow}>
+                  <Text style={[styles.kicker, { color: colors.secondary }]}>
+                    {kickerLabel}
+                  </Text>
+                  {!isOnline ? (
+                    <Text
+                      style={[
+                        styles.syncLabel,
+                        { color: colors.tertiary },
+                      ]}
+                    >
+                      Offline
+                    </Text>
+                  ) : !wsConnected ? (
+                    <Text
+                      style={[
+                        styles.syncLabel,
+                        { color: colors.onSurfaceVariant },
+                      ]}
+                    >
+                      Reconnecting…
+                    </Text>
+                  ) : null}
+                </View>
+                <Text style={[styles.pageTitle, { color: colors.onSurface }]}>
+                  Conversations.
+                </Text>
+              </View>
+
+              {/* Search Field */}
+              <View
+                style={[
+                  styles.searchPill,
+                  {
+                    backgroundColor: colors.surfaceContainerLowest,
+                    borderColor:
+                      searchFocused || isSearching
+                        ? colors.primary
+                        : "transparent",
+                    borderWidth: searchFocused || isSearching ? 2 : 0,
+                  },
+                ]}
+              >
+                <MaterialIcons
+                  name="search"
+                  size={20}
+                  color={colors.primary}
+                />
+                <TextInput
+                  ref={searchRef}
+                  value={query}
+                  onChangeText={setQuery}
+                  onFocus={() => setSearchFocused(true)}
+                  onBlur={() => setSearchFocused(false)}
+                  placeholder="Search @username or messages..."
+                  placeholderTextColor={colors.outline}
+                  style={[styles.searchInput, { color: colors.onSurface }]}
+                />
+                {query.length > 0 ? (
+                  <Pressable
+                    accessibilityLabel="Clear search"
+                    onPress={() => setQuery("")}
+                    style={[
+                      styles.clearBtn,
+                      { backgroundColor: colors.surfaceContainerHigh },
+                    ]}
+                  >
+                    <MaterialIcons
+                      name="close"
+                      size={16}
+                      color={colors.onSurfaceVariant}
+                    />
+                  </Pressable>
+                ) : null}
+              </View>
+
+              {isSearching ? (
+                <Text
+                  style={[
+                    styles.resultsLabel,
+                    { color: colors.onSurfaceVariant },
+                  ]}
+                >
+                  SEARCH RESULTS ({filtered.length})
+                </Text>
+              ) : null}
+            </View>
+          )
+        }
+        ItemSeparatorComponent={() => (
+          <View style={{ height: desktopColumn ? 8 : 12 }} />
+        )}
+        renderItem={({ item, index }) => (
+          <ConversationRow
+            conversation={item}
+            highlighted={
+              selectedChatId === item.id ||
+              (!selectedChatId && !isSearching && index === 0 && item.unread)
+            }
+            onPress={() => handleOpenChat(item.id)}
+          />
+        )}
+        ListEmptyComponent={
+          <View
+            style={[
+              styles.emptyCard,
+              {
+                backgroundColor: desktopColumn
+                  ? "transparent"
+                  : colors.surfaceContainerLow,
+              },
+            ]}
+          >
+            <View
+              style={[
+                styles.emptyIconCircle,
+                { backgroundColor: colors.primaryFixed },
+              ]}
+            >
+              <MaterialIcons
+                name={isSearching ? "search-off" : "chat-bubble-outline"}
+                size={26}
+                color={colors.primary}
+              />
+            </View>
+            <Text style={[styles.emptyTitle, { color: colors.onSurface }]}>
+              {isSearching ? "No conversations found" : "No conversations yet"}
+            </Text>
+            <Text
+              style={[styles.emptySub, { color: colors.onSurfaceVariant }]}
+            >
+              {isSearching
+                ? "Try searching for a different name or username."
+                : "Start a chat or visit Discover to connect with friends."}
+            </Text>
+            {isSearching ? (
+              <Pressable
+                accessibilityRole="button"
+                onPress={() => setQuery("")}
+                style={({ pressed }) => [
+                  styles.clearSearchBtn,
+                  { backgroundColor: colors.primaryFixed },
+                  pressed && { opacity: 0.85 },
+                ]}
+              >
+                <Text
+                  style={[styles.clearSearchBtnText, { color: colors.primary }]}
+                >
+                  Clear Search
+                </Text>
+              </Pressable>
+            ) : null}
+          </View>
+        }
+      />
+
+      {!desktopColumn ? (
+        <Pressable
+          accessibilityRole="button"
+          accessibilityLabel="New conversation"
+          onPress={() => setComposeOpen(true)}
+          style={({ pressed }) => [
+            styles.fab,
+            { backgroundColor: colors.secondaryContainer },
+            pressed && { transform: [{ scale: 0.94 }] },
+          ]}
+        >
+          <MaterialIcons
+            name="edit"
+            size={24}
+            color={colors.onSecondaryContainer}
+          />
+        </Pressable>
+      ) : null}
+
+      <InkModal
+        visible={composeOpen}
+        title="New Conversation"
+        badge="1-TO-1 CHAT"
+        onClose={() => {
+          setComposeError(null);
+          setComposeOpen(false);
+        }}
+      >
+        {composeError ? (
+          <Text style={[styles.composeError, { color: colors.error }]}>
+            {composeError}
+          </Text>
+        ) : null}
+        <View style={styles.composeList}>
+          {discoverContacts.filter((c) => c.added).length === 0 ? (
+            <Text
+              style={[
+                styles.emptySub,
+                {
+                  color: colors.onSurfaceVariant,
+                  textAlign: "center",
+                  paddingVertical: 8,
+                },
+              ]}
+            >
+              No connected contacts yet. Send or accept a connection request in
+              Discover.
+            </Text>
+          ) : (
+            discoverContacts
+              .filter((c) => c.added)
+              .map((contact) => (
+                <Pressable
+                  key={contact.id}
+                  onPress={async () => {
+                    setComposeError(null);
+                    try {
+                      const chatId = await ensureConversationForContact(contact);
+                      setComposeOpen(false);
+                      onSelectChat(chatId);
+                    } catch (err) {
+                      setComposeError(
+                        err instanceof Error
+                          ? err.message
+                          : "Could not start conversation"
+                      );
+                    }
+                  }}
+                  style={({ pressed }) => [
+                    styles.composeItem,
+                    { backgroundColor: colors.surfaceContainerLow },
+                    pressed && { opacity: 0.85 },
+                  ]}
+                >
+                  <Avatar uri={contact.avatar} name={contact.name} size={40} />
+                  <View style={{ flex: 1, minWidth: 0 }}>
+                    <Text
+                      style={[styles.composeName, { color: colors.onSurface }]}
+                      numberOfLines={1}
+                    >
+                      {contact.name}
+                    </Text>
+                    <Text
+                      style={[styles.composeHandle, { color: colors.secondary }]}
+                      numberOfLines={1}
+                    >
+                      {contact.username}
+                    </Text>
+                  </View>
+                  <MaterialIcons
+                    name="arrow-forward"
+                    size={18}
+                    color={colors.primary}
+                  />
+                </Pressable>
+              ))
+          )}
+        </View>
+
+        <InkButton
+          label="Browse Discover →"
+          variant="softPurple"
+          size="md"
+          onPress={() => {
+            setComposeOpen(false);
+            router.push("/(tabs)/discover");
+          }}
+          fullWidth
+        />
+      </InkModal>
+    </View>
+  );
+});
+
+const styles = StyleSheet.create({
+  container: {
+    flex: 1,
+    width: "100%",
+    maxWidth: 448,
+    alignSelf: "center",
+  },
+  desktopColumn: {
+    width: 360,
+    maxWidth: 360,
+    flexGrow: 0,
+    flexShrink: 0,
+    alignSelf: "stretch",
+    borderRightWidth: 1,
+  },
+  desktopHeader: {
+    paddingHorizontal: 20,
+    paddingTop: 22,
+    paddingBottom: 12,
+  },
+  desktopTitleRow: {
+    flexDirection: "row",
+    alignItems: "center",
+    justifyContent: "space-between",
+    marginBottom: 16,
+  },
+  desktopTitle: {
+    fontFamily: FontFamilies.display,
+    fontSize: 28,
+    lineHeight: 34,
+    letterSpacing: -0.5,
+  },
+  desktopComposeBtn: {
+    width: 40,
+    height: 40,
+    borderRadius: 20,
+    alignItems: "center",
+    justifyContent: "center",
+  },
+  desktopSearchPill: {
+    marginBottom: 8,
+  },
+  desktopResultsLabel: {
+    marginTop: 8,
+    marginBottom: 0,
+  },
+  listContent: {
+    paddingHorizontal: 20,
+    paddingTop: 18,
+    paddingBottom: 100,
+  },
+  desktopListContent: {
+    paddingHorizontal: 16,
+    paddingTop: 4,
+    paddingBottom: 24,
+    flexGrow: 1,
+  },
+  heroHeading: {
+    marginBottom: 20,
+    gap: 6,
+  },
+  kickerRow: {
+    flexDirection: "row",
+    alignItems: "center",
+    justifyContent: "space-between",
+  },
+  syncLabel: {
+    fontFamily: FontFamilies.bodySemi,
+    fontSize: 11,
+    lineHeight: 14,
+  },
+  composeError: {
+    fontFamily: FontFamilies.bodySemi,
+    fontSize: 13,
+  },
+  kicker: {
+    fontFamily: FontFamilies.heading,
+    fontSize: 11,
+    lineHeight: 14,
+    letterSpacing: 0.6,
+    textTransform: "uppercase",
+  },
+  pageTitle: {
+    fontFamily: FontFamilies.display,
+    fontSize: 32,
+    lineHeight: 38,
+    letterSpacing: -0.64,
+  },
+  searchPill: {
+    flexDirection: "row",
+    alignItems: "center",
+    borderRadius: Radii.full,
+    paddingLeft: 16,
+    paddingRight: 10,
+    paddingVertical: 10,
+    gap: 10,
+    marginBottom: 24,
+  },
+  searchInput: {
+    flex: 1,
+    fontFamily: FontFamilies.body,
+    fontSize: 14,
+    padding: 0,
+    ...webNoOutline,
+  },
+  clearBtn: {
+    width: 28,
+    height: 28,
+    borderRadius: 14,
+    alignItems: "center",
+    justifyContent: "center",
+  },
+  resultsLabel: {
+    fontFamily: FontFamilies.heading,
+    fontSize: 11,
+    lineHeight: 14,
+    letterSpacing: 0.6,
+    marginBottom: 12,
+  },
+  emptyCard: {
+    borderRadius: Radii.xl,
+    padding: 28,
+    alignItems: "center",
+    gap: 8,
+    marginTop: 20,
+  },
+  emptyIconCircle: {
+    width: 56,
+    height: 56,
+    borderRadius: 28,
+    alignItems: "center",
+    justifyContent: "center",
+    marginBottom: 4,
+  },
+  emptyTitle: {
+    fontFamily: FontFamilies.bodyBold,
+    fontSize: 16,
+    textAlign: "center",
+  },
+  emptySub: {
+    fontFamily: FontFamilies.body,
+    fontSize: 13,
+    textAlign: "center",
+    maxWidth: 250,
+  },
+  clearSearchBtn: {
+    marginTop: 8,
+    paddingHorizontal: 18,
+    paddingVertical: 10,
+    borderRadius: Radii.full,
+  },
+  clearSearchBtnText: {
+    fontFamily: FontFamilies.heading,
+    fontSize: 13,
+  },
+  fab: {
+    position: "absolute",
+    right: 22,
+    bottom: 20,
+    width: 56,
+    height: 56,
+    borderRadius: 28,
+    alignItems: "center",
+    justifyContent: "center",
+    elevation: 4,
+  },
+  composeList: {
+    gap: 8,
+  },
+  composeItem: {
+    flexDirection: "row",
+    alignItems: "center",
+    gap: 12,
+    padding: 10,
+    borderRadius: Radii.xl,
+  },
+  composeName: {
+    fontFamily: FontFamilies.bodyBold,
+    fontSize: 14,
+  },
+  composeHandle: {
+    fontFamily: FontFamilies.body,
+    fontSize: 12,
+  },
+});
