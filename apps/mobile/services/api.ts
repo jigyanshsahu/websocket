@@ -4,9 +4,13 @@ import {
   AuthResponse,
   BlockedUser,
   Conversation,
+  DeviceKeyInfo,
   DiscoverContact,
+  E2eeKeyEnvelope,
   IceServerConfig,
+  KeyBackupRecord,
   Message,
+  MessageReaction,
   MessagesPageResponse,
   PendingConnectionRequest,
   RequestOtpResponse,
@@ -16,6 +20,8 @@ import {
   VerifyRegisterOtpResponse,
 } from "../types";
 import { COOKIE_KEYS, cookies } from "./cookies";
+import { networkMonitor } from "./network";
+import { offlineStorage } from "./offlineStorage";
 
 function resolveApiBaseUrl(): string {
   const envUrl = process.env.EXPO_PUBLIC_API_URL;
@@ -36,7 +42,7 @@ function resolveApiBaseUrl(): string {
   return "http://localhost:3000";
 }
 
-export function resolveWsUrl(token?: string | null): string {
+export function resolveWsUrl(): string {
   const envWs = process.env.EXPO_PUBLIC_WS_URL;
   let base: string;
 
@@ -55,19 +61,30 @@ export function resolveWsUrl(token?: string | null): string {
     base = "ws://localhost:3000/ws";
   }
 
-  if (token) {
-    const sep = base.includes("?") ? "&" : "?";
-    return `${base}${sep}token=${encodeURIComponent(token)}`;
-  }
   return base;
 }
 
 export class ApiError extends Error {
   status: number;
-  constructor(message: string, status: number) {
+  isNetworkError: boolean;
+  constructor(message: string, status: number, isNetworkError = false) {
     super(message);
     this.status = status;
+    this.isNetworkError = isNetworkError;
   }
+}
+
+export function isTransientOfflineError(err: unknown): boolean {
+  if (err instanceof ApiError) {
+    return (
+      err.isNetworkError ||
+      err.status === 0 ||
+      err.status === 502 ||
+      err.status === 503 ||
+      err.status === 504
+    );
+  }
+  return err instanceof TypeError;
 }
 
 let onUnauthorizedCallback: (() => void) | null = null;
@@ -80,8 +97,15 @@ async function apiFetch<T>(
   path: string,
   options: RequestInit & { token?: string | null; timeoutMs?: number } = {}
 ): Promise<T> {
+  if (!networkMonitor.isOnline()) {
+    throw new ApiError("You are offline", 0, true);
+  }
+
   const baseUrl = resolveApiBaseUrl();
-  const token = options.token ?? cookies.get(COOKIE_KEYS.authToken);
+  const token =
+    options.token ??
+    cookies.get(COOKIE_KEYS.authToken) ??
+    offlineStorage.getAuthToken();
   const { timeoutMs = 8000, token: _token, ...fetchOptions } = options;
 
   const headers: Record<string, string> = {
@@ -100,12 +124,20 @@ async function apiFetch<T>(
       : null;
 
   try {
-    const response = await fetch(`${baseUrl}${path}`, {
-      ...fetchOptions,
-      headers,
-      credentials: "include",
-      signal: controller?.signal ?? fetchOptions.signal,
-    });
+    let response: Response;
+    try {
+      response = await fetch(`${baseUrl}${path}`, {
+        ...fetchOptions,
+        headers,
+        credentials: "include",
+        signal: controller?.signal ?? fetchOptions.signal,
+      });
+    } catch {
+      networkMonitor.setOnline(false);
+      throw new ApiError("Network unavailable", 0, true);
+    }
+
+    networkMonitor.setOnline(true);
 
     const body = await response.json().catch(() => ({}));
     if (!response.ok) {
@@ -122,7 +154,8 @@ async function apiFetch<T>(
         typeof body?.error === "string"
           ? body.error
           : `Request failed (${response.status})`,
-        response.status
+        response.status,
+        response.status >= 502 && response.status <= 504
       );
     }
 
@@ -268,13 +301,6 @@ export const apiService = {
     return res.contacts;
   },
 
-  toggleContact(userId: string) {
-    return apiFetch<{ added: boolean }>(
-      `/api/contacts/${encodeURIComponent(userId)}/toggle`,
-      { method: "POST" }
-    );
-  },
-
   fetchPendingConnections() {
     return apiFetch<{
       incoming: PendingConnectionRequest[];
@@ -358,17 +384,149 @@ export const apiService = {
 
   async sendMessageHttp(
     conversationId: string,
-    text: string,
+    payload:
+      | string
+      | {
+          text?: string;
+          ciphertext?: string;
+          nonce?: string;
+          senderDeviceId?: string;
+          keyEnvelopes?: Record<string, E2eeKeyEnvelope>;
+          replyToId?: string;
+          attachmentMeta?: { objectKey: string; sizeBytes: number };
+          clientMsgId?: string;
+        },
     clientMsgId?: string
   ): Promise<Message> {
+    const body =
+      typeof payload === "string"
+        ? { text: payload, clientMsgId }
+        : { ...payload, clientMsgId: payload.clientMsgId ?? clientMsgId };
     const res = await apiFetch<{ message: Message }>(
       `/api/conversations/${encodeURIComponent(conversationId)}/messages`,
       {
         method: "POST",
-        body: JSON.stringify({ text, clientMsgId }),
+        body: JSON.stringify(body),
       }
     );
     return res.message;
+  },
+
+  async editMessageHttp(
+    conversationId: string,
+    messageId: string,
+    payload: {
+      text?: string;
+      ciphertext?: string;
+      nonce?: string;
+      senderDeviceId?: string;
+      keyEnvelopes?: Record<string, E2eeKeyEnvelope>;
+    }
+  ): Promise<Message> {
+    const res = await apiFetch<{ message: Message }>(
+      `/api/conversations/${encodeURIComponent(
+        conversationId
+      )}/messages/${encodeURIComponent(messageId)}`,
+      {
+        method: "PATCH",
+        body: JSON.stringify(payload),
+      }
+    );
+    return res.message;
+  },
+
+  async deleteMessageHttp(
+    conversationId: string,
+    messageId: string
+  ): Promise<Message> {
+    const res = await apiFetch<{ message: Message }>(
+      `/api/conversations/${encodeURIComponent(
+        conversationId
+      )}/messages/${encodeURIComponent(messageId)}`,
+      { method: "DELETE" }
+    );
+    return res.message;
+  },
+
+  toggleReactionHttp(
+    conversationId: string,
+    messageId: string,
+    emoji: string,
+    action?: "add" | "remove"
+  ) {
+    return apiFetch<{
+      messageId: string;
+      emoji: string;
+      active: boolean;
+      reactions: MessageReaction[];
+    }>(
+      `/api/conversations/${encodeURIComponent(
+        conversationId
+      )}/messages/${encodeURIComponent(messageId)}/reactions`,
+      {
+        method: "POST",
+        body: JSON.stringify({ emoji, action }),
+      }
+    );
+  },
+
+  registerDeviceKey(publicKey: string, keyAlgorithm = "x25519") {
+    return apiFetch<{ deviceKey: DeviceKeyInfo }>("/api/keys/device", {
+      method: "POST",
+      body: JSON.stringify({ publicKey, keyAlgorithm }),
+    });
+  },
+
+  async fetchUserDeviceKeys(userId: string): Promise<DeviceKeyInfo[]> {
+    const res = await apiFetch<{ deviceKeys: DeviceKeyInfo[] }>(
+      `/api/keys/user/${encodeURIComponent(userId)}`
+    );
+    return res.deviceKeys;
+  },
+
+  async fetchKeyBackup(): Promise<KeyBackupRecord | null> {
+    try {
+      const res = await apiFetch<{ backup: KeyBackupRecord }>("/api/keys/backup");
+      return res.backup;
+    } catch (err) {
+      if (err instanceof ApiError && err.status === 404) return null;
+      throw err;
+    }
+  },
+
+  saveKeyBackup(payload: {
+    encryptedPrivateKeys: string;
+    kdfSalt: string;
+    kdfParams: { alg: string; iterations: number };
+    version: number;
+  }) {
+    return apiFetch<{ backup: KeyBackupRecord }>("/api/keys/backup", {
+      method: "PUT",
+      body: JSON.stringify(payload),
+    });
+  },
+
+  presignMediaUpload(sizeBytes: number, mimeType: string) {
+    return apiFetch<{
+      storage: "s3" | "local";
+      objectKey: string;
+      uploadUrl: string;
+      method: string;
+      headers: Record<string, string>;
+      expiresInSeconds: number;
+    }>("/api/media/presign-upload", {
+      method: "POST",
+      body: JSON.stringify({ sizeBytes, mimeType }),
+    });
+  },
+
+  presignMediaDownload(objectKey: string) {
+    return apiFetch<{
+      storage: "s3" | "local";
+      objectKey: string;
+      downloadUrl: string;
+      expiresInSeconds: number;
+    }>(`/api/media/presign-download?key=${encodeURIComponent(objectKey)}`);
   },
 
   markConversationRead(conversationId: string, sendReadReceipt: boolean) {

@@ -1,5 +1,6 @@
 import React from "react";
 import { Pressable, StyleSheet, Text, View } from "react-native";
+import { MaterialIcons } from "@expo/vector-icons";
 import { FontFamilies, Radii } from "../constants/theme";
 import { useAppStore, useThemeColors } from "../store/useAppStore";
 import { Conversation } from "../types";
@@ -18,6 +19,12 @@ export function ConversationRow({
 }: ConversationRowProps) {
   const colors = useThemeColors();
   const showPreviews = useAppStore((s) => s.settings.messagePreviews);
+  const pendingCount = useAppStore(
+    (s) =>
+      s.outboxQueue.filter(
+        (q) => q.type === "send_message" && q.chatId === conversation.id
+      ).length
+  );
   const unreadCount = conversation.unreadCount ?? (conversation.unread ? 1 : 0);
 
   const previewText = conversation.isTyping
@@ -114,6 +121,29 @@ export function ConversationRow({
             {previewText}
           </Text>
 
+          {pendingCount > 0 ? (
+            <View
+              style={[
+                styles.pendingBadge,
+                { backgroundColor: colors.tertiaryFixed },
+              ]}
+            >
+              <MaterialIcons
+                name="cloud-queue"
+                size={12}
+                color={colors.onTertiaryFixed}
+              />
+              <Text
+                style={[
+                  styles.pendingBadgeText,
+                  { color: colors.onTertiaryFixed },
+                ]}
+              >
+                Pending{pendingCount > 1 ? ` (${pendingCount})` : ""}
+              </Text>
+            </View>
+          ) : null}
+
           {conversation.unread ? (
             <View style={[styles.unreadBadge, { backgroundColor: dotColor }]}>
               <Text
@@ -189,5 +219,18 @@ const styles = StyleSheet.create({
     fontFamily: FontFamilies.heading,
     fontSize: 11,
     lineHeight: 14,
+  },
+  pendingBadge: {
+    flexDirection: "row",
+    alignItems: "center",
+    gap: 4,
+    borderRadius: Radii.full,
+    paddingHorizontal: 8,
+    paddingVertical: 3,
+  },
+  pendingBadgeText: {
+    fontFamily: FontFamilies.heading,
+    fontSize: 10,
+    lineHeight: 13,
   },
 });

@@ -1,4 +1,63 @@
-export type MessageStatus = "sending" | "sent" | "delivered" | "read" | "failed";
+export type MessageStatus =
+  | "pending"
+  | "sending"
+  | "sent"
+  | "delivered"
+  | "read"
+  | "failed";
+
+export interface E2eeKeyEnvelope {
+  ephPub: string;
+  nonce: string;
+  wrappedCek: string;
+}
+
+export interface DeviceKeyInfo {
+  id: string;
+  userId: string;
+  sessionId: string;
+  publicKey: string;
+  keyAlgorithm: string;
+  createdAt: string;
+}
+
+export interface KeyBackupRecord {
+  userId: string;
+  encryptedPrivateKeys: string;
+  kdfSalt: string;
+  kdfParams: { alg?: string; iterations?: number };
+  version: number;
+  updatedAt: string;
+}
+
+export interface MessageAttachment {
+  objectKey: string;
+  name: string;
+  mimeType: string;
+  sizeBytes: number;
+  fileKey: string;
+  fileNonce: string;
+  localUri?: string;
+}
+
+export interface MessageReaction {
+  emoji: string;
+  count: number;
+  reactedByMe: boolean;
+  userIds?: string[];
+}
+
+export interface ReplyPreview {
+  id: string;
+  senderId: string;
+  isOwn: boolean;
+  text: string;
+  ciphertext?: string;
+  nonce?: string;
+  senderDeviceId?: string;
+  keyEnvelopes?: Record<string, E2eeKeyEnvelope>;
+  deletedAt?: string;
+}
 
 export interface Message {
   id: string;
@@ -6,8 +65,20 @@ export interface Message {
   senderId: string;
   clientMsgId?: string;
   text: string;
+  ciphertext?: string;
+  nonce?: string;
+  senderDeviceId?: string;
+  keyEnvelopes?: Record<string, E2eeKeyEnvelope>;
+  e2eeLocked?: boolean;
+  replyToId?: string;
+  replyTo?: ReplyPreview;
+  attachment?: MessageAttachment;
+  attachmentMeta?: { objectKey: string; sizeBytes: number };
+  reactions?: MessageReaction[];
   timestamp: string;
   createdAt?: string;
+  editedAt?: string;
+  deletedAt?: string;
   isOwn: boolean;
   status?: MessageStatus;
   errorMessage?: string;
@@ -20,6 +91,14 @@ export interface Conversation {
   username: string;
   avatar: string;
   lastMessage: string;
+  latestEnvelope?: {
+    id: string;
+    senderId: string;
+    ciphertext: string;
+    nonce: string;
+    senderDeviceId?: string;
+    keyEnvelopes?: Record<string, E2eeKeyEnvelope>;
+  };
   timestamp: string;
   unread: boolean;
   unreadCount?: number;

@@ -5,8 +5,35 @@ import {
   INITIAL_SETTINGS,
 } from "../constants/mockData";
 import { Colors, ThemePalette } from "../constants/theme";
-import { ApiError, apiService, setUnauthorizedHandler } from "../services/api";
+import {
+  ApiError,
+  apiService,
+  isTransientOfflineError,
+  setUnauthorizedHandler,
+} from "../services/api";
 import { COOKIE_KEYS, cookies } from "../services/cookies";
+import {
+  clearKeyVault,
+  decodeJwtSessionId,
+  decryptKeyBackupWithPin,
+  decryptMessageEnvelope,
+  encryptKeyBackupWithPin,
+  encryptMessageForDevices,
+  ensureLocalDeviceKeypair,
+  getAllLocalPrivateKeys,
+} from "../services/crypto";
+import {
+  base64ToRawBytes,
+  encryptAndUploadAttachment,
+  MAX_PERSISTENT_ATTACHMENT_BYTES,
+  rawBytesToBase64,
+} from "../services/media";
+import { networkMonitor } from "../services/network";
+import {
+  OfflineQueueItem,
+  OfflineSnapshot,
+  offlineStorage,
+} from "../services/offlineStorage";
 import {
   getNotificationPermission,
   isDocumentHidden,
@@ -24,9 +51,12 @@ import {
   CallMode,
   Conversation,
   CountryCode,
+  DeviceKeyInfo,
   DiscoverContact,
+  E2eeKeyEnvelope,
   FileTransferItem,
   Message,
+  MessageAttachment,
   PendingConnectionRequest,
   UserProfile,
   UserSession,
@@ -82,7 +112,7 @@ interface AppState {
   profile: UserProfile;
   updateProfile: (
     patch: Partial<UserProfile>
-  ) => Promise<{ ok: boolean; error?: string }>;
+  ) => Promise<{ ok: boolean; error?: string; pending?: boolean }>;
 
   sessions: UserSession[];
   blockedUsers: BlockedUser[];
@@ -92,6 +122,25 @@ interface AppState {
   loadBlockedUsers: () => Promise<void>;
   blockUser: (userId: string) => Promise<{ ok: boolean; error?: string }>;
   unblockUser: (userId: string) => Promise<{ ok: boolean; error?: string }>;
+
+  isOnline: boolean;
+  isSyncingOutbox: boolean;
+  lastSyncedAt: string | null;
+  outboxQueue: OfflineQueueItem[];
+  flushOutboxQueue: () => Promise<void>;
+
+  e2eeReady: boolean;
+  hasKeyBackup: boolean | null;
+  needsKeyRestore: boolean;
+  keyBackupPromptDismissed: boolean;
+  dismissKeyBackupPrompt: () => void;
+  ensureE2eeSetup: () => Promise<void>;
+  setupKeyBackupPin: (
+    pin: string
+  ) => Promise<{ ok: boolean; error?: string }>;
+  restoreKeyBackupPin: (
+    pin: string
+  ) => Promise<{ ok: boolean; error?: string }>;
 
   wsConnected: boolean;
   chatLoading: boolean;
@@ -105,7 +154,37 @@ interface AppState {
   loadChatData: () => Promise<void>;
   loadConversationMessages: (chatId: string) => Promise<void>;
   loadEarlierMessages: (chatId: string) => Promise<void>;
-  sendMessage: (chatId: string, text: string, existingClientMsgId?: string) => void;
+  sendMessage: (
+    chatId: string,
+    text: string,
+    existingClientMsgId?: string,
+    opts?: { replyToId?: string; attachment?: MessageAttachment }
+  ) => void;
+  sendAttachmentMessage: (
+    chatId: string,
+    params: {
+      name: string;
+      mimeType: string;
+      rawBytes: Uint8Array;
+      caption?: string;
+      replyToId?: string;
+      localUri?: string;
+    }
+  ) => Promise<{ ok: boolean; error?: string }>;
+  editMessage: (
+    chatId: string,
+    messageId: string,
+    newText: string
+  ) => Promise<{ ok: boolean; error?: string }>;
+  deleteMessage: (
+    chatId: string,
+    messageId: string
+  ) => Promise<{ ok: boolean; error?: string }>;
+  toggleReaction: (
+    chatId: string,
+    messageId: string,
+    emoji: string
+  ) => Promise<void>;
   retryMessage: (chatId: string, clientMsgId: string) => void;
   setTyping: (chatId: string, isTyping: boolean) => void;
   clearChatMessages: (chatId: string) => Promise<void>;
@@ -113,7 +192,6 @@ interface AppState {
   ensureConversationForContact: (contact: DiscoverContact) => Promise<string>;
 
   discoverContacts: DiscoverContact[];
-  toggleAddContact: (contactId: string) => Promise<void>;
   pendingConnections: {
     incoming: PendingConnectionRequest[];
     outgoing: PendingConnectionRequest[];
@@ -218,6 +296,197 @@ function prependMessageList(existing: Message[], older: Message[]): Message[] {
   return [...uniqueOlder, ...existing];
 }
 
+function makeQueueId(): string {
+  return `q-${Date.now()}-${Math.random().toString(36).slice(2, 8)}`;
+}
+
+const cachedDeviceKeysByUser = new Map<string, DeviceKeyInfo[]>();
+
+async function decryptMessageForStore(
+  userId: string,
+  msg: Message
+): Promise<Message> {
+  let nextMsg = msg;
+  if (msg.deletedAt) {
+    nextMsg = {
+      ...msg,
+      text: "Message deleted",
+      ciphertext: undefined,
+      nonce: undefined,
+      keyEnvelopes: undefined,
+      attachment: undefined,
+      e2eeLocked: false,
+    };
+  } else if (msg.ciphertext && msg.nonce && msg.keyEnvelopes) {
+    const res = await decryptMessageEnvelope(userId, msg);
+    if (res.ok) {
+      nextMsg = {
+        ...msg,
+        text: res.content.text,
+        attachment: res.content.attachment ?? msg.attachment,
+        e2eeLocked: false,
+      };
+    } else {
+      nextMsg = {
+        ...msg,
+        text: "Encrypted message — restore your Recovery PIN to read",
+        e2eeLocked: true,
+      };
+    }
+  }
+
+  if (nextMsg.replyTo && !nextMsg.replyTo.deletedAt) {
+    const r = nextMsg.replyTo;
+    if (r.ciphertext && r.nonce && r.keyEnvelopes) {
+      const replyRes = await decryptMessageEnvelope(userId, r);
+      if (replyRes.ok) {
+        nextMsg = {
+          ...nextMsg,
+          replyTo: { ...r, text: replyRes.content.text || "Attachment" },
+        };
+      } else {
+        nextMsg = {
+          ...nextMsg,
+          replyTo: { ...r, text: "Encrypted message" },
+        };
+      }
+    }
+  }
+
+  return nextMsg;
+}
+
+async function fetchDevicesForEncryption(
+  myUserId: string,
+  peerId?: string
+): Promise<DeviceKeyInfo[]> {
+  const results: DeviceKeyInfo[] = [];
+  const targets = peerId && peerId !== myUserId ? [myUserId, peerId] : [myUserId];
+  for (const uid of targets) {
+    try {
+      const keys = await apiService.fetchUserDeviceKeys(uid);
+      cachedDeviceKeysByUser.set(uid, keys);
+      results.push(...keys);
+    } catch {
+      const cached = cachedDeviceKeysByUser.get(uid);
+      if (cached) results.push(...cached);
+    }
+  }
+  return results;
+}
+
+async function buildEncryptedEnvelopeForChat(params: {
+  myUserId: string;
+  authToken: string | null;
+  peerId?: string;
+  text: string;
+  attachment?: MessageAttachment;
+}): Promise<{
+  text?: string;
+  ciphertext?: string;
+  nonce?: string;
+  senderDeviceId?: string;
+  keyEnvelopes?: Record<string, E2eeKeyEnvelope>;
+}> {
+  const sessionId = decodeJwtSessionId(params.authToken);
+  if (!sessionId || !params.myUserId || params.myUserId === "me") {
+    return { text: params.text };
+  }
+
+  const localKey = await ensureLocalDeviceKeypair(params.myUserId, sessionId);
+  const devices = await fetchDevicesForEncryption(params.myUserId, params.peerId);
+  const hasPeerDevice = params.peerId
+    ? devices.some((d) => d.userId === params.peerId)
+    : false;
+
+  // Fall back to legacy plaintext only if peer has not registered any E2EE device key yet and there is no attachment
+  if (params.peerId && !hasPeerDevice && !params.attachment) {
+    return { text: params.text };
+  }
+
+  const targetDevices = [
+    ...devices.map((d) => ({ sessionId: d.sessionId, publicKey: d.publicKey })),
+    { sessionId: localKey.sessionId, publicKey: localKey.publicKey },
+  ];
+
+  return encryptMessageForDevices({
+    text: params.text,
+    attachment: params.attachment,
+    senderDeviceId: sessionId,
+    recipientDevices: targetDevices,
+  });
+}
+
+function reconcilePendingMessages(
+  messagesByChat: Record<string, Message[]>,
+  outbox: OfflineQueueItem[]
+): Record<string, Message[]> {
+  const next: Record<string, Message[]> = { ...messagesByChat };
+  for (const item of outbox) {
+    if (item.type !== "send_message") continue;
+    const list = next[item.chatId] ?? [];
+    const idx = list.findIndex(
+      (m) => m.clientMsgId === item.clientMsgId || m.id === item.clientMsgId
+    );
+    const createdDate = new Date(item.createdAt);
+    const timeStr = Number.isNaN(createdDate.getTime())
+      ? "Pending"
+      : createdDate.toLocaleTimeString([], {
+          hour: "2-digit",
+          minute: "2-digit",
+        });
+    if (idx >= 0) {
+      const updated = [...list];
+      if (updated[idx].status === "sending" || updated[idx].status === "failed") {
+        updated[idx] = { ...updated[idx], status: "pending", errorMessage: undefined };
+      }
+      next[item.chatId] = updated;
+    } else {
+      next[item.chatId] = [
+        ...list,
+        {
+          id: item.clientMsgId,
+          conversationId: item.chatId,
+          senderId: "me",
+          clientMsgId: item.clientMsgId,
+          text: item.text,
+          timestamp: timeStr,
+          createdAt: item.createdAt,
+          isOwn: true,
+          status: "pending",
+        },
+      ];
+    }
+  }
+  return next;
+}
+
+function saveSnapshotFromState(
+  state: AppState,
+  lastSyncedAtOverride?: string
+): void {
+  if (!state.isAuthenticated || !state.profile?.id || state.profile.id === "me") {
+    return;
+  }
+  const snapshot: OfflineSnapshot = {
+    userId: state.profile.id,
+    authToken: state.authToken,
+    profile: state.profile,
+    settings: state.settings,
+    conversations: state.conversations,
+    messagesByChat: state.messagesByChat,
+    messageHasMoreByChat: state.messageHasMoreByChat,
+    messageCursorByChat: state.messageCursorByChat,
+    discoverContacts: state.discoverContacts,
+    pendingConnections: state.pendingConnections,
+    sessions: state.sessions,
+    blockedUsers: state.blockedUsers,
+    lastSyncedAt:
+      lastSyncedAtOverride ?? state.lastSyncedAt ?? new Date().toISOString(),
+  };
+  offlineStorage.saveSnapshot(snapshot);
+}
+
 export const useAppStore = create<AppState>((set, get) => ({
   onboardingSlide: 0,
   setOnboardingSlide: (slide) => {
@@ -264,28 +533,115 @@ export const useAppStore = create<AppState>((set, get) => ({
   clearAuthFeedback: () => set({ authError: null, demoOtpHint: null }),
 
   hydrateAuthSession: async () => {
-    const savedToken = cookies.get(COOKIE_KEYS.authToken);
+    await offlineStorage.initAsync();
+    const savedToken =
+      cookies.get(COOKIE_KEYS.authToken) ??
+      (await offlineStorage.getAuthTokenAsync());
+    const cachedSnapshot = await offlineStorage.loadSnapshotAsync();
+    const cachedOutbox = await offlineStorage.loadOutboxAsync();
+    const effectiveToken = savedToken ?? cachedSnapshot?.authToken ?? null;
+
+    if (cachedSnapshot && effectiveToken) {
+      const reconciledMessages = reconcilePendingMessages(
+        cachedSnapshot.messagesByChat,
+        cachedOutbox
+      );
+      set((state) => ({
+        isAuthenticated: true,
+        authHydrated: !networkMonitor.isOnline(),
+        authToken: effectiveToken,
+        profile: { ...CURRENT_USER, ...cachedSnapshot.profile },
+        settings: cachedSnapshot.settings ?? state.settings,
+        conversations: cachedSnapshot.conversations ?? [],
+        messagesByChat: reconciledMessages,
+        messageHasMoreByChat: cachedSnapshot.messageHasMoreByChat ?? {},
+        messageCursorByChat: cachedSnapshot.messageCursorByChat ?? {},
+        discoverContacts: cachedSnapshot.discoverContacts ?? [],
+        pendingConnections: cachedSnapshot.pendingConnections ?? {
+          incoming: [],
+          outgoing: [],
+        },
+        sessions: cachedSnapshot.sessions ?? [],
+        blockedUsers: cachedSnapshot.blockedUsers ?? [],
+        outboxQueue: cachedOutbox,
+        lastSyncedAt: cachedSnapshot.lastSyncedAt ?? null,
+        isOnline: networkMonitor.isOnline(),
+      }));
+    }
+
+    if (!effectiveToken) {
+      set({
+        isAuthenticated: false,
+        authHydrated: true,
+        authToken: null,
+        isOnline: networkMonitor.isOnline(),
+      });
+      return;
+    }
+
+    if (!networkMonitor.isOnline()) {
+      if (cachedSnapshot) {
+        return;
+      }
+      set({
+        isAuthenticated: false,
+        authHydrated: true,
+        authToken: null,
+        isOnline: false,
+      });
+      return;
+    }
+
     try {
-      const { user } = await apiService.getMe(savedToken);
+      const { user } = await apiService.getMe(effectiveToken);
+      cookies.set(COOKIE_KEYS.authToken, effectiveToken);
+      offlineStorage.setAuthToken(effectiveToken);
       cookies.set(COOKIE_KEYS.displayName, user.name);
       cookies.set(COOKIE_KEYS.username, user.username);
       set((state) => ({
         isAuthenticated: true,
         authHydrated: true,
-        authToken: savedToken,
+        authToken: effectiveToken,
+        isOnline: true,
         profile: { ...CURRENT_USER, ...user },
         settings: resolveSyncedSettings(user, state.settings),
+        outboxQueue: cachedOutbox,
       }));
-      socketService.connect(savedToken);
+      saveSnapshotFromState(get());
+      socketService.connect(effectiveToken);
+      void get().ensureE2eeSetup();
+      await get().flushOutboxQueue();
       void get().loadChatData();
     } catch (err) {
       if (
-        savedToken &&
         err instanceof ApiError &&
         (err.status === 401 || err.status === 403)
       ) {
         cookies.remove(COOKIE_KEYS.authToken);
+        offlineStorage.clearAll();
+        socketService.disconnect();
+        set({
+          isAuthenticated: false,
+          authHydrated: true,
+          authToken: null,
+          outboxQueue: [],
+          conversations: [],
+          messagesByChat: {},
+          discoverContacts: [],
+        });
+        return;
       }
+
+      if (cachedSnapshot && isTransientOfflineError(err)) {
+        set({
+          isAuthenticated: true,
+          authHydrated: true,
+          authToken: effectiveToken,
+          isOnline: false,
+        });
+        return;
+      }
+
       socketService.disconnect();
       set({ isAuthenticated: false, authHydrated: true, authToken: null });
     }
@@ -330,6 +686,7 @@ export const useAppStore = create<AppState>((set, get) => ({
         code,
       });
       cookies.set(COOKIE_KEYS.authToken, token);
+      offlineStorage.setAuthToken(token);
       cookies.set(COOKIE_KEYS.displayName, user.name);
       cookies.set(COOKIE_KEYS.username, user.username);
       set((state) => ({
@@ -337,11 +694,14 @@ export const useAppStore = create<AppState>((set, get) => ({
         isAuthenticated: true,
         authHydrated: true,
         authToken: token,
+        isOnline: true,
         demoOtpHint: null,
         profile: { ...CURRENT_USER, ...user },
         settings: resolveSyncedSettings(user, state.settings),
       }));
+      saveSnapshotFromState(get());
       socketService.connect(token);
+      void get().ensureE2eeSetup();
       void get().loadChatData();
       return true;
     } catch (err) {
@@ -396,6 +756,7 @@ export const useAppStore = create<AppState>((set, get) => ({
         username,
       });
       cookies.set(COOKIE_KEYS.authToken, token);
+      offlineStorage.setAuthToken(token);
       cookies.set(COOKIE_KEYS.displayName, user.name);
       cookies.set(COOKIE_KEYS.username, user.username);
       set((state) => ({
@@ -403,12 +764,15 @@ export const useAppStore = create<AppState>((set, get) => ({
         isAuthenticated: true,
         authHydrated: true,
         authToken: token,
+        isOnline: true,
         registrationToken: null,
         authDraft: { ...state.authDraft, fullName, username },
         profile: { ...CURRENT_USER, ...user },
         settings: resolveSyncedSettings(user, state.settings),
       }));
+      saveSnapshotFromState(get());
       socketService.connect(token);
+      void get().ensureE2eeSetup();
       void get().loadChatData();
       return true;
     } catch (err) {
@@ -421,6 +785,7 @@ export const useAppStore = create<AppState>((set, get) => ({
   },
 
   logout: async () => {
+    const prevUserId = get().profile?.id;
     try {
       await apiService.logout();
     } catch {
@@ -428,6 +793,10 @@ export const useAppStore = create<AppState>((set, get) => ({
     }
     socketService.disconnect();
     cookies.remove(COOKIE_KEYS.authToken);
+    offlineStorage.clearAll();
+    if (prevUserId && prevUserId !== "me") {
+      void clearKeyVault(prevUserId);
+    }
     set({
       isAuthenticated: false,
       authHydrated: true,
@@ -435,7 +804,14 @@ export const useAppStore = create<AppState>((set, get) => ({
       registrationToken: null,
       demoOtpHint: null,
       authError: null,
+      e2eeReady: false,
+      hasKeyBackup: null,
+      needsKeyRestore: false,
+      keyBackupPromptDismissed: false,
       wsConnected: false,
+      isSyncingOutbox: false,
+      lastSyncedAt: null,
+      outboxQueue: [],
       activeChatId: null,
       conversations: [],
       messagesByChat: {},
@@ -451,7 +827,41 @@ export const useAppStore = create<AppState>((set, get) => ({
   profile: CURRENT_USER,
   updateProfile: async (patch) => {
     const { isAuthenticated } = get();
+    const applyOptimisticProfile = (pending: boolean) => {
+      set((state) => {
+        const nextProfile = { ...state.profile, ...patch };
+        cookies.set(COOKIE_KEYS.displayName, nextProfile.name);
+        cookies.set(COOKIE_KEYS.username, nextProfile.username);
+        return { profile: nextProfile };
+      });
+      saveSnapshotFromState(get());
+      if (pending) {
+        const cleanPatch = {
+          ...(patch.name !== undefined ? { name: patch.name } : {}),
+          ...(patch.username !== undefined ? { username: patch.username } : {}),
+          ...(patch.bio !== undefined ? { bio: patch.bio } : {}),
+          ...(patch.avatar !== undefined ? { avatar: patch.avatar } : {}),
+        };
+        const nextQueue: OfflineQueueItem[] = [
+          ...get().outboxQueue.filter((q) => q.type !== "update_profile"),
+          {
+            id: makeQueueId(),
+            type: "update_profile",
+            patch: cleanPatch,
+            createdAt: new Date().toISOString(),
+            attempts: 0,
+          },
+        ];
+        offlineStorage.saveOutbox(nextQueue);
+        set({ outboxQueue: nextQueue });
+      }
+    };
+
     if (isAuthenticated) {
+      if (!networkMonitor.isOnline()) {
+        applyOptimisticProfile(true);
+        return { ok: true, pending: true };
+      }
       try {
         const { user } = await apiService.updateMe({
           name: patch.name,
@@ -462,8 +872,13 @@ export const useAppStore = create<AppState>((set, get) => ({
         cookies.set(COOKIE_KEYS.displayName, user.name);
         cookies.set(COOKIE_KEYS.username, user.username);
         set((state) => ({ profile: { ...state.profile, ...user } }));
+        saveSnapshotFromState(get());
         return { ok: true };
       } catch (err) {
+        if (isTransientOfflineError(err)) {
+          applyOptimisticProfile(true);
+          return { ok: true, pending: true };
+        }
         return {
           ok: false,
           error:
@@ -471,25 +886,21 @@ export const useAppStore = create<AppState>((set, get) => ({
         };
       }
     }
-    set((state) => {
-      const nextProfile = { ...state.profile, ...patch };
-      cookies.set(COOKIE_KEYS.displayName, nextProfile.name);
-      cookies.set(COOKIE_KEYS.username, nextProfile.username);
-      return { profile: nextProfile };
-    });
+    applyOptimisticProfile(false);
     return { ok: true };
   },
 
   sessions: [],
   blockedUsers: [],
   loadSessions: async () => {
-    if (!get().isAuthenticated) return;
+    if (!get().isAuthenticated || !networkMonitor.isOnline()) return;
     try {
       const sessions = await apiService.fetchSessions();
       set((state) => ({
         sessions,
         profile: { ...state.profile, activeSessionsCount: sessions.length },
       }));
+      saveSnapshotFromState(get());
     } catch {
       // Ignore transient network errors
     }
@@ -504,6 +915,7 @@ export const useAppStore = create<AppState>((set, get) => ({
           profile: { ...state.profile, activeSessionsCount: next.length },
         };
       });
+      saveSnapshotFromState(get());
       return true;
     } catch {
       return false;
@@ -518,18 +930,70 @@ export const useAppStore = create<AppState>((set, get) => ({
     }
   },
   loadBlockedUsers: async () => {
-    if (!get().isAuthenticated) return;
+    if (!get().isAuthenticated || !networkMonitor.isOnline()) return;
     try {
       const blockedUsers = await apiService.fetchBlockedUsers();
       set((state) => ({
         blockedUsers,
         profile: { ...state.profile, blockedCount: blockedUsers.length },
       }));
+      saveSnapshotFromState(get());
     } catch {
       // Ignore transient errors
     }
   },
   blockUser: async (userId) => {
+    const enqueueBlock = () => {
+      set((state) => {
+        const conv = state.conversations.find((c) => c.peerId === userId);
+        const contact = state.discoverContacts.find((c) => c.id === userId);
+        const alreadyBlocked = state.blockedUsers.some((u) => u.id === userId);
+        const nextBlocked = alreadyBlocked
+          ? state.blockedUsers
+          : [
+              {
+                id: userId,
+                name: conv?.name || contact?.name || "Blocked User",
+                username: conv?.username || contact?.username || "@user",
+                avatar: conv?.avatar || contact?.avatar || "",
+                blockedAt: new Date().toISOString(),
+              },
+              ...state.blockedUsers,
+            ];
+        return {
+          blockedUsers: nextBlocked,
+          profile: { ...state.profile, blockedCount: nextBlocked.length },
+          conversations: state.conversations.map((c) =>
+            c.peerId === userId ? { ...c, isBlockedByMe: true } : c
+          ),
+          discoverContacts: state.discoverContacts.filter((c) => c.id !== userId),
+        };
+      });
+      const nextQueue: OfflineQueueItem[] = [
+        ...get().outboxQueue.filter(
+          (q) =>
+            !(
+              (q.type === "block_user" || q.type === "unblock_user") &&
+              q.userId === userId
+            )
+        ),
+        {
+          id: makeQueueId(),
+          type: "block_user",
+          userId,
+          createdAt: new Date().toISOString(),
+          attempts: 0,
+        },
+      ];
+      offlineStorage.saveOutbox(nextQueue);
+      set({ outboxQueue: nextQueue });
+      saveSnapshotFromState(get());
+    };
+
+    if (!networkMonitor.isOnline()) {
+      enqueueBlock();
+      return { ok: true };
+    }
     try {
       const res = await apiService.blockUser(userId);
       set((state) => ({
@@ -539,9 +1003,14 @@ export const useAppStore = create<AppState>((set, get) => ({
         ),
         discoverContacts: state.discoverContacts.filter((c) => c.id !== userId),
       }));
+      saveSnapshotFromState(get());
       void get().loadBlockedUsers();
       return { ok: true };
     } catch (err) {
+      if (isTransientOfflineError(err)) {
+        enqueueBlock();
+        return { ok: true };
+      }
       return {
         ok: false,
         error: err instanceof Error ? err.message : "Failed to block user",
@@ -549,6 +1018,42 @@ export const useAppStore = create<AppState>((set, get) => ({
     }
   },
   unblockUser: async (userId) => {
+    const enqueueUnblock = () => {
+      set((state) => {
+        const nextBlocked = state.blockedUsers.filter((u) => u.id !== userId);
+        return {
+          blockedUsers: nextBlocked,
+          profile: { ...state.profile, blockedCount: nextBlocked.length },
+          conversations: state.conversations.map((c) =>
+            c.peerId === userId ? { ...c, isBlockedByMe: false } : c
+          ),
+        };
+      });
+      const nextQueue: OfflineQueueItem[] = [
+        ...get().outboxQueue.filter(
+          (q) =>
+            !(
+              (q.type === "block_user" || q.type === "unblock_user") &&
+              q.userId === userId
+            )
+        ),
+        {
+          id: makeQueueId(),
+          type: "unblock_user",
+          userId,
+          createdAt: new Date().toISOString(),
+          attempts: 0,
+        },
+      ];
+      offlineStorage.saveOutbox(nextQueue);
+      set({ outboxQueue: nextQueue });
+      saveSnapshotFromState(get());
+    };
+
+    if (!networkMonitor.isOnline()) {
+      enqueueUnblock();
+      return { ok: true };
+    }
     try {
       const res = await apiService.unblockUser(userId);
       set((state) => ({
@@ -558,13 +1063,444 @@ export const useAppStore = create<AppState>((set, get) => ({
           c.peerId === userId ? { ...c, isBlockedByMe: false } : c
         ),
       }));
+      saveSnapshotFromState(get());
       void get().loadChatData();
       return { ok: true };
     } catch (err) {
+      if (isTransientOfflineError(err)) {
+        enqueueUnblock();
+        return { ok: true };
+      }
       return {
         ok: false,
         error: err instanceof Error ? err.message : "Failed to unblock user",
       };
+    }
+  },
+
+  isOnline: networkMonitor.isOnline(),
+  isSyncingOutbox: false,
+  lastSyncedAt: null,
+  outboxQueue: offlineStorage.loadOutbox(),
+
+  e2eeReady: false,
+  hasKeyBackup: null,
+  needsKeyRestore: false,
+  keyBackupPromptDismissed: false,
+  dismissKeyBackupPrompt: () => set({ keyBackupPromptDismissed: true }),
+
+  ensureE2eeSetup: async () => {
+    const { isAuthenticated, profile, authToken } = get();
+    if (!isAuthenticated || !profile?.id || profile.id === "me") return;
+    const sessionId = decodeJwtSessionId(authToken);
+    if (!sessionId) return;
+
+    try {
+      const localKey = await ensureLocalDeviceKeypair(profile.id, sessionId);
+      set({ e2eeReady: true });
+
+      if (networkMonitor.isOnline()) {
+        await apiService
+          .registerDeviceKey(localKey.publicKey, "x25519")
+          .catch(() => {});
+        const backup = await apiService.fetchKeyBackup().catch(() => null);
+        const allLocal = await getAllLocalPrivateKeys(profile.id);
+        const hasMultipleOrRestored = Object.keys(allLocal).length > 1;
+        set({
+          hasKeyBackup: Boolean(backup),
+          needsKeyRestore: Boolean(backup) && !hasMultipleOrRestored,
+        });
+      }
+    } catch {
+      // Non-fatal; device key generation retried on next hydration
+    }
+  },
+
+  setupKeyBackupPin: async (pin) => {
+    const cleanPin = pin.trim();
+    if (cleanPin.length < 4) {
+      return { ok: false, error: "Recovery PIN must be at least 4 characters" };
+    }
+    const { profile } = get();
+    if (!profile?.id || profile.id === "me") {
+      return { ok: false, error: "Sign in before setting a Recovery PIN" };
+    }
+    try {
+      const payload = await encryptKeyBackupWithPin(profile.id, cleanPin);
+      await apiService.saveKeyBackup(payload);
+      set({
+        hasKeyBackup: true,
+        needsKeyRestore: false,
+        keyBackupPromptDismissed: true,
+      });
+      return { ok: true };
+    } catch (err) {
+      return {
+        ok: false,
+        error:
+          err instanceof Error ? err.message : "Failed to save key backup",
+      };
+    }
+  },
+
+  restoreKeyBackupPin: async (pin) => {
+    const cleanPin = pin.trim();
+    if (!cleanPin) {
+      return { ok: false, error: "Enter your Recovery PIN" };
+    }
+    const { profile } = get();
+    if (!profile?.id || profile.id === "me") {
+      return { ok: false, error: "Sign in first" };
+    }
+    try {
+      const backup = await apiService.fetchKeyBackup();
+      if (!backup) {
+        return { ok: false, error: "No encrypted key backup found" };
+      }
+      const ok = await decryptKeyBackupWithPin(profile.id, cleanPin, backup);
+      if (!ok) {
+        return { ok: false, error: "Incorrect Recovery PIN" };
+      }
+
+      // Re-decrypt any cached locked messages across chats
+      const state = get();
+      const nextByChat: Record<string, Message[]> = {};
+      for (const [chatId, list] of Object.entries(state.messagesByChat)) {
+        nextByChat[chatId] = await Promise.all(
+          list.map((m) => decryptMessageForStore(profile.id, m))
+        );
+      }
+      set({
+        messagesByChat: nextByChat,
+        needsKeyRestore: false,
+        hasKeyBackup: true,
+      });
+      saveSnapshotFromState(get());
+      void get().loadChatData();
+      if (state.activeChatId) {
+        void get().loadConversationMessages(state.activeChatId);
+      }
+      return { ok: true };
+    } catch (err) {
+      return {
+        ok: false,
+        error: err instanceof Error ? err.message : "Failed to restore backup",
+      };
+    }
+  },
+  flushOutboxQueue: async () => {
+    const initial = get();
+    if (
+      initial.isSyncingOutbox ||
+      !initial.isAuthenticated ||
+      !networkMonitor.isOnline() ||
+      initial.outboxQueue.length === 0
+    ) {
+      return;
+    }
+
+    set({ isSyncingOutbox: true });
+    let syncedAny = false;
+    const queueSnapshot = [...get().outboxQueue];
+
+    try {
+      for (const item of queueSnapshot) {
+        if (!networkMonitor.isOnline() || !get().isAuthenticated) {
+          break;
+        }
+
+        const removeItem = () => {
+          const remaining = get().outboxQueue.filter((q) => q.id !== item.id);
+          offlineStorage.saveOutbox(remaining);
+          set({ outboxQueue: remaining });
+        };
+
+        const bumpAttempt = (errorMsg: string) => {
+          const updated = get().outboxQueue.map((q) =>
+            q.id === item.id
+              ? { ...q, attempts: q.attempts + 1, lastError: errorMsg }
+              : q
+          );
+          offlineStorage.saveOutbox(updated);
+          set({ outboxQueue: updated });
+        };
+
+        try {
+          if (item.type === "send_message") {
+            set((state) => ({
+              messagesByChat: {
+                ...state.messagesByChat,
+                [item.chatId]: (state.messagesByChat[item.chatId] ?? []).map(
+                  (m) =>
+                    m.clientMsgId === item.clientMsgId ||
+                    m.id === item.clientMsgId
+                      ? { ...m, status: "sending", errorMessage: undefined }
+                      : m
+                ),
+              },
+            }));
+
+            const st = get();
+            const conv = st.conversations.find((c) => c.id === item.chatId);
+            const envelope = await buildEncryptedEnvelopeForChat({
+              myUserId: st.profile.id,
+              authToken: st.authToken,
+              peerId: conv?.peerId,
+              text: item.text,
+            });
+            const savedRaw = await apiService.sendMessageHttp(
+              item.chatId,
+              {
+                ...envelope,
+                replyToId: item.replyToId,
+                clientMsgId: item.clientMsgId,
+              },
+              item.clientMsgId
+            );
+            const saved = await decryptMessageForStore(st.profile.id, savedRaw);
+            set((state) => ({
+              messagesByChat: {
+                ...state.messagesByChat,
+                [item.chatId]: mergeMessageList(
+                  state.messagesByChat[item.chatId] ?? [],
+                  saved
+                ),
+              },
+            }));
+            removeItem();
+            syncedAny = true;
+          } else if (item.type === "send_attachment") {
+            set((state) => ({
+              messagesByChat: {
+                ...state.messagesByChat,
+                [item.chatId]: (state.messagesByChat[item.chatId] ?? []).map(
+                  (m) =>
+                    m.clientMsgId === item.clientMsgId ||
+                    m.id === item.clientMsgId
+                      ? { ...m, status: "sending", errorMessage: undefined }
+                      : m
+                ),
+              },
+            }));
+
+            const st = get();
+            const conv = st.conversations.find((c) => c.id === item.chatId);
+            const rawBytes = base64ToRawBytes(item.rawBase64);
+            const uploaded = await encryptAndUploadAttachment({
+              rawBytes,
+              name: item.fileName,
+              mimeType: item.mimeType,
+            });
+            const envelope = await buildEncryptedEnvelopeForChat({
+              myUserId: st.profile.id,
+              authToken: st.authToken,
+              peerId: conv?.peerId,
+              text: item.text,
+              attachment: uploaded,
+            });
+            const savedRaw = await apiService.sendMessageHttp(
+              item.chatId,
+              {
+                ...envelope,
+                replyToId: item.replyToId,
+                attachmentMeta: {
+                  objectKey: uploaded.objectKey,
+                  sizeBytes: uploaded.sizeBytes,
+                },
+                clientMsgId: item.clientMsgId,
+              },
+              item.clientMsgId
+            );
+            const saved = await decryptMessageForStore(st.profile.id, savedRaw);
+            set((state) => ({
+              messagesByChat: {
+                ...state.messagesByChat,
+                [item.chatId]: mergeMessageList(
+                  state.messagesByChat[item.chatId] ?? [],
+                  saved
+                ),
+              },
+            }));
+            removeItem();
+            syncedAny = true;
+          } else if (item.type === "edit_message") {
+            const st = get();
+            const conv = st.conversations.find((c) => c.id === item.chatId);
+            const envelope = await buildEncryptedEnvelopeForChat({
+              myUserId: st.profile.id,
+              authToken: st.authToken,
+              peerId: conv?.peerId,
+              text: item.text,
+            });
+            const savedRaw = await apiService.editMessageHttp(
+              item.chatId,
+              item.messageId,
+              envelope
+            );
+            const saved = await decryptMessageForStore(st.profile.id, savedRaw);
+            set((state) => ({
+              messagesByChat: {
+                ...state.messagesByChat,
+                [item.chatId]: mergeMessageList(
+                  state.messagesByChat[item.chatId] ?? [],
+                  saved
+                ),
+              },
+            }));
+            removeItem();
+            syncedAny = true;
+          } else if (item.type === "delete_message") {
+            const saved = await apiService.deleteMessageHttp(
+              item.chatId,
+              item.messageId
+            );
+            set((state) => ({
+              messagesByChat: {
+                ...state.messagesByChat,
+                [item.chatId]: mergeMessageList(
+                  state.messagesByChat[item.chatId] ?? [],
+                  saved
+                ),
+              },
+            }));
+            removeItem();
+            syncedAny = true;
+          } else if (item.type === "toggle_reaction") {
+            const res = await apiService.toggleReactionHttp(
+              item.chatId,
+              item.messageId,
+              item.emoji,
+              item.action
+            );
+            set((state) => ({
+              messagesByChat: {
+                ...state.messagesByChat,
+                [item.chatId]: (state.messagesByChat[item.chatId] ?? []).map(
+                  (m) =>
+                    m.id === item.messageId
+                      ? { ...m, reactions: res.reactions }
+                      : m
+                ),
+              },
+            }));
+            removeItem();
+            syncedAny = true;
+          } else if (item.type === "mark_read") {
+            await apiService.markConversationRead(
+              item.chatId,
+              item.sendReadReceipt
+            );
+            removeItem();
+            syncedAny = true;
+          } else if (item.type === "clear_chat") {
+            await apiService.clearConversationMessages(item.chatId);
+            removeItem();
+            syncedAny = true;
+          } else if (item.type === "update_profile") {
+            const { user } = await apiService.updateMe(item.patch);
+            cookies.set(COOKIE_KEYS.displayName, user.name);
+            cookies.set(COOKIE_KEYS.username, user.username);
+            set((state) => ({ profile: { ...state.profile, ...user } }));
+            removeItem();
+            syncedAny = true;
+          } else if (item.type === "update_settings") {
+            const { user } = await apiService.updateMe(item.patch);
+            set((state) => ({
+              profile: { ...state.profile, ...user },
+              settings: resolveSyncedSettings(user, state.settings),
+            }));
+            removeItem();
+            syncedAny = true;
+          } else if (item.type === "connection_request") {
+            await apiService.sendConnectionRequest(
+              item.username
+                ? { username: item.username }
+                : { targetUserId: item.targetUserId }
+            );
+            removeItem();
+            syncedAny = true;
+          } else if (item.type === "connection_cancel") {
+            await apiService.cancelConnectionRequest(item.requestId);
+            removeItem();
+            syncedAny = true;
+          } else if (item.type === "connection_respond") {
+            await apiService.respondToConnectionRequest(
+              item.requestId,
+              item.action
+            );
+            removeItem();
+            syncedAny = true;
+          } else if (item.type === "block_user") {
+            const res = await apiService.blockUser(item.userId);
+            set((state) => ({
+              profile: { ...state.profile, blockedCount: res.blockedCount },
+            }));
+            removeItem();
+            syncedAny = true;
+          } else if (item.type === "unblock_user") {
+            const res = await apiService.unblockUser(item.userId);
+            set((state) => ({
+              profile: { ...state.profile, blockedCount: res.blockedCount },
+            }));
+            removeItem();
+            syncedAny = true;
+          }
+        } catch (err) {
+          const errMsg =
+            err instanceof Error ? err.message : "Failed to sync item";
+          if (isTransientOfflineError(err)) {
+            if (
+              item.type === "send_message" ||
+              item.type === "send_attachment"
+            ) {
+              set((state) => ({
+                messagesByChat: {
+                  ...state.messagesByChat,
+                  [item.chatId]: (state.messagesByChat[item.chatId] ?? []).map(
+                    (m) =>
+                      m.clientMsgId === item.clientMsgId ||
+                      m.id === item.clientMsgId
+                        ? { ...m, status: "pending", errorMessage: undefined }
+                        : m
+                  ),
+                },
+              }));
+            }
+            bumpAttempt(errMsg);
+            break;
+          }
+
+          // Permanent server rejection (e.g. 400/403/404) -> drop from queue
+          if (
+            item.type === "send_message" ||
+            item.type === "send_attachment"
+          ) {
+            set((state) => ({
+              messagesByChat: {
+                ...state.messagesByChat,
+                [item.chatId]: (state.messagesByChat[item.chatId] ?? []).map(
+                  (m) =>
+                    m.clientMsgId === item.clientMsgId ||
+                    m.id === item.clientMsgId
+                      ? { ...m, status: "failed", errorMessage: errMsg }
+                      : m
+                ),
+              },
+            }));
+          }
+          removeItem();
+        }
+      }
+    } finally {
+      set({ isSyncingOutbox: false });
+      saveSnapshotFromState(get());
+      if (syncedAny) {
+        void get().loadChatData();
+        const activeChatId = get().activeChatId;
+        if (activeChatId) {
+          void get().loadConversationMessages(activeChatId);
+        }
+      }
     }
   },
 
@@ -591,40 +1527,107 @@ export const useAppStore = create<AppState>((set, get) => ({
   setPostAuthRedirect: (postAuthRedirect) => set({ postAuthRedirect }),
 
   loadChatData: async () => {
-    if (!get().isAuthenticated) return;
+    if (!get().isAuthenticated || !networkMonitor.isOnline()) return;
     set({ chatLoading: true });
     try {
-      const [conversations, discoverContacts, pendingConnections] =
+      const [rawConversations, discoverContacts, pendingConnections] =
         await Promise.all([
           apiService.fetchConversations(),
           apiService.fetchDiscoverContacts(),
           apiService.fetchPendingConnections(),
         ]);
-      set({
-        conversations,
-        discoverContacts,
-        pendingConnections,
-        chatLoading: false,
+      const myUserId = get().profile.id;
+      const conversations = await Promise.all(
+        rawConversations.map(async (conv) => {
+          if (!conv.latestEnvelope) return conv;
+          const dec = await decryptMessageEnvelope(myUserId, conv.latestEnvelope);
+          if (dec.ok) {
+            return {
+              ...conv,
+              lastMessage:
+                dec.content.text ||
+                (dec.content.attachment
+                  ? `📎 ${dec.content.attachment.name}`
+                  : "Encrypted message"),
+            };
+          }
+          return conv;
+        })
+      );
+      const nowIso = new Date().toISOString();
+      set((state) => {
+        const pendingByChat = new Map<string, Message[]>();
+        for (const q of state.outboxQueue) {
+          if (q.type !== "send_message" && q.type !== "send_attachment") continue;
+          const msgs = state.messagesByChat[q.chatId] ?? [];
+          const m = msgs.find(
+            (msg) => msg.clientMsgId === q.clientMsgId || msg.id === q.clientMsgId
+          );
+          if (m) {
+            pendingByChat.set(q.chatId, [...(pendingByChat.get(q.chatId) ?? []), m]);
+          }
+        }
+        const mergedConvs = conversations.map((conv) => {
+          const pendingForChat = pendingByChat.get(conv.id);
+          if (pendingForChat && pendingForChat.length > 0) {
+            const latestPending = pendingForChat[pendingForChat.length - 1];
+            return {
+              ...conv,
+              lastMessage:
+                latestPending.text ||
+                (latestPending.attachment
+                  ? `📎 ${latestPending.attachment.name}`
+                  : conv.lastMessage),
+              timestamp: latestPending.timestamp,
+            };
+          }
+          return conv;
+        });
+        return {
+          conversations: mergedConvs,
+          discoverContacts,
+          pendingConnections,
+          chatLoading: false,
+          lastSyncedAt: nowIso,
+        };
       });
+      saveSnapshotFromState(get(), nowIso);
     } catch {
       set({ chatLoading: false });
     }
   },
 
   loadConversationMessages: async (chatId) => {
-    if (!get().isAuthenticated || !chatId) return;
+    if (!get().isAuthenticated || !chatId || !networkMonitor.isOnline()) return;
     try {
       const page = await apiService.fetchMessages(chatId, { limit: 30 });
+      const myUserId = get().profile.id;
+      const decryptedMessages = await Promise.all(
+        page.messages.map((m) => decryptMessageForStore(myUserId, m))
+      );
+      const hasLocked = decryptedMessages.some((m) => m.e2eeLocked);
+      const nowIso = new Date().toISOString();
       set((state) => {
-        const existingFailed = (state.messagesByChat[chatId] ?? []).filter(
-          (m) => m.status === "failed"
+        const existingLocal = (state.messagesByChat[chatId] ?? []).filter(
+          (m) =>
+            m.status === "failed" ||
+            m.status === "pending" ||
+            m.status === "sending"
         );
-        const serverIds = new Set(page.messages.map((m) => m.id));
+        const serverIds = new Set(decryptedMessages.map((m) => m.id));
+        const serverClientIds = new Set(
+          decryptedMessages.map((m) => m.clientMsgId).filter(Boolean)
+        );
         const merged = [
-          ...page.messages,
-          ...existingFailed.filter((m) => !serverIds.has(m.id)),
+          ...decryptedMessages,
+          ...existingLocal.filter(
+            (m) =>
+              !serverIds.has(m.id) &&
+              !(m.clientMsgId && serverClientIds.has(m.clientMsgId))
+          ),
         ];
         return {
+          needsKeyRestore: hasLocked ? true : state.needsKeyRestore,
           messagesByChat: {
             ...state.messagesByChat,
             [chatId]: merged,
@@ -637,8 +1640,10 @@ export const useAppStore = create<AppState>((set, get) => ({
             ...state.messageCursorByChat,
             [chatId]: page.nextCursor,
           },
+          lastSyncedAt: nowIso,
         };
       });
+      saveSnapshotFromState(get(), nowIso);
     } catch {
       // Keep existing local messages on transient error
     }
@@ -648,6 +1653,7 @@ export const useAppStore = create<AppState>((set, get) => ({
     const state = get();
     if (
       !state.isAuthenticated ||
+      !networkMonitor.isOnline() ||
       !chatId ||
       state.loadingMoreByChat[chatId] ||
       !state.messageHasMoreByChat[chatId]
@@ -666,12 +1672,15 @@ export const useAppStore = create<AppState>((set, get) => ({
         before: cursor,
         limit: 30,
       });
+      const decryptedOlder = await Promise.all(
+        page.messages.map((m) => decryptMessageForStore(get().profile.id, m))
+      );
       set((prev) => ({
         messagesByChat: {
           ...prev.messagesByChat,
           [chatId]: prependMessageList(
             prev.messagesByChat[chatId] ?? [],
-            page.messages
+            decryptedOlder
           ),
         },
         messageHasMoreByChat: {
@@ -684,6 +1693,7 @@ export const useAppStore = create<AppState>((set, get) => ({
         },
         loadingMoreByChat: { ...prev.loadingMoreByChat, [chatId]: false },
       }));
+      saveSnapshotFromState(get());
     } catch {
       set((prev) => ({
         loadingMoreByChat: { ...prev.loadingMoreByChat, [chatId]: false },
@@ -691,9 +1701,10 @@ export const useAppStore = create<AppState>((set, get) => ({
     }
   },
 
-  sendMessage: (chatId, text, existingClientMsgId) => {
+  sendMessage: (chatId, text, existingClientMsgId, opts) => {
     const trimmed = text.trim();
-    if (!trimmed) return;
+    const attachment = opts?.attachment;
+    if (!trimmed && !attachment) return;
 
     const now = new Date();
     const timeStr = now.toLocaleTimeString([], {
@@ -704,16 +1715,80 @@ export const useAppStore = create<AppState>((set, get) => ({
       existingClientMsgId ||
       `c-${Date.now()}-${Math.random().toString(36).slice(2, 7)}`;
 
+    const offlineNow = !networkMonitor.isOnline();
+    const existingList = get().messagesByChat[chatId] ?? [];
+    const replyTarget = opts?.replyToId
+      ? existingList.find((m) => m.id === opts.replyToId)
+      : undefined;
+
     const optimisticMsg: Message = {
       id: clientMsgId,
       conversationId: chatId,
       senderId: get().profile.id,
       clientMsgId,
       text: trimmed,
+      replyToId: opts?.replyToId,
+      replyTo: replyTarget
+        ? {
+            id: replyTarget.id,
+            senderId: replyTarget.senderId,
+            isOwn: replyTarget.isOwn,
+            text: replyTarget.text || "Attachment",
+          }
+        : undefined,
+      attachment,
+      attachmentMeta: attachment
+        ? { objectKey: attachment.objectKey, sizeBytes: attachment.sizeBytes }
+        : undefined,
       timestamp: timeStr,
+      createdAt: now.toISOString(),
       isOwn: true,
-      status: "sending",
+      status: offlineNow ? "pending" : "sending",
     };
+
+    const enqueuePendingMessage = (errorReason?: string) => {
+      clearPendingMessageTimer(clientMsgId);
+      set((state) => {
+        const existingQueue = state.outboxQueue;
+        const alreadyQueued = existingQueue.some(
+          (q) =>
+            (q.type === "send_message" || q.type === "send_attachment") &&
+            q.clientMsgId === clientMsgId
+        );
+        const nextQueue: OfflineQueueItem[] = alreadyQueued
+          ? existingQueue
+          : [
+              ...existingQueue,
+              {
+                id: makeQueueId(),
+                type: "send_message",
+                chatId,
+                text: trimmed,
+                replyToId: opts?.replyToId,
+                clientMsgId,
+                createdAt: now.toISOString(),
+                attempts: 0,
+                lastError: errorReason,
+              },
+            ];
+        offlineStorage.saveOutbox(nextQueue);
+        return {
+          outboxQueue: nextQueue,
+          messagesByChat: {
+            ...state.messagesByChat,
+            [chatId]: (state.messagesByChat[chatId] ?? []).map((m) =>
+              m.clientMsgId === clientMsgId || m.id === clientMsgId
+                ? { ...m, status: "pending", errorMessage: undefined }
+                : m
+            ),
+          },
+        };
+      });
+      saveSnapshotFromState(get());
+    };
+
+    const previewLabel =
+      trimmed || (attachment ? `📎 ${attachment.name}` : "Encrypted message");
 
     set((state) => {
       const existing = state.messagesByChat[chatId] ?? [];
@@ -722,7 +1797,7 @@ export const useAppStore = create<AppState>((set, get) => ({
         ? [
             {
               ...targetConv,
-              lastMessage: trimmed,
+              lastMessage: previewLabel,
               timestamp: timeStr,
               unread: false,
               unreadCount: 0,
@@ -740,6 +1815,11 @@ export const useAppStore = create<AppState>((set, get) => ({
       };
     });
 
+    if (offlineNow) {
+      enqueuePendingMessage("No internet connection");
+      return;
+    }
+
     const markFailed = (errorMessage: string) => {
       clearPendingMessageTimer(clientMsgId);
       set((state) => ({
@@ -752,45 +1832,508 @@ export const useAppStore = create<AppState>((set, get) => ({
           ),
         },
       }));
+      saveSnapshotFromState(get());
     };
 
-    const sentOverWs = socketService.sendMessage(chatId, trimmed, clientMsgId);
-    if (sentOverWs) {
-      clearPendingMessageTimer(clientMsgId);
-      pendingMessageTimers.set(
+    const dispatchEncrypted = async () => {
+      const st = get();
+      const conv = st.conversations.find((c) => c.id === chatId);
+      const envelope = await buildEncryptedEnvelopeForChat({
+        myUserId: st.profile.id,
+        authToken: st.authToken,
+        peerId: conv?.peerId,
+        text: trimmed,
+        attachment,
+      });
+
+      const payload = {
+        ...envelope,
+        replyToId: opts?.replyToId,
+        attachmentMeta: attachment
+          ? { objectKey: attachment.objectKey, sizeBytes: attachment.sizeBytes }
+          : undefined,
         clientMsgId,
-        setTimeout(() => {
-          pendingMessageTimers.delete(clientMsgId);
-          const current = (get().messagesByChat[chatId] ?? []).find(
-            (m) => m.clientMsgId === clientMsgId || m.id === clientMsgId
-          );
-          if (current && current.status === "sending") {
-            markFailed("Delivery timed out. Tap to retry.");
-          }
-        }, 8000)
-      );
-      return;
+      };
+
+      const sendViaHttpWithOfflineFallback = () => {
+        void apiService
+          .sendMessageHttp(chatId, payload, clientMsgId)
+          .then(async (savedRaw) => {
+            clearPendingMessageTimer(clientMsgId);
+            const saved = await decryptMessageForStore(get().profile.id, savedRaw);
+            set((state) => {
+              const nextQueue = state.outboxQueue.filter(
+                (q) =>
+                  !(
+                    (q.type === "send_message" || q.type === "send_attachment") &&
+                    q.clientMsgId === clientMsgId
+                  )
+              );
+              offlineStorage.saveOutbox(nextQueue);
+              return {
+                outboxQueue: nextQueue,
+                messagesByChat: {
+                  ...state.messagesByChat,
+                  [chatId]: mergeMessageList(
+                    state.messagesByChat[chatId] ?? [],
+                    saved
+                  ),
+                },
+              };
+            });
+            saveSnapshotFromState(get());
+          })
+          .catch((err) => {
+            if (isTransientOfflineError(err)) {
+              enqueuePendingMessage(
+                err instanceof Error ? err.message : "Waiting for connection"
+              );
+              return;
+            }
+            markFailed(
+              err instanceof Error
+                ? err.message
+                : "Failed to send. Tap to retry."
+            );
+          });
+      };
+
+      const sentOverWs = socketService.sendMessage(chatId, payload, clientMsgId);
+      if (sentOverWs) {
+        clearPendingMessageTimer(clientMsgId);
+        pendingMessageTimers.set(
+          clientMsgId,
+          setTimeout(() => {
+            pendingMessageTimers.delete(clientMsgId);
+            const current = (get().messagesByChat[chatId] ?? []).find(
+              (m) => m.clientMsgId === clientMsgId || m.id === clientMsgId
+            );
+            if (current && current.status === "sending") {
+              if (!networkMonitor.isOnline()) {
+                enqueuePendingMessage("Connection lost");
+              } else {
+                sendViaHttpWithOfflineFallback();
+              }
+            }
+          }, 6000)
+        );
+        return;
+      }
+
+      sendViaHttpWithOfflineFallback();
+    };
+
+    void dispatchEncrypted().catch((err) => {
+      if (isTransientOfflineError(err)) {
+        enqueuePendingMessage("Waiting for connection");
+      } else {
+        markFailed(
+          err instanceof Error ? err.message : "Encryption failed. Tap to retry."
+        );
+      }
+    });
+  },
+
+  sendAttachmentMessage: async (chatId, params) => {
+    if (params.rawBytes.length === 0) {
+      return { ok: false, error: "Selected file is empty" };
+    }
+    if (params.rawBytes.length > MAX_PERSISTENT_ATTACHMENT_BYTES) {
+      return {
+        ok: false,
+        error: "File exceeds 25 MB. Use P2P WebRTC transfer for larger files.",
+      };
     }
 
-    void apiService
-      .sendMessageHttp(chatId, trimmed, clientMsgId)
-      .then((saved) => {
-        clearPendingMessageTimer(clientMsgId);
+    const now = new Date();
+    const timeStr = now.toLocaleTimeString([], {
+      hour: "2-digit",
+      minute: "2-digit",
+    });
+    const clientMsgId = `att-${Date.now()}-${Math.random()
+      .toString(36)
+      .slice(2, 7)}`;
+    const caption = (params.caption || "").trim();
+
+    const enqueueAttachment = () => {
+      const optimisticMsg: Message = {
+        id: clientMsgId,
+        conversationId: chatId,
+        senderId: get().profile.id,
+        clientMsgId,
+        text: caption,
+        replyToId: params.replyToId,
+        attachment: {
+          objectKey: `pending:${clientMsgId}`,
+          name: params.name,
+          mimeType: params.mimeType,
+          sizeBytes: params.rawBytes.length,
+          fileKey: "",
+          fileNonce: "",
+          localUri: params.localUri,
+        },
+        timestamp: timeStr,
+        createdAt: now.toISOString(),
+        isOwn: true,
+        status: "pending",
+      };
+
+      const rawBase64 = rawBytesToBase64(params.rawBytes);
+      set((state) => {
+        const nextQueue: OfflineQueueItem[] = [
+          ...state.outboxQueue,
+          {
+            id: makeQueueId(),
+            type: "send_attachment",
+            chatId,
+            text: caption,
+            replyToId: params.replyToId,
+            clientMsgId,
+            fileName: params.name,
+            mimeType: params.mimeType,
+            sizeBytes: params.rawBytes.length,
+            rawBase64,
+            createdAt: now.toISOString(),
+            attempts: 0,
+            lastError: "Queued offline",
+          },
+        ];
+        offlineStorage.saveOutbox(nextQueue);
+        const targetConv = state.conversations.find((c) => c.id === chatId);
+        const preview = caption || `📎 ${params.name}`;
+        return {
+          outboxQueue: nextQueue,
+          messagesByChat: {
+            ...state.messagesByChat,
+            [chatId]: mergeMessageList(
+              state.messagesByChat[chatId] ?? [],
+              optimisticMsg
+            ),
+          },
+          conversations: targetConv
+            ? [
+                {
+                  ...targetConv,
+                  lastMessage: preview,
+                  timestamp: timeStr,
+                  unread: false,
+                  unreadCount: 0,
+                },
+                ...state.conversations.filter((c) => c.id !== chatId),
+              ]
+            : state.conversations,
+        };
+      });
+      saveSnapshotFromState(get());
+    };
+
+    if (!networkMonitor.isOnline()) {
+      enqueueAttachment();
+      return { ok: true };
+    }
+
+    try {
+      const uploaded = await encryptAndUploadAttachment({
+        rawBytes: params.rawBytes,
+        name: params.name,
+        mimeType: params.mimeType,
+      });
+      get().sendMessage(chatId, caption, clientMsgId, {
+        replyToId: params.replyToId,
+        attachment: { ...uploaded, localUri: params.localUri },
+      });
+      return { ok: true };
+    } catch (err) {
+      if (isTransientOfflineError(err)) {
+        enqueueAttachment();
+        return { ok: true };
+      }
+      return {
+        ok: false,
+        error:
+          err instanceof Error ? err.message : "Could not upload attachment",
+      };
+    }
+  },
+
+  editMessage: async (chatId, messageId, newText) => {
+    const trimmed = newText.trim();
+    if (!trimmed) {
+      return { ok: false, error: "Message text cannot be empty" };
+    }
+
+    const existingMsg = (get().messagesByChat[chatId] ?? []).find(
+      (m) => m.id === messageId
+    );
+    if (!existingMsg) {
+      return { ok: false, error: "Message not found" };
+    }
+    const editedAt = new Date().toISOString();
+
+    set((state) => ({
+      messagesByChat: {
+        ...state.messagesByChat,
+        [chatId]: (state.messagesByChat[chatId] ?? []).map((m) =>
+          m.id === messageId ? { ...m, text: trimmed, editedAt } : m
+        ),
+      },
+    }));
+    saveSnapshotFromState(get());
+
+    const enqueueEdit = () => {
+      set((state) => {
+        const nextQueue: OfflineQueueItem[] = [
+          ...state.outboxQueue.filter(
+            (q) => !(q.type === "edit_message" && q.messageId === messageId)
+          ),
+          {
+            id: makeQueueId(),
+            type: "edit_message",
+            chatId,
+            messageId,
+            text: trimmed,
+            createdAt: editedAt,
+            attempts: 0,
+          },
+        ];
+        offlineStorage.saveOutbox(nextQueue);
+        return { outboxQueue: nextQueue };
+      });
+    };
+
+    if (!networkMonitor.isOnline() || messageId.startsWith("c-") || messageId.startsWith("att-")) {
+      enqueueEdit();
+      return { ok: true };
+    }
+
+    try {
+      const st = get();
+      const conv = st.conversations.find((c) => c.id === chatId);
+      const envelope = await buildEncryptedEnvelopeForChat({
+        myUserId: st.profile.id,
+        authToken: st.authToken,
+        peerId: conv?.peerId,
+        text: trimmed,
+        attachment: existingMsg.attachment,
+      });
+      const updatedRaw = await apiService.editMessageHttp(
+        chatId,
+        messageId,
+        envelope
+      );
+      const updated = await decryptMessageForStore(st.profile.id, updatedRaw);
+      set((state) => ({
+        messagesByChat: {
+          ...state.messagesByChat,
+          [chatId]: mergeMessageList(
+            state.messagesByChat[chatId] ?? [],
+            updated
+          ),
+        },
+      }));
+      saveSnapshotFromState(get());
+      return { ok: true };
+    } catch (err) {
+      if (isTransientOfflineError(err)) {
+        enqueueEdit();
+        return { ok: true };
+      }
+      // Revert optimistic edit on server rejection
+      set((state) => ({
+        messagesByChat: {
+          ...state.messagesByChat,
+          [chatId]: mergeMessageList(
+            state.messagesByChat[chatId] ?? [],
+            existingMsg
+          ),
+        },
+      }));
+      saveSnapshotFromState(get());
+      return {
+        ok: false,
+        error: err instanceof Error ? err.message : "Could not edit message",
+      };
+    }
+  },
+
+  deleteMessage: async (chatId, messageId) => {
+    const existingMsg = (get().messagesByChat[chatId] ?? []).find(
+      (m) => m.id === messageId
+    );
+    const deletedAt = new Date().toISOString();
+
+    set((state) => ({
+      messagesByChat: {
+        ...state.messagesByChat,
+        [chatId]: (state.messagesByChat[chatId] ?? []).map((m) =>
+          m.id === messageId
+            ? {
+                ...m,
+                text: "Message deleted",
+                deletedAt,
+                attachment: undefined,
+                ciphertext: undefined,
+                nonce: undefined,
+                keyEnvelopes: undefined,
+              }
+            : m
+        ),
+      },
+    }));
+    saveSnapshotFromState(get());
+
+    const enqueueDelete = () => {
+      set((state) => {
+        const nextQueue: OfflineQueueItem[] = [
+          ...state.outboxQueue.filter(
+            (q) => !(q.type === "delete_message" && q.messageId === messageId)
+          ),
+          {
+            id: makeQueueId(),
+            type: "delete_message",
+            chatId,
+            messageId,
+            createdAt: deletedAt,
+            attempts: 0,
+          },
+        ];
+        offlineStorage.saveOutbox(nextQueue);
+        return { outboxQueue: nextQueue };
+      });
+    };
+
+    if (!networkMonitor.isOnline() || messageId.startsWith("c-") || messageId.startsWith("att-")) {
+      enqueueDelete();
+      return { ok: true };
+    }
+
+    try {
+      const updated = await apiService.deleteMessageHttp(chatId, messageId);
+      set((state) => ({
+        messagesByChat: {
+          ...state.messagesByChat,
+          [chatId]: mergeMessageList(
+            state.messagesByChat[chatId] ?? [],
+            updated
+          ),
+        },
+      }));
+      saveSnapshotFromState(get());
+      return { ok: true };
+    } catch (err) {
+      if (isTransientOfflineError(err)) {
+        enqueueDelete();
+        return { ok: true };
+      }
+      if (existingMsg) {
         set((state) => ({
           messagesByChat: {
             ...state.messagesByChat,
             [chatId]: mergeMessageList(
               state.messagesByChat[chatId] ?? [],
-              saved
+              existingMsg
             ),
           },
         }));
-      })
-      .catch((err) => {
-        markFailed(
-          err instanceof Error ? err.message : "Failed to send. Tap to retry."
-        );
+        saveSnapshotFromState(get());
+      }
+      return {
+        ok: false,
+        error: err instanceof Error ? err.message : "Could not delete message",
+      };
+    }
+  },
+
+  toggleReaction: async (chatId, messageId, emoji) => {
+    const existingMsg = (get().messagesByChat[chatId] ?? []).find(
+      (m) => m.id === messageId
+    );
+    if (!existingMsg || existingMsg.deletedAt) return;
+
+    const currentReactions = existingMsg.reactions ?? [];
+    const existingEmoji = currentReactions.find((r) => r.emoji === emoji);
+    const removing = Boolean(existingEmoji?.reactedByMe);
+    const action: "add" | "remove" = removing ? "remove" : "add";
+
+    const nextReactions = removing
+      ? currentReactions
+          .map((r) =>
+            r.emoji === emoji
+              ? { ...r, count: r.count - 1, reactedByMe: false }
+              : r
+          )
+          .filter((r) => r.count > 0)
+      : existingEmoji
+      ? currentReactions.map((r) =>
+          r.emoji === emoji
+            ? { ...r, count: r.count + 1, reactedByMe: true }
+            : r
+        )
+      : [...currentReactions, { emoji, count: 1, reactedByMe: true }];
+
+    set((state) => ({
+      messagesByChat: {
+        ...state.messagesByChat,
+        [chatId]: (state.messagesByChat[chatId] ?? []).map((m) =>
+          m.id === messageId ? { ...m, reactions: nextReactions } : m
+        ),
+      },
+    }));
+    saveSnapshotFromState(get());
+
+    const enqueueReaction = () => {
+      set((state) => {
+        const nextQueue: OfflineQueueItem[] = [
+          ...state.outboxQueue.filter(
+            (q) =>
+              !(
+                q.type === "toggle_reaction" &&
+                q.messageId === messageId &&
+                q.emoji === emoji
+              )
+          ),
+          {
+            id: makeQueueId(),
+            type: "toggle_reaction",
+            chatId,
+            messageId,
+            emoji,
+            action,
+            createdAt: new Date().toISOString(),
+            attempts: 0,
+          },
+        ];
+        offlineStorage.saveOutbox(nextQueue);
+        return { outboxQueue: nextQueue };
       });
+    };
+
+    if (!networkMonitor.isOnline()) {
+      enqueueReaction();
+      return;
+    }
+
+    try {
+      const res = await apiService.toggleReactionHttp(
+        chatId,
+        messageId,
+        emoji,
+        action
+      );
+      set((state) => ({
+        messagesByChat: {
+          ...state.messagesByChat,
+          [chatId]: (state.messagesByChat[chatId] ?? []).map((m) =>
+            m.id === messageId ? { ...m, reactions: res.reactions } : m
+          ),
+        },
+      }));
+      saveSnapshotFromState(get());
+    } catch (err) {
+      if (isTransientOfflineError(err)) {
+        enqueueReaction();
+      }
+    }
   },
 
   retryMessage: (chatId, clientMsgId) => {
@@ -806,35 +2349,67 @@ export const useAppStore = create<AppState>((set, get) => ({
   },
 
   clearChatMessages: async (chatId) => {
-    set((state) => ({
-      messagesByChat: {
-        ...state.messagesByChat,
-        [chatId]: [],
-      },
-      messageHasMoreByChat: {
-        ...state.messageHasMoreByChat,
-        [chatId]: false,
-      },
-      messageCursorByChat: {
-        ...state.messageCursorByChat,
-        [chatId]: null,
-      },
-      conversations: state.conversations.map((conv) =>
-        conv.id === chatId
-          ? {
-              ...conv,
-              lastMessage: "No messages yet",
-              timestamp: "Now",
-              unread: false,
-              unreadCount: 0,
-            }
-          : conv
-      ),
-    }));
+    set((state) => {
+      const nextQueue = state.outboxQueue.filter(
+        (q) => !(q.type === "send_message" && q.chatId === chatId)
+      );
+      offlineStorage.saveOutbox(nextQueue);
+      return {
+        outboxQueue: nextQueue,
+        messagesByChat: {
+          ...state.messagesByChat,
+          [chatId]: [],
+        },
+        messageHasMoreByChat: {
+          ...state.messageHasMoreByChat,
+          [chatId]: false,
+        },
+        messageCursorByChat: {
+          ...state.messageCursorByChat,
+          [chatId]: null,
+        },
+        conversations: state.conversations.map((conv) =>
+          conv.id === chatId
+            ? {
+                ...conv,
+                lastMessage: "No messages yet",
+                timestamp: "Now",
+                unread: false,
+                unreadCount: 0,
+              }
+            : conv
+        ),
+      };
+    });
+    saveSnapshotFromState(get());
+
+    const enqueueClear = () => {
+      const nextQueue: OfflineQueueItem[] = [
+        ...get().outboxQueue.filter(
+          (q) => !(q.type === "clear_chat" && q.chatId === chatId)
+        ),
+        {
+          id: makeQueueId(),
+          type: "clear_chat",
+          chatId,
+          createdAt: new Date().toISOString(),
+          attempts: 0,
+        },
+      ];
+      offlineStorage.saveOutbox(nextQueue);
+      set({ outboxQueue: nextQueue });
+    };
+
+    if (!networkMonitor.isOnline()) {
+      enqueueClear();
+      return;
+    }
     try {
       await apiService.clearConversationMessages(chatId);
-    } catch {
-      // Ignore network errors
+    } catch (err) {
+      if (isTransientOfflineError(err)) {
+        enqueueClear();
+      }
     }
   },
 
@@ -845,9 +2420,39 @@ export const useAppStore = create<AppState>((set, get) => ({
         conv.id === chatId ? { ...conv, unread: false, unreadCount: 0 } : conv
       ),
     }));
+    saveSnapshotFromState(get());
+
+    const enqueueMarkRead = () => {
+      const nextQueue: OfflineQueueItem[] = [
+        ...get().outboxQueue.filter(
+          (q) => !(q.type === "mark_read" && q.chatId === chatId)
+        ),
+        {
+          id: makeQueueId(),
+          type: "mark_read",
+          chatId,
+          sendReadReceipt: sendReceipt,
+          createdAt: new Date().toISOString(),
+          attempts: 0,
+        },
+      ];
+      offlineStorage.saveOutbox(nextQueue);
+      set({ outboxQueue: nextQueue });
+    };
+
+    if (!networkMonitor.isOnline()) {
+      enqueueMarkRead();
+      return;
+    }
     const sentWs = socketService.sendMarkRead(chatId, sendReceipt);
     if (!sentWs) {
-      void apiService.markConversationRead(chatId, sendReceipt).catch(() => {});
+      void apiService
+        .markConversationRead(chatId, sendReceipt)
+        .catch((err) => {
+          if (isTransientOfflineError(err)) {
+            enqueueMarkRead();
+          }
+        });
     }
   },
 
@@ -873,40 +2478,80 @@ export const useAppStore = create<AppState>((set, get) => ({
     return conv.id;
   },
 
-  toggleAddContact: async (contactId) => {
-    set((state) => ({
-      discoverContacts: state.discoverContacts.map((c) =>
-        c.id === contactId ? { ...c, added: !c.added } : c
-      ),
-    }));
-    try {
-      const res = await apiService.toggleContact(contactId);
-      set((state) => ({
-        discoverContacts: state.discoverContacts.map((c) =>
-          c.id === contactId ? { ...c, added: res.added } : c
-        ),
-      }));
-    } catch {
-      // Revert on failure
-      set((state) => ({
-        discoverContacts: state.discoverContacts.map((c) =>
-          c.id === contactId ? { ...c, added: !c.added } : c
-        ),
-      }));
-    }
-  },
-
   loadPendingConnections: async () => {
-    if (!get().isAuthenticated) return;
+    if (!get().isAuthenticated || !networkMonitor.isOnline()) return;
     try {
       const pendingConnections = await apiService.fetchPendingConnections();
       set({ pendingConnections });
+      saveSnapshotFromState(get());
     } catch {
       // Ignore transient errors
     }
   },
 
   sendConnectionRequest: async (targetUserId) => {
+    const enqueueRequest = () => {
+      const pendingId = `pending-req-${Date.now()}`;
+      set((state) => {
+        const contact = state.discoverContacts.find(
+          (c) => c.id === targetUserId
+        );
+        const nextOutgoing = contact
+          ? [
+              ...state.pendingConnections.outgoing,
+              {
+                id: pendingId,
+                requesterId: state.profile.id,
+                recipientId: targetUserId,
+                status: "pending",
+                createdAt: new Date().toISOString(),
+                peer: {
+                  id: contact.id,
+                  name: contact.name,
+                  username: contact.username,
+                  bio: contact.bio,
+                  avatar: contact.avatar,
+                  online: Boolean(contact.online),
+                },
+              },
+            ]
+          : state.pendingConnections.outgoing;
+        return {
+          discoverContacts: state.discoverContacts.map((c) =>
+            c.id === targetUserId
+              ? {
+                  ...c,
+                  connectionStatus: "outgoing_pending",
+                  pendingRequestId: pendingId,
+                }
+              : c
+          ),
+          pendingConnections: {
+            ...state.pendingConnections,
+            outgoing: nextOutgoing,
+          },
+        };
+      });
+      const nextQueue: OfflineQueueItem[] = [
+        ...get().outboxQueue,
+        {
+          id: makeQueueId(),
+          type: "connection_request",
+          targetUserId,
+          createdAt: new Date().toISOString(),
+          attempts: 0,
+        },
+      ];
+      offlineStorage.saveOutbox(nextQueue);
+      set({ outboxQueue: nextQueue });
+      saveSnapshotFromState(get());
+    };
+
+    if (!networkMonitor.isOnline()) {
+      enqueueRequest();
+      return { ok: true };
+    }
+
     try {
       const res = await apiService.sendConnectionRequest(targetUserId);
       set((state) => ({
@@ -924,12 +2569,17 @@ export const useAppStore = create<AppState>((set, get) => ({
             : c
         ),
       }));
+      saveSnapshotFromState(get());
       void get().loadPendingConnections();
       if (res.status === "connected") {
         void get().loadChatData();
       }
       return { ok: true };
     } catch (err) {
+      if (isTransientOfflineError(err)) {
+        enqueueRequest();
+        return { ok: true };
+      }
       return {
         ok: false,
         error:
@@ -941,11 +2591,34 @@ export const useAppStore = create<AppState>((set, get) => ({
   },
 
   sendConnectionRequestByUsername: async (username) => {
+    const enqueueByUsername = () => {
+      const nextQueue: OfflineQueueItem[] = [
+        ...get().outboxQueue,
+        {
+          id: makeQueueId(),
+          type: "connection_request",
+          username,
+          createdAt: new Date().toISOString(),
+          attempts: 0,
+        },
+      ];
+      offlineStorage.saveOutbox(nextQueue);
+      set({ outboxQueue: nextQueue });
+    };
+
+    if (!networkMonitor.isOnline()) {
+      enqueueByUsername();
+      return { ok: true, status: "queued" };
+    }
     try {
       const res = await apiService.sendConnectionRequest({ username });
       void get().loadChatData();
       return { ok: true, status: res.status };
     } catch (err) {
+      if (isTransientOfflineError(err)) {
+        enqueueByUsername();
+        return { ok: true, status: "queued" };
+      }
       return {
         ok: false,
         error:
@@ -957,6 +2630,49 @@ export const useAppStore = create<AppState>((set, get) => ({
   },
 
   cancelConnectionRequest: async (requestId) => {
+    const enqueueCancel = () => {
+      set((state) => ({
+        pendingConnections: {
+          incoming: state.pendingConnections.incoming.filter(
+            (r) => r.id !== requestId
+          ),
+          outgoing: state.pendingConnections.outgoing.filter(
+            (r) => r.id !== requestId
+          ),
+        },
+        discoverContacts: state.discoverContacts.map((c) =>
+          c.pendingRequestId === requestId
+            ? {
+                ...c,
+                added: false,
+                connectionStatus: "none",
+                pendingRequestId: undefined,
+              }
+            : c
+        ),
+      }));
+      if (!requestId.startsWith("pending-req-")) {
+        const nextQueue: OfflineQueueItem[] = [
+          ...get().outboxQueue,
+          {
+            id: makeQueueId(),
+            type: "connection_cancel",
+            requestId,
+            createdAt: new Date().toISOString(),
+            attempts: 0,
+          },
+        ];
+        offlineStorage.saveOutbox(nextQueue);
+        set({ outboxQueue: nextQueue });
+      }
+      saveSnapshotFromState(get());
+    };
+
+    if (!networkMonitor.isOnline() || requestId.startsWith("pending-req-")) {
+      enqueueCancel();
+      return { ok: true };
+    }
+
     try {
       const res = await apiService.cancelConnectionRequest(requestId);
       set((state) => ({
@@ -979,8 +2695,13 @@ export const useAppStore = create<AppState>((set, get) => ({
             : c
         ),
       }));
+      saveSnapshotFromState(get());
       return { ok: true };
     } catch (err) {
+      if (isTransientOfflineError(err)) {
+        enqueueCancel();
+        return { ok: true };
+      }
       return {
         ok: false,
         error:
@@ -992,6 +2713,52 @@ export const useAppStore = create<AppState>((set, get) => ({
   },
 
   respondToConnectionRequest: async (requestId, action) => {
+    const enqueueRespond = () => {
+      const incomingReq = get().pendingConnections.incoming.find(
+        (r) => r.id === requestId
+      );
+      set((state) => ({
+        pendingConnections: {
+          incoming: state.pendingConnections.incoming.filter(
+            (r) => r.id !== requestId
+          ),
+          outgoing: state.pendingConnections.outgoing.filter(
+            (r) => r.id !== requestId
+          ),
+        },
+        discoverContacts: state.discoverContacts.map((c) =>
+          c.id === incomingReq?.requesterId || c.pendingRequestId === requestId
+            ? {
+                ...c,
+                added: action === "accept",
+                connectionStatus:
+                  action === "accept" ? "connected" : "none",
+                pendingRequestId: undefined,
+              }
+            : c
+        ),
+      }));
+      const nextQueue: OfflineQueueItem[] = [
+        ...get().outboxQueue,
+        {
+          id: makeQueueId(),
+          type: "connection_respond",
+          requestId,
+          action,
+          createdAt: new Date().toISOString(),
+          attempts: 0,
+        },
+      ];
+      offlineStorage.saveOutbox(nextQueue);
+      set({ outboxQueue: nextQueue });
+      saveSnapshotFromState(get());
+    };
+
+    if (!networkMonitor.isOnline()) {
+      enqueueRespond();
+      return { ok: true };
+    }
+
     try {
       const res = await apiService.respondToConnectionRequest(
         requestId,
@@ -1018,11 +2785,16 @@ export const useAppStore = create<AppState>((set, get) => ({
             : c
         ),
       }));
+      saveSnapshotFromState(get());
       if (action === "accept") {
         void get().loadChatData();
       }
       return { ok: true, conversationId: res.conversation?.id };
     } catch (err) {
+      if (isTransientOfflineError(err)) {
+        enqueueRespond();
+        return { ok: true };
+      }
       return {
         ok: false,
         error:
@@ -1120,8 +2892,29 @@ export const useAppStore = create<AppState>((set, get) => ({
         readReceipts: nextVal,
       },
     }));
+    saveSnapshotFromState(get());
     if (get().isAuthenticated) {
-      void apiService.updateMe({ readReceipts: nextVal }).catch(() => {});
+      const enqueue = () => {
+        const nextQueue: OfflineQueueItem[] = [
+          ...get().outboxQueue,
+          {
+            id: makeQueueId(),
+            type: "update_settings",
+            patch: { readReceipts: nextVal },
+            createdAt: new Date().toISOString(),
+            attempts: 0,
+          },
+        ];
+        offlineStorage.saveOutbox(nextQueue);
+        set({ outboxQueue: nextQueue });
+      };
+      if (!networkMonitor.isOnline()) {
+        enqueue();
+      } else {
+        void apiService.updateMe({ readReceipts: nextVal }).catch((err) => {
+          if (isTransientOfflineError(err)) enqueue();
+        });
+      }
     }
   },
   toggleMessagePreviews: () => {
@@ -1133,8 +2926,29 @@ export const useAppStore = create<AppState>((set, get) => ({
         messagePreviews: nextVal,
       },
     }));
+    saveSnapshotFromState(get());
     if (get().isAuthenticated) {
-      void apiService.updateMe({ messagePreviews: nextVal }).catch(() => {});
+      const enqueue = () => {
+        const nextQueue: OfflineQueueItem[] = [
+          ...get().outboxQueue,
+          {
+            id: makeQueueId(),
+            type: "update_settings",
+            patch: { messagePreviews: nextVal },
+            createdAt: new Date().toISOString(),
+            attempts: 0,
+          },
+        ];
+        offlineStorage.saveOutbox(nextQueue);
+        set({ outboxQueue: nextQueue });
+      };
+      if (!networkMonitor.isOnline()) {
+        enqueue();
+      } else {
+        void apiService.updateMe({ messagePreviews: nextVal }).catch((err) => {
+          if (isTransientOfflineError(err)) enqueue();
+        });
+      }
     }
   },
   setAppearance: (appearance) => {
@@ -1142,8 +2956,29 @@ export const useAppStore = create<AppState>((set, get) => ({
     set((state) => ({
       settings: { ...state.settings, appearance },
     }));
+    saveSnapshotFromState(get());
     if (get().isAuthenticated) {
-      void apiService.updateMe({ appearance }).catch(() => {});
+      const enqueue = () => {
+        const nextQueue: OfflineQueueItem[] = [
+          ...get().outboxQueue,
+          {
+            id: makeQueueId(),
+            type: "update_settings",
+            patch: { appearance },
+            createdAt: new Date().toISOString(),
+            attempts: 0,
+          },
+        ];
+        offlineStorage.saveOutbox(nextQueue);
+        set({ outboxQueue: nextQueue });
+      };
+      if (!networkMonitor.isOnline()) {
+        enqueue();
+      } else {
+        void apiService.updateMe({ appearance }).catch((err) => {
+          if (isTransientOfflineError(err)) enqueue();
+        });
+      }
     }
   },
 
@@ -1202,6 +3037,7 @@ export const useAppStore = create<AppState>((set, get) => ({
   resetCookies: () => {
     socketService.disconnect();
     Object.values(COOKIE_KEYS).forEach((key) => cookies.remove(key));
+    offlineStorage.clearAll();
     set({
       cookieConsent: null,
       isAuthenticated: false,
@@ -1209,6 +3045,9 @@ export const useAppStore = create<AppState>((set, get) => ({
       authToken: null,
       registrationToken: null,
       wsConnected: false,
+      isSyncingOutbox: false,
+      lastSyncedAt: null,
+      outboxQueue: [],
       activeChatId: null,
       postAuthRedirect: null,
       onboardingSlide: 0,
@@ -1230,12 +3069,16 @@ setUnauthorizedHandler(() => {
   if (!current.isAuthenticated) return;
   socketService.disconnect();
   cookies.remove(COOKIE_KEYS.authToken);
+  offlineStorage.clearAll();
   useAppStore.setState({
     isAuthenticated: false,
     authHydrated: true,
     authToken: null,
     registrationToken: null,
     wsConnected: false,
+    isSyncingOutbox: false,
+    lastSyncedAt: null,
+    outboxQueue: [],
     activeChatId: null,
     conversations: [],
     messagesByChat: {},
@@ -1247,18 +3090,37 @@ setUnauthorizedHandler(() => {
   });
 });
 
+networkMonitor.subscribe((online) => {
+  const state = useAppStore.getState();
+  useAppStore.setState({ isOnline: online });
+  if (online && state.isAuthenticated) {
+    socketService.connect(state.authToken);
+    void useAppStore.getState().flushOutboxQueue();
+    void useAppStore.getState().loadChatData();
+    if (state.activeChatId) {
+      void useAppStore.getState().loadConversationMessages(state.activeChatId);
+    }
+  }
+});
+
 // Subscribe store once to live WebSocket events
 socketService.onEvent((event: SocketEvent) => {
   const state = useAppStore.getState();
 
   if (event.type === "connectionChange") {
     useAppStore.setState({ wsConnected: event.connected });
+    if (event.connected) {
+      networkMonitor.setOnline(true);
+      void useAppStore.getState().flushOutboxQueue();
+    }
     return;
   }
 
   if (event.type === "authenticated") {
+    networkMonitor.setOnline(true);
     const onlineSet = new Set(event.onlineUserIds);
     useAppStore.setState((prev) => ({
+      isOnline: true,
       conversations: prev.conversations.map((conv) => ({
         ...conv,
         online: conv.peerId ? onlineSet.has(conv.peerId) : conv.online,
@@ -1270,6 +3132,7 @@ socketService.onEvent((event: SocketEvent) => {
         online: onlineSet.has(c.id),
       })),
     }));
+    void useAppStore.getState().flushOutboxQueue();
     return;
   }
 
@@ -1326,75 +3189,128 @@ socketService.onEvent((event: SocketEvent) => {
   }
 
   if (event.type === "message") {
-    const { conversationId, message } = event;
-    clearPendingMessageTimer(message.clientMsgId);
+    const { conversationId, message: rawMessage } = event;
+    clearPendingMessageTimer(rawMessage.clientMsgId);
     const isViewingThisChat = state.activeChatId === conversationId;
     const hasConversation = state.conversations.some(
       (c) => c.id === conversationId
     );
 
-    useAppStore.setState((prev) => {
-      const currentMsgs = prev.messagesByChat[conversationId] ?? [];
-      const nextMsgs = mergeMessageList(currentMsgs, message);
+    void decryptMessageForStore(state.profile.id, rawMessage).then((message) => {
+      const latestState = useAppStore.getState();
+      const previewText =
+        message.text ||
+        (message.attachment ? `📎 ${message.attachment.name}` : "Encrypted message");
 
-      const targetConv = prev.conversations.find(
-        (c) => c.id === conversationId
-      );
-      const nextUnread = !message.isOwn && !isViewingThisChat;
-      const nextUnreadCount = nextUnread
-        ? (targetConv?.unreadCount ?? 0) + 1
-        : 0;
+      useAppStore.setState((prev) => {
+        const currentMsgs = prev.messagesByChat[conversationId] ?? [];
+        const nextMsgs = mergeMessageList(currentMsgs, message);
 
-      const updatedConvs = targetConv
-        ? [
-            {
-              ...targetConv,
-              lastMessage: message.text,
-              timestamp: message.timestamp,
-              unread: nextUnread,
-              unreadCount: nextUnreadCount,
-              isTyping: message.isOwn ? targetConv.isTyping : false,
-            },
-            ...prev.conversations.filter((c) => c.id !== conversationId),
-          ]
-        : prev.conversations;
+        const targetConv = prev.conversations.find(
+          (c) => c.id === conversationId
+        );
+        const nextUnread = !message.isOwn && !isViewingThisChat;
+        const nextUnreadCount = nextUnread
+          ? (targetConv?.unreadCount ?? 0) + 1
+          : 0;
 
-      return {
+        const updatedConvs = targetConv
+          ? [
+              {
+                ...targetConv,
+                lastMessage: previewText,
+                timestamp: message.timestamp,
+                unread: nextUnread,
+                unreadCount: nextUnreadCount,
+                isTyping: message.isOwn ? targetConv.isTyping : false,
+              },
+              ...prev.conversations.filter((c) => c.id !== conversationId),
+            ]
+          : prev.conversations;
+
+        const nextQueue = message.clientMsgId
+          ? prev.outboxQueue.filter(
+              (q) =>
+                !(
+                  (q.type === "send_message" || q.type === "send_attachment") &&
+                  q.clientMsgId === message.clientMsgId
+                )
+            )
+          : prev.outboxQueue;
+        if (nextQueue !== prev.outboxQueue) {
+          offlineStorage.saveOutbox(nextQueue);
+        }
+
+        return {
+          outboxQueue: nextQueue,
+          messagesByChat: {
+            ...prev.messagesByChat,
+            [conversationId]: nextMsgs,
+          },
+          conversations: updatedConvs,
+        };
+      });
+      saveSnapshotFromState(useAppStore.getState());
+
+      if (!hasConversation) {
+        void useAppStore.getState().loadChatData();
+      }
+      if (!message.isOwn && isViewingThisChat && !isDocumentHidden()) {
+        useAppStore.getState().markChatRead(conversationId);
+      }
+      if (
+        !message.isOwn &&
+        latestState.browserNotificationsEnabled &&
+        (!isViewingThisChat || isDocumentHidden())
+      ) {
+        const conv = useAppStore
+          .getState()
+          .conversations.find((c) => c.id === conversationId);
+        const senderTitle = conv?.name || "New message";
+        const body = latestState.settings.messagePreviews
+          ? `${conv?.username ? `${conv.username}: ` : ""}${previewText}`
+          : "New private message";
+        showBrowserNotification({
+          title: senderTitle,
+          body,
+          tag: `krypt-msg-${conversationId}`,
+          onClick: () => {
+            useAppStore.setState({ pendingNotificationChatId: conversationId });
+          },
+        });
+      }
+    });
+    return;
+  }
+
+  if (event.type === "message:edit" || event.type === "message:delete") {
+    const { conversationId, message: rawMessage } = event;
+    void decryptMessageForStore(state.profile.id, rawMessage).then((message) => {
+      useAppStore.setState((prev) => ({
         messagesByChat: {
           ...prev.messagesByChat,
-          [conversationId]: nextMsgs,
+          [conversationId]: mergeMessageList(
+            prev.messagesByChat[conversationId] ?? [],
+            message
+          ),
         },
-        conversations: updatedConvs,
-      };
+      }));
+      saveSnapshotFromState(useAppStore.getState());
     });
+    return;
+  }
 
-    if (!hasConversation) {
-      void useAppStore.getState().loadChatData();
-    }
-    if (!message.isOwn && isViewingThisChat && !isDocumentHidden()) {
-      useAppStore.getState().markChatRead(conversationId);
-    }
-    if (
-      !message.isOwn &&
-      state.browserNotificationsEnabled &&
-      (!isViewingThisChat || isDocumentHidden())
-    ) {
-      const conv = useAppStore
-        .getState()
-        .conversations.find((c) => c.id === conversationId);
-      const senderTitle = conv?.name || "New message";
-      const body = state.settings.messagePreviews
-        ? `${conv?.username ? `${conv.username}: ` : ""}${message.text}`
-        : "New private message";
-      showBrowserNotification({
-        title: senderTitle,
-        body,
-        tag: `krypt-msg-${conversationId}`,
-        onClick: () => {
-          useAppStore.setState({ pendingNotificationChatId: conversationId });
-        },
-      });
-    }
+  if (event.type === "message:reaction") {
+    const { conversationId, messageId, reactions } = event;
+    useAppStore.setState((prev) => ({
+      messagesByChat: {
+        ...prev.messagesByChat,
+        [conversationId]: (prev.messagesByChat[conversationId] ?? []).map((m) =>
+          m.id === messageId ? { ...m, reactions } : m
+        ),
+      },
+    }));
+    saveSnapshotFromState(useAppStore.getState());
     return;
   }
 
@@ -1419,6 +3335,7 @@ socketService.onEvent((event: SocketEvent) => {
         },
       };
     });
+    saveSnapshotFromState(useAppStore.getState());
     return;
   }
 
@@ -1441,6 +3358,7 @@ socketService.onEvent((event: SocketEvent) => {
         },
       };
     });
+    saveSnapshotFromState(useAppStore.getState());
     return;
   }
 
@@ -1449,7 +3367,18 @@ socketService.onEvent((event: SocketEvent) => {
     useAppStore.setState((prev) => {
       const msgs = prev.messagesByChat[event.conversationId!];
       if (!msgs) return {};
+      const nextQueue = prev.outboxQueue.filter(
+        (q) =>
+          !(
+            q.type === "send_message" &&
+            q.clientMsgId === event.clientMsgId
+          )
+      );
+      if (nextQueue !== prev.outboxQueue) {
+        offlineStorage.saveOutbox(nextQueue);
+      }
       return {
+        outboxQueue: nextQueue,
         messagesByChat: {
           ...prev.messagesByChat,
           [event.conversationId!]: msgs.map((m) =>
@@ -1460,6 +3389,7 @@ socketService.onEvent((event: SocketEvent) => {
         },
       };
     });
+    saveSnapshotFromState(useAppStore.getState());
     return;
   }
 

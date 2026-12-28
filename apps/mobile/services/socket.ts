@@ -1,11 +1,15 @@
 import {
   CallMode,
+  E2eeKeyEnvelope,
   Message,
+  MessageReaction,
   PendingConnectionRequest,
   UserProfile,
 } from "../types";
 import { resolveWsUrl } from "./api";
 import { COOKIE_KEYS, cookies } from "./cookies";
+import { networkMonitor } from "./network";
+import { offlineStorage } from "./offlineStorage";
 
 export type SocketEvent =
   | { type: "connectionChange"; connected: boolean }
@@ -16,6 +20,14 @@ export type SocketEvent =
       onlineUserIds: string[];
     }
   | { type: "message"; conversationId: string; message: Message }
+  | { type: "message:edit"; conversationId: string; message: Message }
+  | { type: "message:delete"; conversationId: string; message: Message }
+  | {
+      type: "message:reaction";
+      conversationId: string;
+      messageId: string;
+      reactions: MessageReaction[];
+    }
   | { type: "typing"; conversationId: string; userId: string; isTyping: boolean }
   | { type: "presence"; userId: string; online: boolean; lastSeen?: string }
   | {
@@ -172,6 +184,15 @@ class SocketService {
   private tokenOverride: string | null | undefined = undefined;
   private listeners = new Set<SocketListener>();
 
+  constructor() {
+    networkMonitor.subscribe((online) => {
+      if (online && this.shouldReconnect && !this.isConnected()) {
+        this.reconnectAttempts = 0;
+        this.connect(this.tokenOverride);
+      }
+    });
+  }
+
   private emit(event: SocketEvent) {
     this.listeners.forEach((listener) => {
       try {
@@ -202,9 +223,15 @@ class SocketService {
       return;
     }
 
+    if (!networkMonitor.isOnline()) {
+      return;
+    }
+
     const activeToken =
-      this.tokenOverride ?? cookies.get(COOKIE_KEYS.authToken);
-    const url = resolveWsUrl(activeToken);
+      this.tokenOverride ??
+      cookies.get(COOKIE_KEYS.authToken) ??
+      offlineStorage.getAuthToken();
+    const url = resolveWsUrl();
 
     try {
       const socket = new WebSocket(url);
@@ -214,6 +241,10 @@ class SocketService {
         if (this.ws !== socket) return;
         this.connected = true;
         this.reconnectAttempts = 0;
+        networkMonitor.setOnline(true);
+        if (activeToken) {
+          this.sendJson({ type: "auth", token: activeToken });
+        }
         this.emit({ type: "connectionChange", connected: true });
       };
 
@@ -297,14 +328,70 @@ class SocketService {
 
   sendMessage(
     conversationId: string,
-    text: string,
+    payload:
+      | string
+      | {
+          text?: string;
+          ciphertext?: string;
+          nonce?: string;
+          senderDeviceId?: string;
+          keyEnvelopes?: Record<string, E2eeKeyEnvelope>;
+          replyToId?: string;
+          attachmentMeta?: { objectKey: string; sizeBytes: number };
+          clientMsgId?: string;
+        },
     clientMsgId?: string
   ): boolean {
+    const body =
+      typeof payload === "string"
+        ? { text: payload, clientMsgId }
+        : { ...payload, clientMsgId: payload.clientMsgId ?? clientMsgId };
     return this.sendJson({
       type: "sendMessage",
       conversationId,
-      text,
-      clientMsgId,
+      ...body,
+    });
+  }
+
+  editMessage(
+    conversationId: string,
+    messageId: string,
+    payload: {
+      text?: string;
+      ciphertext?: string;
+      nonce?: string;
+      senderDeviceId?: string;
+      keyEnvelopes?: Record<string, E2eeKeyEnvelope>;
+    }
+  ): boolean {
+    return this.sendJson({
+      type: "editMessage",
+      conversationId,
+      messageId,
+      ...payload,
+    });
+  }
+
+  deleteMessage(conversationId: string, messageId: string): boolean {
+    return this.sendJson({
+      type: "deleteMessage",
+      conversationId,
+      messageId,
+    });
+  }
+
+  reactMessage(
+    conversationId: string,
+    messageId: string,
+    emoji: string,
+    action?: "add" | "remove"
+  ): boolean {
+    return this.sendJson({
+      type: "reactMessage",
+      conversationId,
+      messageId,
+      emoji,
+      action,
     });
   }
 
