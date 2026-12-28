@@ -19,7 +19,7 @@ services:
     restart: unless-stopped
 
   minio:
-    image: minio/minio:latest
+    image: pgsty/minio:latest
     container_name: krypt-minio
     command: server /data --console-address ":9001"
     ports:
@@ -31,7 +31,7 @@ services:
     volumes:
       - minio_data:/data
     healthcheck:
-      test: ["CMD", "mc", "ready", "local"]
+      test: ["CMD", "curl", "-sf", "http://127.0.0.1:9000/minio/health/live"]
       interval: 10s
       timeout: 5s
       retries: 5
@@ -39,7 +39,7 @@ services:
     restart: unless-stopped
 
   minio-init:
-    image: minio/mc:latest
+    image: pgsty/mc:latest
     container_name: krypt-minio-init
     depends_on:
       minio:
@@ -53,7 +53,7 @@ services:
     restart: "no"
 
   coturn:
-    image: coturn/coturn:4.6-alpine
+    image: coturn/coturn:latest
     container_name: krypt-coturn
     ports:
       - "3478:3478/udp"
