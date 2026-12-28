@@ -1,14 +1,13 @@
 import test from "node:test";
 import assert from "node:assert/strict";
 import {
-    createOtpChallenge,
     normalizePhone,
     parseDeviceLabel,
     sanitizeUsername,
     signToken,
-    verifyOtpChallenge,
     verifyToken,
-} from "../src/auth.js";
+} from "../src/services/auth.js";
+import { generateOtpCode, hashOtp } from "../src/services/otp.js";
 
 test("normalizePhone normalizes country code and strips punctuation", () => {
     assert.equal(normalizePhone("+1", "(555) 019-2834"), "+15550192834");
@@ -39,7 +38,10 @@ test("parseDeviceLabel extracts readable browser and OS labels", () => {
 });
 
 test("signToken and verifyToken verify valid tokens and reject tampered or expired ones", () => {
-    const token = signToken({ type: "session", sub: "user-1", jti: "sess-1" }, 60_000);
+    const token = signToken(
+        { type: "session", sub: "user-1", jti: "sess-1" },
+        60_000
+    );
     const verified = verifyToken(token);
     assert.equal(verified?.sub, "user-1");
     assert.equal(verified?.jti, "sess-1");
@@ -52,14 +54,16 @@ test("signToken and verifyToken verify valid tokens and reject tampered or expir
     assert.equal(verifyToken(expired), null);
 });
 
-test("createOtpChallenge and verifyOtpChallenge enforce format and verify codes", () => {
-    const phone = "+15559990000";
-    const issued = createOtpChallenge(phone);
-    assert.equal(issued.length, 6);
+test("generateOtpCode and hashOtp produce 6-digit production codes and deterministic HMAC hashes", () => {
+    const prodCode = generateOtpCode(true, "123456");
+    assert.match(prodCode, /^\d{6}$/);
 
-    const tooShort = verifyOtpChallenge(phone, "123");
-    assert.equal(tooShort.ok, false);
+    const devCode = generateOtpCode(false, "654321");
+    assert.equal(devCode, "654321");
 
-    const ok = verifyOtpChallenge(phone, issued);
-    assert.equal(ok.ok, true);
+    const h1 = hashOtp("+15550192834", "654321", "secret-1");
+    const h2 = hashOtp("+15550192834", "654321", "secret-1");
+    const h3 = hashOtp("+15550192834", "654321", "secret-2");
+    assert.equal(h1, h2);
+    assert.notEqual(h1, h3);
 });

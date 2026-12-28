@@ -1,0 +1,198 @@
+generator client {
+  provider = "prisma-client-js"
+}
+
+datasource db {
+  provider = "postgresql"
+}
+
+model User {
+  id              String    @id @db.Uuid
+  phone           String    @unique @db.VarChar(24)
+  name            String    @db.VarChar(120)
+  username        String    @unique @db.VarChar(32)
+  bio             String    @default("New on KRYPT.") @db.Text
+  avatar          String    @default("") @db.Text
+  verifiedDevices Int       @default(1) @map("verified_devices")
+  passcodeLabel   String    @default("6-digit PIN") @map("passcode_label") @db.VarChar(64)
+  appearance      String    @default("light") @db.VarChar(16)
+  readReceipts    Boolean   @default(true) @map("read_receipts")
+  messagePreviews Boolean   @default(true) @map("message_previews")
+  lastSeenAt      DateTime? @map("last_seen_at") @db.Timestamptz
+  createdAt       DateTime  @default(now()) @map("created_at") @db.Timestamptz
+  updatedAt       DateTime  @default(now()) @map("updated_at") @db.Timestamptz
+
+  sessions         UserSession[]
+  deviceKeys       DeviceKey[]
+  keyBackup        KeyBackup?
+  blockedByMe      BlockedUser[]             @relation("Blocker")
+  blockedMe        BlockedUser[]             @relation("Blocked")
+  contactsOwned    UserContact[]             @relation("ContactOwner")
+  contactOf        UserContact[]             @relation("ContactTarget")
+  sentRequests     ConnectionRequest[]       @relation("Requester")
+  receivedRequests ConnectionRequest[]       @relation("Recipient")
+  participants     ConversationParticipant[]
+  messages         Message[]
+  reactions        MessageReaction[]
+
+  @@map("users")
+}
+
+model OtpChallenge {
+  phone      String   @id @db.VarChar(24)
+  codeHash   String   @map("code_hash") @db.VarChar(128)
+  expiresAt  DateTime @map("expires_at") @db.Timestamptz
+  attempts   Int      @default(0)
+  lastSentAt DateTime @default(now()) @map("last_sent_at") @db.Timestamptz
+  createdAt  DateTime @default(now()) @map("created_at") @db.Timestamptz
+
+  @@map("otp_challenges")
+}
+
+model UserSession {
+  id          String    @id @db.Uuid
+  userId      String    @map("user_id") @db.Uuid
+  deviceLabel String    @default("Web Browser") @map("device_label") @db.VarChar(120)
+  userAgent   String    @default("") @map("user_agent") @db.Text
+  createdAt   DateTime  @default(now()) @map("created_at") @db.Timestamptz
+  lastSeenAt  DateTime  @default(now()) @map("last_seen_at") @db.Timestamptz
+  revokedAt   DateTime? @map("revoked_at") @db.Timestamptz
+
+  user      User       @relation(fields: [userId], references: [id], onDelete: Cascade)
+  deviceKey DeviceKey?
+
+  @@map("user_sessions")
+}
+
+model DeviceKey {
+  id           String    @id @db.Uuid
+  userId       String    @map("user_id") @db.Uuid
+  sessionId    String    @unique @map("session_id") @db.Uuid
+  publicKey    String    @map("public_key") @db.Text
+  keyAlgorithm String    @default("x25519") @map("key_algorithm") @db.VarChar(32)
+  createdAt    DateTime  @default(now()) @map("created_at") @db.Timestamptz
+  revokedAt    DateTime? @map("revoked_at") @db.Timestamptz
+
+  user    User        @relation(fields: [userId], references: [id], onDelete: Cascade)
+  session UserSession @relation(fields: [sessionId], references: [id], onDelete: Cascade)
+
+  @@index([userId], map: "idx_device_keys_user")
+  @@map("device_keys")
+}
+
+model KeyBackup {
+  userId               String   @id @map("user_id") @db.Uuid
+  encryptedPrivateKeys String   @map("encrypted_private_keys") @db.Text
+  kdfSalt              String   @map("kdf_salt") @db.Text
+  kdfParams            Json     @map("kdf_params")
+  version              Int      @default(1)
+  updatedAt            DateTime @default(now()) @map("updated_at") @db.Timestamptz
+
+  user User @relation(fields: [userId], references: [id], onDelete: Cascade)
+
+  @@map("key_backups")
+}
+
+model BlockedUser {
+  blockerId String   @map("blocker_id") @db.Uuid
+  blockedId String   @map("blocked_id") @db.Uuid
+  createdAt DateTime @default(now()) @map("created_at") @db.Timestamptz
+
+  blocker User @relation("Blocker", fields: [blockerId], references: [id], onDelete: Cascade)
+  blocked User @relation("Blocked", fields: [blockedId], references: [id], onDelete: Cascade)
+
+  @@id([blockerId, blockedId])
+  @@index([blockedId], map: "idx_blocked_users_blocked")
+  @@map("blocked_users")
+}
+
+model UserContact {
+  ownerId   String   @map("owner_id") @db.Uuid
+  contactId String   @map("contact_id") @db.Uuid
+  createdAt DateTime @default(now()) @map("created_at") @db.Timestamptz
+
+  owner   User @relation("ContactOwner", fields: [ownerId], references: [id], onDelete: Cascade)
+  contact User @relation("ContactTarget", fields: [contactId], references: [id], onDelete: Cascade)
+
+  @@id([ownerId, contactId])
+  @@map("user_contacts")
+}
+
+model ConnectionRequest {
+  id          String    @id @db.Uuid
+  requesterId String    @map("requester_id") @db.Uuid
+  recipientId String    @map("recipient_id") @db.Uuid
+  status      String    @default("pending") @db.VarChar(16)
+  createdAt   DateTime  @default(now()) @map("created_at") @db.Timestamptz
+  respondedAt DateTime? @map("responded_at") @db.Timestamptz
+
+  requester User @relation("Requester", fields: [requesterId], references: [id], onDelete: Cascade)
+  recipient User @relation("Recipient", fields: [recipientId], references: [id], onDelete: Cascade)
+
+  @@map("connection_requests")
+}
+
+model Conversation {
+  id        String   @id @db.Uuid
+  directKey String   @unique @map("direct_key") @db.VarChar(100)
+  createdAt DateTime @default(now()) @map("created_at") @db.Timestamptz
+  updatedAt DateTime @default(now()) @map("updated_at") @db.Timestamptz
+
+  participants ConversationParticipant[]
+  messages     Message[]
+
+  @@map("conversations")
+}
+
+model ConversationParticipant {
+  conversationId String    @map("conversation_id") @db.Uuid
+  userId         String    @map("user_id") @db.Uuid
+  lastReadAt     DateTime? @map("last_read_at") @db.Timestamptz
+  clearedAt      DateTime? @map("cleared_at") @db.Timestamptz
+
+  conversation Conversation @relation(fields: [conversationId], references: [id], onDelete: Cascade)
+  user         User         @relation(fields: [userId], references: [id], onDelete: Cascade)
+
+  @@id([conversationId, userId])
+  @@map("conversation_participants")
+}
+
+model Message {
+  id             String    @id @db.Uuid
+  conversationId String    @map("conversation_id") @db.Uuid
+  senderId       String    @map("sender_id") @db.Uuid
+  clientMsgId    String?   @map("client_msg_id") @db.VarChar(128)
+  body           String    @default("") @db.Text
+  ciphertext     String?   @db.Text
+  nonce          String?   @db.Text
+  senderDeviceId String?   @map("sender_device_id") @db.Uuid
+  keyEnvelopes   Json?     @map("key_envelopes")
+  replyToId      String?   @map("reply_to_id") @db.Uuid
+  attachmentMeta Json?     @map("attachment_meta")
+  status         String    @default("sent") @db.VarChar(16)
+  editedAt       DateTime? @map("edited_at") @db.Timestamptz
+  deletedAt      DateTime? @map("deleted_at") @db.Timestamptz
+  createdAt      DateTime  @default(now()) @map("created_at") @db.Timestamptz
+
+  conversation Conversation      @relation(fields: [conversationId], references: [id], onDelete: Cascade)
+  sender       User              @relation(fields: [senderId], references: [id], onDelete: Cascade)
+  replyTo      Message?          @relation("MessageReplies", fields: [replyToId], references: [id], onDelete: SetNull)
+  replies      Message[]         @relation("MessageReplies")
+  reactions    MessageReaction[]
+
+  @@index([conversationId, createdAt(sort: Desc), id(sort: Desc)], map: "idx_messages_conversation_created_id")
+  @@map("messages")
+}
+
+model MessageReaction {
+  messageId String   @map("message_id") @db.Uuid
+  userId    String   @map("user_id") @db.Uuid
+  emoji     String   @db.VarChar(32)
+  createdAt DateTime @default(now()) @map("created_at") @db.Timestamptz
+
+  message Message @relation(fields: [messageId], references: [id], onDelete: Cascade)
+  user    User    @relation(fields: [userId], references: [id], onDelete: Cascade)
+
+  @@id([messageId, userId, emoji])
+  @@map("message_reactions")
+}

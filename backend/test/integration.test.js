@@ -1,10 +1,23 @@
 import test from "node:test";
 import assert from "node:assert/strict";
+import fs from "fs/promises";
+import path from "path";
 import http from "http";
+import { fileURLToPath } from "url";
 import { WebSocket } from "ws";
 import { createApp } from "../src/app.js";
-import { closeDb, initDb, pingDb, query } from "../src/db.js";
-import { attachWebSocketServer } from "../src/websocket.js";
+import { closeDb, initDb, pingDb, pool, prisma } from "../src/db.js";
+import { attachWebSocketServer } from "../src/ws/websocket.js";
+
+const __dirname = path.dirname(fileURLToPath(import.meta.url));
+const INIT_MIGRATION_PATH = path.resolve(
+    __dirname,
+    "../prisma/migrations/20261227000000_init/migration.sql"
+);
+const E2EE_MIGRATION_PATH = path.resolve(
+    __dirname,
+    "../prisma/migrations/20261227010000_e2ee_media_rich_messages/migration.sql"
+);
 
 function randomDigits(len = 7) {
     return String(Math.floor(Math.random() * 10 ** len)).padStart(len, "0");
@@ -36,10 +49,13 @@ function waitForWsMessage(ws, predicate, timeoutMs = 4000) {
 }
 
 async function connectWs(wsUrl, token) {
-    const ws = new WebSocket(`${wsUrl}?token=${encodeURIComponent(token)}`);
+    const ws = new WebSocket(wsUrl);
     const authPromise = waitForWsMessage(ws, (m) => m.type === "authenticated");
     await new Promise((resolve, reject) => {
-        ws.once("open", resolve);
+        ws.once("open", () => {
+            ws.send(JSON.stringify({ type: "auth", token }));
+            resolve();
+        });
         ws.once("error", reject);
     });
     const authEvent = await authPromise;
@@ -50,14 +66,25 @@ test("PostgreSQL, REST API, and WebSocket integration", async (t) => {
     let dbAvailable = false;
     try {
         await pingDb();
-        await initDb();
+        const sql1 = await fs.readFile(INIT_MIGRATION_PATH, "utf8");
+        const sql2 = await fs.readFile(E2EE_MIGRATION_PATH, "utf8");
+        await pool.query(sql1);
+        await pool.query(sql2);
+        await initDb({ seed: true });
         dbAvailable = true;
     } catch {
         dbAvailable = false;
     }
 
     if (!dbAvailable) {
-        t.skip("PostgreSQL is not reachable at DATABASE_URL; skipping DB integration tests");
+        if (process.env.REQUIRE_DB_TESTS === "1") {
+            assert.fail(
+                "PostgreSQL is not reachable at DATABASE_URL while REQUIRE_DB_TESTS=1"
+            );
+        }
+        t.skip(
+            "PostgreSQL is not reachable at DATABASE_URL; skipping DB integration tests"
+        );
         return;
     }
 
@@ -72,10 +99,10 @@ test("PostgreSQL, REST API, and WebSocket integration", async (t) => {
 
     const createdUserIds = [];
 
-    async function api(path, { method = "GET", token = null, body = null } = {}) {
+    async function api(pathName, { method = "GET", token = null, body = null } = {}) {
         const headers = { "Content-Type": "application/json" };
         if (token) headers.Authorization = `Bearer ${token}`;
-        const res = await fetch(`${baseUrl}${path}`, {
+        const res = await fetch(`${baseUrl}${pathName}`, {
             method,
             headers,
             body: body ? JSON.stringify(body) : undefined,
@@ -121,21 +148,24 @@ test("PostgreSQL, REST API, and WebSocket integration", async (t) => {
 
     t.after(async () => {
         if (createdUserIds.length > 0) {
-            await query(
-                `
-                DELETE FROM conversations c
-                WHERE EXISTS (
-                    SELECT 1 FROM conversation_participants cp
-                    WHERE cp.conversation_id = c.id AND cp.user_id = ANY($1::uuid[])
-                );
-                `,
-                [createdUserIds]
-            ).catch(() => {});
-            await query("DELETE FROM users WHERE id = ANY($1::uuid[]);", [
-                createdUserIds,
-            ]).catch(() => {});
+            await prisma.conversation
+                .deleteMany({
+                    where: {
+                        participants: {
+                            some: { userId: { in: createdUserIds } },
+                        },
+                    },
+                })
+                .catch(() => {});
+            await prisma.user
+                .deleteMany({
+                    where: { id: { in: createdUserIds } },
+                })
+                .catch(() => {});
         }
-        await new Promise((resolve) => closeWebSocketServer(() => server.close(resolve)));
+        await new Promise((resolve) =>
+            closeWebSocketServer(() => server.close(resolve))
+        );
         await closeDb();
     });
 
@@ -149,8 +179,6 @@ test("PostgreSQL, REST API, and WebSocket integration", async (t) => {
         assert.equal(ready.json.status, "ready");
 
         for (const protectedPath of [
-            "/api/stats",
-            "/api/users",
             "/api/auth/me",
             "/api/conversations",
             "/api/users/discover",
@@ -163,6 +191,11 @@ test("PostgreSQL, REST API, and WebSocket integration", async (t) => {
                 401,
                 `${protectedPath} should reject unauthenticated requests`
             );
+        }
+
+        for (const removedPath of ["/api/stats", "/api/users"]) {
+            const res = await api(removedPath);
+            assert.equal(res.status, 404);
         }
     });
 
@@ -216,7 +249,6 @@ test("PostgreSQL, REST API, and WebSocket integration", async (t) => {
         });
         assert.equal(conflict.status, 409);
 
-        // Restore readReceipts for receipt tests below
         const restore = await api("/api/auth/me", {
             method: "PATCH",
             token: alice.token,
@@ -226,6 +258,7 @@ test("PostgreSQL, REST API, and WebSocket integration", async (t) => {
     });
 
     await t.test("active sessions can be listed and revoked", async () => {
+        // Wait briefly or issue directly since this is the first login OTP for alice
         const reqOtp = await api("/api/auth/request-otp", {
             method: "POST",
             body: { countryCode: "+1", phone: alice.phone, mode: "login" },
@@ -241,7 +274,9 @@ test("PostgreSQL, REST API, and WebSocket integration", async (t) => {
         assert.equal(login2.status, 200);
         const token2 = login2.json.token;
 
-        const sessionsRes = await api("/api/auth/sessions", { token: alice.token });
+        const sessionsRes = await api("/api/auth/sessions", {
+            token: alice.token,
+        });
         assert.equal(sessionsRes.status, 200);
         assert.equal(sessionsRes.json.sessions.length, 2);
 
@@ -291,7 +326,6 @@ test("PostgreSQL, REST API, and WebSocket integration", async (t) => {
         assert.equal(direct.status, 200);
         convId = direct.json.conversation.id;
 
-        // Send 3 messages while Bob is offline -> status should be 'sent'
         const clientMsgId = "dedup-msg-1";
         const m1 = await api(`/api/conversations/${convId}/messages`, {
             method: "POST",
@@ -301,7 +335,6 @@ test("PostgreSQL, REST API, and WebSocket integration", async (t) => {
         assert.equal(m1.status, 201);
         assert.equal(m1.json.message.status, "sent");
 
-        // Duplicate retry with same clientMsgId returns 200 without duplicating
         const m1Dup = await api(`/api/conversations/${convId}/messages`, {
             method: "POST",
             token: alice.token,
@@ -323,13 +356,11 @@ test("PostgreSQL, REST API, and WebSocket integration", async (t) => {
         assert.equal(m2.status, 201);
         assert.equal(m3.status, 201);
 
-        // Bob's conversation list reports unreadCount = 3
         const bobConvs = await api("/api/conversations", { token: bob.token });
         const bobConv = bobConvs.json.conversations.find((c) => c.id === convId);
         assert.equal(bobConv?.unreadCount, 3);
         assert.equal(bobConv?.unread, true);
 
-        // Cursor pagination: limit 2 returns newest 2 (msg 2, msg 3) + hasMore: true
         const page1 = await api(
             `/api/conversations/${convId}/messages?limit=2`,
             { token: alice.token }
@@ -354,7 +385,6 @@ test("PostgreSQL, REST API, and WebSocket integration", async (t) => {
             ["msg 1"]
         );
 
-        // Alice connects WS; then Bob connects WS -> Alice receives deliveryReceipt for msg 1..3
         const { ws: aliceWs } = await connectWs(wsUrl, alice.token);
         const deliveryPromise = waitForWsMessage(
             aliceWs,
@@ -364,7 +394,6 @@ test("PostgreSQL, REST API, and WebSocket integration", async (t) => {
         const deliveryEvt = await deliveryPromise;
         assert.equal(deliveryEvt.messageIds.length, 3);
 
-        // Bob marks conversation read -> Alice receives readReceipt
         const readPromise = waitForWsMessage(
             aliceWs,
             (m) => m.type === "readReceipt" && m.conversationId === convId
@@ -391,13 +420,17 @@ test("PostgreSQL, REST API, and WebSocket integration", async (t) => {
         assert.equal(blockRes.status, 200);
         assert.equal(blockRes.json.blocked, true);
 
-        const discoverRes = await api("/api/users/discover", { token: alice.token });
+        const discoverRes = await api("/api/users/discover", {
+            token: alice.token,
+        });
         assert.equal(
             discoverRes.json.contacts.some((c) => c.id === bob.user.id),
             false
         );
 
-        const blockedList = await api("/api/users/blocked", { token: alice.token });
+        const blockedList = await api("/api/users/blocked", {
+            token: alice.token,
+        });
         assert.equal(blockedList.status, 200);
         assert.equal(blockedList.json.blockedUsers[0]?.id, bob.user.id);
 
@@ -442,7 +475,9 @@ test("PostgreSQL, REST API, and WebSocket integration", async (t) => {
 
     await t.test("connection request by username, cancel with WS push, ICE config, and WebRTC signaling relay work end-to-end", async () => {
         const carol = await registerUser("carol");
-        const iceRes = await api("/api/webrtc/ice-config", { token: alice.token });
+        const iceRes = await api("/api/webrtc/ice-config", {
+            token: alice.token,
+        });
         assert.equal(iceRes.status, 200);
         assert.ok(Array.isArray(iceRes.json.iceServers));
         assert.ok(iceRes.json.iceServers.length >= 1);
@@ -452,7 +487,6 @@ test("PostgreSQL, REST API, and WebSocket integration", async (t) => {
         const { ws: bobWs2 } = await connectWs(wsUrl, bob.token);
         const { ws: carolWs } = await connectWs(wsUrl, carol.token);
 
-        // Connection request by @username + cancel with WS push
         const connReqPromise = waitForWsMessage(
             carolWs,
             (m) => m.type === "connection:request"
@@ -494,7 +528,6 @@ test("PostgreSQL, REST API, and WebSocket integration", async (t) => {
         });
         assert.equal(carolPendingAfter.json.incoming.length, 0);
 
-        // WebRTC call signaling + multi-tab call-claimed
         const invitePromise = waitForWsMessage(
             bobWs1,
             (m) => m.type === "rtc:call-invite" && m.callId === "call-1"
@@ -529,7 +562,6 @@ test("PostgreSQL, REST API, and WebSocket integration", async (t) => {
         await acceptCallPromise;
         await claimedPromise;
 
-        // WebRTC file offer + accept relay
         const fileOfferPromise = waitForWsMessage(
             bobWs1,
             (m) => m.type === "rtc:file-offer" && m.transferId === "tx-1"
@@ -547,7 +579,6 @@ test("PostgreSQL, REST API, and WebSocket integration", async (t) => {
         const fileOfferEvt = await fileOfferPromise;
         assert.equal(fileOfferEvt.size, 1073741824);
 
-        // Signaling blocked when user is blocked
         await api(`/api/users/${bob.user.id}/block`, {
             method: "POST",
             token: alice.token,
