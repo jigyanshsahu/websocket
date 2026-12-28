@@ -67,19 +67,40 @@ model UserSession {
 }
 
 model DeviceKey {
-  id           String    @id @db.Uuid
-  userId       String    @map("user_id") @db.Uuid
-  sessionId    String    @unique @map("session_id") @db.Uuid
-  publicKey    String    @map("public_key") @db.Text
-  keyAlgorithm String    @default("x25519") @map("key_algorithm") @db.VarChar(32)
-  createdAt    DateTime  @default(now()) @map("created_at") @db.Timestamptz
-  revokedAt    DateTime? @map("revoked_at") @db.Timestamptz
+  id              String    @id @db.Uuid
+  userId          String    @map("user_id") @db.Uuid
+  sessionId       String    @unique @map("session_id") @db.Uuid
+  publicKey       String    @map("public_key") @db.Text
+  identitySignKey String?   @map("identity_sign_key") @db.Text
+  signedPreKeyId  Int?      @map("signed_pre_key_id")
+  signedPreKeyPub String?   @map("signed_pre_key_pub") @db.Text
+  signedPreKeySig String?   @map("signed_pre_key_sig") @db.Text
+  preKeysUpdatedAt DateTime? @map("pre_keys_updated_at") @db.Timestamptz
+  keyAlgorithm    String    @default("x25519") @map("key_algorithm") @db.VarChar(32)
+  createdAt       DateTime  @default(now()) @map("created_at") @db.Timestamptz
+  revokedAt       DateTime? @map("revoked_at") @db.Timestamptz
 
-  user    User        @relation(fields: [userId], references: [id], onDelete: Cascade)
-  session UserSession @relation(fields: [sessionId], references: [id], onDelete: Cascade)
+  user           User            @relation(fields: [userId], references: [id], onDelete: Cascade)
+  session        UserSession     @relation(fields: [sessionId], references: [id], onDelete: Cascade)
+  oneTimePreKeys OneTimePreKey[]
 
   @@index([userId], map: "idx_device_keys_user")
   @@map("device_keys")
+}
+
+model OneTimePreKey {
+  id          String    @id @db.Uuid
+  deviceKeyId String    @map("device_key_id") @db.Uuid
+  keyId       Int       @map("key_id")
+  publicKey   String    @map("public_key") @db.Text
+  createdAt   DateTime  @default(now()) @map("created_at") @db.Timestamptz
+  usedAt      DateTime? @map("used_at") @db.Timestamptz
+
+  deviceKey DeviceKey @relation(fields: [deviceKeyId], references: [id], onDelete: Cascade)
+
+  @@unique([deviceKeyId, keyId], map: "uq_one_time_prekey_device_key_id")
+  @@index([deviceKeyId, usedAt], map: "idx_one_time_prekeys_available")
+  @@map("one_time_pre_keys")
 }
 
 model KeyBackup {

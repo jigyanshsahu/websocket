@@ -1,9 +1,12 @@
 import express from "express";
 import { requireAuth } from "../services/auth.js";
 import {
+    fetchPreKeyBundlesForUser,
+    getAvailablePreKeyCount,
     getKeyBackup,
     listActiveUserDeviceKeys,
     registerDeviceKey,
+    uploadPreKeyBundle,
     upsertKeyBackup,
 } from "../services/keys.js";
 
@@ -11,11 +14,20 @@ export function createKeysRouter() {
     const router = express.Router();
 
     router.post("/device", requireAuth, async (req, res) => {
-        const { publicKey, keyAlgorithm } = req.body || {};
+        const {
+            publicKey,
+            identitySignKey,
+            signedPreKey,
+            oneTimePreKeys,
+            keyAlgorithm,
+        } = req.body || {};
         const result = await registerDeviceKey({
             userId: req.user.id,
             sessionId: req.tokenPayload?.jti,
             publicKey,
+            identitySignKey,
+            signedPreKey,
+            oneTimePreKeys,
             keyAlgorithm,
         });
         if (result.error) {
@@ -23,6 +35,47 @@ export function createKeysRouter() {
             return;
         }
         res.status(201).json(result);
+    });
+
+    router.put("/prekeys", requireAuth, async (req, res) => {
+        const { identitySignKey, signedPreKey, oneTimePreKeys } =
+            req.body || {};
+        const result = await uploadPreKeyBundle({
+            userId: req.user.id,
+            sessionId: req.tokenPayload?.jti,
+            identitySignKey,
+            signedPreKey,
+            oneTimePreKeys,
+        });
+        if (result.error) {
+            res.status(result.status || 400).json({ error: result.error });
+            return;
+        }
+        res.json(result);
+    });
+
+    router.get("/prekeys/count", requireAuth, async (req, res) => {
+        const result = await getAvailablePreKeyCount(
+            req.user.id,
+            req.tokenPayload?.jti
+        );
+        if (result.error) {
+            res.status(result.status || 400).json({ error: result.error });
+            return;
+        }
+        res.json(result);
+    });
+
+    router.get("/bundle/:userId", requireAuth, async (req, res) => {
+        const result = await fetchPreKeyBundlesForUser(
+            req.user.id,
+            req.params.userId
+        );
+        if (result.error) {
+            res.status(result.status || 400).json({ error: result.error });
+            return;
+        }
+        res.json(result);
     });
 
     router.get("/user/:userId", requireAuth, async (req, res) => {
