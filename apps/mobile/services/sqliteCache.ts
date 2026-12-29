@@ -1,11 +1,17 @@
-import { asc, eq } from "drizzle-orm";
-import { enqueueDbWrite, getOrmDb } from "../db/client";
+import { and, asc, desc, eq, inArray, like } from "drizzle-orm";
+import {
+  enqueueDbWrite,
+  getOrmDb,
+  getRawSqliteDb,
+  isSqliteFts5Supported,
+} from "../db/client";
 import {
   cacheMeta,
   connectionRequests,
   conversations,
   discoverContacts,
   messages,
+  messageSearchTokens,
   outboxQueue,
 } from "../db/schema";
 import type {
@@ -14,6 +20,7 @@ import type {
   Conversation,
   DiscoverContact,
   Message,
+  OfflineMessageSearchHit,
   PendingConnectionRequest,
   UserProfile,
   UserSession,
@@ -22,6 +29,23 @@ import type { OfflineQueueItem, OfflineSnapshot } from "./offlineStorage";
 
 const MAX_CACHED_MESSAGES_PER_CHAT = 150;
 const INSERT_CHUNK_SIZE = 50;
+
+export function extractSearchTokens(raw: string): string[] {
+  if (!raw) return [];
+  const matches = raw.toLowerCase().match(/[a-z0-9]{2,}/g) || [];
+  return [...new Set(matches.map((t) => t.slice(0, 48)))];
+}
+
+function buildSearchableBody(m: Message): string {
+  if (m.deletedAt || m.e2eeLocked || m.messageType === "system") return "";
+  const parts = [m.text];
+  if (m.linkPreview?.title) parts.push(m.linkPreview.title);
+  if (m.linkPreview?.domain) parts.push(m.linkPreview.domain);
+  if (m.attachment?.name && !m.attachment.mimeType?.startsWith("audio/")) {
+    parts.push(m.attachment.name);
+  }
+  return parts.filter(Boolean).join(" ").trim();
+}
 
 function parseJsonSafe<T>(raw: string | null | undefined, fallback: T): T {
   if (!raw) return fallback;
@@ -323,7 +347,14 @@ export const sqliteCache = {
           );
 
           await tx.delete(messages);
+          await tx.delete(messageSearchTokens);
           const msgValues: (typeof messages.$inferInsert)[] = [];
+          const tokenValues: (typeof messageSearchTokens.$inferInsert)[] = [];
+          const ftsRows: Array<{
+            id: string;
+            conversationId: string;
+            body: string;
+          }> = [];
           const seenMsgIds = new Set<string>();
           for (const [chatId, list] of Object.entries(
             snapshot.messagesByChat
@@ -356,15 +387,17 @@ export const sqliteCache = {
               if (m.replyTo) extra.replyTo = m.replyTo;
               if (m.attachment) extra.attachment = m.attachment;
               if (m.attachmentMeta) extra.attachmentMeta = m.attachmentMeta;
+              if (m.linkPreview) extra.linkPreview = m.linkPreview;
               if (m.reactions && m.reactions.length > 0) {
                 extra.reactions = m.reactions;
               }
               if (m.editedAt) extra.editedAt = m.editedAt;
               if (m.deletedAt) extra.deletedAt = m.deletedAt;
 
+              const convId = m.conversationId ?? chatId;
               msgValues.push({
                 id: m.id,
-                conversationId: m.conversationId ?? chatId,
+                conversationId: convId,
                 senderId: m.senderId,
                 clientMsgId: m.clientMsgId ?? null,
                 text: m.text,
@@ -377,11 +410,52 @@ export const sqliteCache = {
                   Object.keys(extra).length > 0 ? JSON.stringify(extra) : null,
                 seq,
               });
+
+              const searchBody = buildSearchableBody(m);
+              if (searchBody) {
+                ftsRows.push({
+                  id: m.id,
+                  conversationId: convId,
+                  body: searchBody,
+                });
+                for (const tok of extractSearchTokens(searchBody)) {
+                  tokenValues.push({
+                    token: tok,
+                    messageId: m.id,
+                    conversationId: convId,
+                    seq,
+                  });
+                }
+              }
             }
           }
           await insertInChunks(msgValues, (batch) =>
             tx.insert(messages).values(batch)
           );
+          await insertInChunks(tokenValues, (batch) =>
+            tx.insert(messageSearchTokens).values(batch)
+          );
+
+          if (isSqliteFts5Supported()) {
+            const rawDb = await getRawSqliteDb();
+            if (rawDb) {
+              try {
+                await rawDb.execAsync("DELETE FROM messages_fts;");
+                const stmt = await rawDb.prepareAsync(
+                  "INSERT INTO messages_fts (message_id, conversation_id, body) VALUES (?, ?, ?);"
+                );
+                try {
+                  for (const row of ftsRows) {
+                    await stmt.executeAsync([row.id, row.conversationId, row.body]);
+                  }
+                } finally {
+                  await stmt.finalizeAsync();
+                }
+              } catch {
+                // Ignore FTS rebuild failure cleanly
+              }
+            }
+          }
 
           await tx.delete(discoverContacts);
           const contactValues = snapshot.discoverContacts.map((c, i) => ({
@@ -489,6 +563,139 @@ export const sqliteCache = {
     });
   },
 
+  async searchMessages(
+    rawQuery: string,
+    opts?: { conversationId?: string; limit?: number }
+  ): Promise<OfflineMessageSearchHit[]> {
+    const cleanQuery = rawQuery.trim();
+    if (!cleanQuery) return [];
+    const limit = Math.min(Math.max(opts?.limit ?? 40, 1), 100);
+    const db = await getOrmDb();
+    if (!db) return [];
+
+    try {
+      let candidateIds: string[] = [];
+      const tokens = extractSearchTokens(cleanQuery);
+
+      if (isSqliteFts5Supported() && tokens.length > 0) {
+        const rawDb = await getRawSqliteDb();
+        if (rawDb) {
+          const ftsExpr = tokens.map((t) => `${t}*`).join(" AND ");
+          const sqlText = opts?.conversationId
+            ? "SELECT message_id FROM messages_fts WHERE messages_fts MATCH ? AND conversation_id = ? LIMIT ?"
+            : "SELECT message_id FROM messages_fts WHERE messages_fts MATCH ? LIMIT ?";
+          const sqlParams = opts?.conversationId
+            ? [ftsExpr, opts.conversationId, limit * 2]
+            : [ftsExpr, limit * 2];
+          const rows = await rawDb.getAllAsync<{ message_id: string }>(
+            sqlText,
+            sqlParams
+          );
+          candidateIds = rows.map((r) => r.message_id);
+        }
+      }
+
+      // Token index prefix intersection (fast on Expo Web wa-sqlite.wasm & fallback)
+      if (candidateIds.length === 0 && tokens.length > 0) {
+        let intersection: Set<string> | null = null;
+        for (const tok of tokens) {
+          const tokCond = like(messageSearchTokens.token, `${tok}%`);
+          const whereExpr = opts?.conversationId
+            ? and(
+                tokCond,
+                eq(messageSearchTokens.conversationId, opts.conversationId)
+              )
+            : tokCond;
+          const rows = await db
+            .select({ messageId: messageSearchTokens.messageId })
+            .from(messageSearchTokens)
+            .where(whereExpr)
+            .limit(250);
+          const idSet = new Set(rows.map((r) => r.messageId));
+          if (intersection === null) {
+            intersection = idSet;
+          } else {
+            const current: Set<string> = intersection;
+            intersection = new Set(
+              Array.from(current).filter((id) => idSet.has(id))
+            );
+          }
+          if (intersection.size === 0) break;
+        }
+        if (intersection && intersection.size > 0) {
+          candidateIds = Array.from(intersection).slice(0, limit * 2);
+        }
+      }
+
+      // Substring LIKE fallback for short (<2 char) or punctuated queries
+      if (candidateIds.length === 0) {
+        const lowerSub = `%${cleanQuery.toLowerCase()}%`;
+        const rows = await db
+          .select({ id: messages.id })
+          .from(messages)
+          .where(
+            opts?.conversationId
+              ? and(
+                  eq(messages.conversationId, opts.conversationId),
+                  like(messages.text, lowerSub)
+                )
+              : like(messages.text, lowerSub)
+          )
+          .orderBy(desc(messages.seq))
+          .limit(limit);
+        candidateIds = rows.map((r) => r.id);
+      }
+
+      if (candidateIds.length === 0) return [];
+
+      const [matchedRows, convRows] = await Promise.all([
+        db
+          .select()
+          .from(messages)
+          .where(inArray(messages.id, candidateIds))
+          .orderBy(desc(messages.createdAt), desc(messages.seq))
+          .limit(limit),
+        db.select().from(conversations),
+      ]);
+
+      const convMap = new Map(
+        convRows.map((c) => {
+          const extra = parseJsonSafe<Partial<Conversation>>(c.extraJson, {});
+          return [
+            c.id,
+            {
+              name: c.name,
+              isGroup: Boolean(extra.isGroup),
+            },
+          ];
+        })
+      );
+
+      const hits: OfflineMessageSearchHit[] = [];
+      for (const m of matchedRows) {
+        const extra = parseJsonSafe<Partial<Message>>(m.extraJson, {});
+        if (extra.deletedAt || extra.e2eeLocked || extra.messageType === "system") {
+          continue;
+        }
+        const convMeta = convMap.get(m.conversationId);
+        hits.push({
+          messageId: m.id,
+          conversationId: m.conversationId,
+          conversationName: convMeta?.name || "Conversation",
+          isGroup: convMeta?.isGroup,
+          senderName: extra.senderName,
+          isOwn: m.isOwn,
+          text: m.text,
+          timestamp: m.timestamp,
+          createdAt: m.createdAt ?? undefined,
+        });
+      }
+      return hits;
+    } catch {
+      return [];
+    }
+  },
+
   clearAll(): Promise<void> {
     return enqueueDbWrite(async () => {
       const db = await getOrmDb();
@@ -498,10 +705,15 @@ export const sqliteCache = {
           await tx.delete(cacheMeta);
           await tx.delete(conversations);
           await tx.delete(messages);
+          await tx.delete(messageSearchTokens);
           await tx.delete(discoverContacts);
           await tx.delete(connectionRequests);
           await tx.delete(outboxQueue);
         });
+        if (isSqliteFts5Supported()) {
+          const rawDb = await getRawSqliteDb();
+          await rawDb?.execAsync("DELETE FROM messages_fts;").catch(() => {});
+        }
       } catch {
         // Ignore clear error
       }

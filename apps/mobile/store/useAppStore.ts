@@ -73,8 +73,10 @@ import {
   DiscoverContact,
   E2eeKeyEnvelope,
   FileTransferItem,
+  LinkPreview,
   Message,
   MessageAttachment,
+  OfflineMessageSearchHit,
   PendingConnectionRequest,
   PreKeyBundleInfo,
   UserProfile,
@@ -193,7 +195,11 @@ interface AppState {
     chatId: string,
     text: string,
     existingClientMsgId?: string,
-    opts?: { replyToId?: string; attachment?: MessageAttachment }
+    opts?: {
+      replyToId?: string;
+      attachment?: MessageAttachment;
+      linkPreview?: LinkPreview;
+    }
   ) => void;
   sendAttachmentMessage: (
     chatId: string,
@@ -297,10 +303,17 @@ interface AppState {
   toggleBrowserNotifications: () => Promise<void>;
   pendingNotificationChatId: string | null;
   clearPendingNotificationChatId: () => void;
+  highlightedMessageId: string | null;
+  setHighlightedMessageId: (messageId: string | null) => void;
+  searchOfflineMessages: (
+    query: string,
+    opts?: { conversationId?: string; limit?: number }
+  ) => Promise<OfflineMessageSearchHit[]>;
 
   settings: AppSettings;
   toggleReadReceipts: () => void;
   toggleMessagePreviews: () => void;
+  toggleLinkPreviews: () => void;
   setAppearance: (mode: AppearanceMode) => void;
 
   cookieConsent: CookieConsent;
@@ -330,6 +343,7 @@ function resolveSyncedSettings(
         appearance: user.settings.appearance,
         readReceipts: user.settings.readReceipts,
         messagePreviews: user.settings.messagePreviews,
+        linkPreviews: current.linkPreviews ?? true,
       }
     : current;
   cookies.set(COOKIE_KEYS.appearance, next.appearance);
@@ -357,6 +371,7 @@ function mergeMessageList(existing: Message[], incoming: Message): Message[] {
         ...incoming,
         text: prev.text,
         attachment: prev.attachment ?? incoming.attachment,
+        linkPreview: prev.linkPreview ?? incoming.linkPreview,
         e2eeLocked: false,
       };
     } else {
@@ -421,6 +436,7 @@ async function decryptMessageForStore(
         ...msg,
         text: res.content.text,
         attachment: res.content.attachment ?? msg.attachment,
+        linkPreview: res.content.linkPreview ?? msg.linkPreview,
         e2eeLocked: false,
       };
     } else {
@@ -437,6 +453,7 @@ async function decryptMessageForStore(
         ...msg,
         text: res.content.text,
         attachment: res.content.attachment ?? msg.attachment,
+        linkPreview: res.content.linkPreview ?? msg.linkPreview,
         e2eeLocked: false,
       };
     } else {
@@ -614,6 +631,7 @@ async function buildEncryptedEnvelopeForChat(params: {
   conversation?: Conversation;
   text: string;
   attachment?: MessageAttachment;
+  linkPreview?: LinkPreview;
 }): Promise<{
   text?: string;
   ciphertext?: string;
@@ -644,6 +662,7 @@ async function buildEncryptedEnvelopeForChat(params: {
       epoch,
       text: params.text,
       attachment: params.attachment,
+      linkPreview: params.linkPreview,
     });
   }
   const { bundles, fallbackDevices } = await fetchPreKeyBundlesForEncryption(
@@ -670,6 +689,7 @@ async function buildEncryptedEnvelopeForChat(params: {
       mySessionId: sessionId,
       text: params.text,
       attachment: params.attachment,
+      linkPreview: params.linkPreview,
       recipientBundles: bundles,
       fallbackDevices: [
         ...fallbackDevices.map((d) => ({
@@ -693,6 +713,7 @@ async function buildEncryptedEnvelopeForChat(params: {
   return encryptMessageForDevices({
     text: params.text,
     attachment: params.attachment,
+    linkPreview: params.linkPreview,
     senderDeviceId: sessionId,
     recipientDevices: targetDevices,
   });
@@ -1673,6 +1694,7 @@ export const useAppStore = create<AppState>((set, get) => ({
               peerId: conv?.peerId,
               conversation: conv,
               text: item.text,
+              linkPreview: item.linkPreview,
             });
             const savedRaw = await apiService.sendMessageHttp(
               item.chatId,
@@ -1755,12 +1777,17 @@ export const useAppStore = create<AppState>((set, get) => ({
           } else if (item.type === "edit_message") {
             const st = get();
             const conv = st.conversations.find((c) => c.id === item.chatId);
+            const existingMsg = (st.messagesByChat[item.chatId] ?? []).find(
+              (m) => m.id === item.messageId
+            );
             const envelope = await buildEncryptedEnvelopeForChat({
               myUserId: st.profile.id,
               authToken: st.authToken,
               peerId: conv?.peerId,
               conversation: conv,
               text: item.text,
+              attachment: existingMsg?.attachment,
+              linkPreview: existingMsg?.linkPreview,
             });
             const savedRaw = await apiService.editMessageHttp(
               item.chatId,
@@ -1958,6 +1985,50 @@ export const useAppStore = create<AppState>((set, get) => ({
   browserNotificationsEnabled: false,
   pendingNotificationChatId: null,
   clearPendingNotificationChatId: () => set({ pendingNotificationChatId: null }),
+  highlightedMessageId: null,
+  setHighlightedMessageId: (highlightedMessageId) =>
+    set({ highlightedMessageId }),
+  searchOfflineMessages: async (query, opts) => {
+    const clean = query.trim();
+    if (!clean) return [];
+    const sqliteHits = await offlineStorage.searchMessages(clean, opts);
+    if (sqliteHits.length > 0) return sqliteHits;
+
+    // In-memory live store fallback (covers messages just sent before flush finishes)
+    const state = get();
+    const convMap = new Map(state.conversations.map((c) => [c.id, c]));
+    const terms = clean.toLowerCase().split(/\s+/).filter(Boolean);
+    const out: OfflineMessageSearchHit[] = [];
+    const targetChats = opts?.conversationId
+      ? [[opts.conversationId, state.messagesByChat[opts.conversationId] ?? []] as const]
+      : Object.entries(state.messagesByChat);
+
+    for (const [chatId, msgs] of targetChats) {
+      const conv = convMap.get(chatId);
+      for (let i = msgs.length - 1; i >= 0; i -= 1) {
+        const m = msgs[i];
+        if (m.deletedAt || m.e2eeLocked || m.messageType === "system") continue;
+        const hay = `${m.text} ${m.linkPreview?.title || ""} ${
+          m.linkPreview?.domain || ""
+        }`.toLowerCase();
+        if (terms.every((t) => hay.includes(t))) {
+          out.push({
+            messageId: m.id,
+            conversationId: chatId,
+            conversationName: conv?.name || "Conversation",
+            isGroup: conv?.isGroup,
+            senderName: m.senderName,
+            isOwn: m.isOwn,
+            text: m.text,
+            timestamp: m.timestamp,
+            createdAt: m.createdAt,
+          });
+          if (out.length >= (opts?.limit ?? 40)) return out;
+        }
+      }
+    }
+    return out;
+  },
   pendingConnectUsername: null,
   setPendingConnectUsername: (pendingConnectUsername) =>
     set({ pendingConnectUsername }),
@@ -2232,6 +2303,7 @@ export const useAppStore = create<AppState>((set, get) => ({
       attachmentMeta: attachment
         ? { objectKey: attachment.objectKey, sizeBytes: attachment.sizeBytes }
         : undefined,
+      linkPreview: opts?.linkPreview,
       timestamp: timeStr,
       createdAt: now.toISOString(),
       isOwn: true,
@@ -2257,6 +2329,7 @@ export const useAppStore = create<AppState>((set, get) => ({
                 chatId,
                 text: trimmed,
                 replyToId: opts?.replyToId,
+                linkPreview: opts?.linkPreview,
                 clientMsgId,
                 createdAt: now.toISOString(),
                 attempts: 0,
@@ -2338,6 +2411,7 @@ export const useAppStore = create<AppState>((set, get) => ({
         conversation: conv,
         text: trimmed,
         attachment,
+        linkPreview: opts?.linkPreview,
       });
 
       const payload = {
@@ -3637,6 +3711,17 @@ export const useAppStore = create<AppState>((set, get) => ({
       }
     }
   },
+  toggleLinkPreviews: () => {
+    const nextVal = !get().settings.linkPreviews;
+    cookies.set(COOKIE_KEYS.linkPreviews, String(nextVal));
+    set((state) => ({
+      settings: {
+        ...state.settings,
+        linkPreviews: nextVal,
+      },
+    }));
+    saveSnapshotFromState(get());
+  },
   setAppearance: (appearance) => {
     cookies.set(COOKIE_KEYS.appearance, appearance);
     set((state) => ({
@@ -3674,6 +3759,7 @@ export const useAppStore = create<AppState>((set, get) => ({
     const appearance = cookies.get(COOKIE_KEYS.appearance);
     const readReceipts = cookies.get(COOKIE_KEYS.readReceipts);
     const messagePreviews = cookies.get(COOKIE_KEYS.messagePreviews);
+    const linkPreviews = cookies.get(COOKIE_KEYS.linkPreviews);
     const displayName = cookies.get(COOKIE_KEYS.displayName);
     const username = cookies.get(COOKIE_KEYS.username);
     const browserNotifRaw = cookies.get(COOKIE_KEYS.browserNotifications);
@@ -3713,6 +3799,10 @@ export const useAppStore = create<AppState>((set, get) => ({
           messagePreviews === "true" || messagePreviews === "false"
             ? messagePreviews === "true"
             : state.settings.messagePreviews,
+        linkPreviews:
+          linkPreviews === "true" || linkPreviews === "false"
+            ? linkPreviews === "true"
+            : state.settings.linkPreviews,
       },
     }));
   },

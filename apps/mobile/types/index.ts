@@ -74,6 +74,26 @@ export interface MessageAttachment {
   waveform?: number[];
 }
 
+export interface LinkPreview {
+  url: string;
+  domain: string;
+  siteName: string;
+  title: string;
+  description: string;
+}
+
+export interface OfflineMessageSearchHit {
+  messageId: string;
+  conversationId: string;
+  conversationName: string;
+  isGroup?: boolean;
+  senderName?: string;
+  isOwn: boolean;
+  text: string;
+  timestamp: string;
+  createdAt?: string;
+}
+
 export interface MessageReaction {
   emoji: string;
   count: number;
@@ -145,6 +165,7 @@ export interface Message {
   replyTo?: ReplyPreview;
   attachment?: MessageAttachment;
   attachmentMeta?: { objectKey: string; sizeBytes: number };
+  linkPreview?: LinkPreview;
   reactions?: MessageReaction[];
   timestamp: string;
   createdAt?: string;
@@ -360,5 +381,6 @@ export type AppearanceMode = "light" | "dark";
 export interface AppSettings {
   readReceipts: boolean;
   messagePreviews: boolean;
+  linkPreviews: boolean;
   appearance: AppearanceMode;
 }

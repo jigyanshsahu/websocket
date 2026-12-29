@@ -85,6 +85,7 @@ export const COOKIE_KEYS = {
   appearance: "krypt_appearance",
   readReceipts: "krypt_read_receipts",
   messagePreviews: "krypt_message_previews",
+  linkPreviews: "krypt_link_previews",
   browserNotifications: "krypt_browser_notifications",
   username: "krypt_username",
   displayName: "krypt_display_name",

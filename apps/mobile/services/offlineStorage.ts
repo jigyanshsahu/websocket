@@ -4,7 +4,9 @@ import {
   BlockedUser,
   Conversation,
   DiscoverContact,
+  LinkPreview,
   Message,
+  OfflineMessageSearchHit,
   PendingConnectionRequest,
   UserProfile,
   UserSession,
@@ -40,6 +42,7 @@ export type OfflineQueueItem =
       chatId: string;
       text: string;
       replyToId?: string;
+      linkPreview?: LinkPreview;
       clientMsgId: string;
       createdAt: string;
       attempts: number;
@@ -431,6 +434,53 @@ export const offlineStorage = {
       // Ignore serialization errors
     }
     void sqliteCache.saveOutbox(items);
+  },
+
+  async searchMessages(
+    query: string,
+    opts?: { conversationId?: string; limit?: number }
+  ): Promise<OfflineMessageSearchHit[]> {
+    const clean = query.trim().toLowerCase();
+    if (!clean) return [];
+
+    const sqliteHits = await sqliteCache.searchMessages(query, opts);
+    if (sqliteHits.length > 0) return sqliteHits;
+
+    // Fallback over localStorage snapshot when SQLite isn't active or populated yet
+    const snapshot = this.loadSnapshot();
+    if (!snapshot) return [];
+    const convMap = new Map(snapshot.conversations.map((c) => [c.id, c]));
+    const terms = clean.split(/\s+/).filter(Boolean);
+    const out: OfflineMessageSearchHit[] = [];
+    const targetChats = opts?.conversationId
+      ? [[opts.conversationId, snapshot.messagesByChat[opts.conversationId] ?? []] as const]
+      : Object.entries(snapshot.messagesByChat);
+
+    for (const [chatId, msgs] of targetChats) {
+      const conv = convMap.get(chatId);
+      for (let i = msgs.length - 1; i >= 0; i -= 1) {
+        const m = msgs[i];
+        if (m.deletedAt || m.e2eeLocked || m.messageType === "system") continue;
+        const hay = `${m.text} ${m.linkPreview?.title || ""} ${
+          m.linkPreview?.domain || ""
+        }`.toLowerCase();
+        if (terms.every((t) => hay.includes(t))) {
+          out.push({
+            messageId: m.id,
+            conversationId: chatId,
+            conversationName: conv?.name || "Conversation",
+            isGroup: conv?.isGroup,
+            senderName: m.senderName,
+            isOwn: m.isOwn,
+            text: m.text,
+            timestamp: m.timestamp,
+            createdAt: m.createdAt,
+          });
+          if (out.length >= (opts?.limit ?? 40)) return out;
+        }
+      }
+    }
+    return out;
   },
 
   clearAll(): void {

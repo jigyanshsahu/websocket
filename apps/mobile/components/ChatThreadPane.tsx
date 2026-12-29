@@ -2,6 +2,7 @@ import React, { useEffect, useMemo, useRef, useState } from "react";
 import {
   FlatList,
   KeyboardAvoidingView,
+  Linking,
   Platform,
   Pressable,
   ScrollView,
@@ -24,7 +25,10 @@ import { OfflineStatusBanner } from "../components/OfflineStatusBanner";
 import { ProfileQrMatrix } from "../components/ProfileQrMatrix";
 import { TypingIndicator } from "../components/TypingIndicator";
 import { FontFamilies, InkGradients, inkShadow, Radii, webBlur, webGradient, webNoOutline } from "../constants/theme";
+import { apiService } from "../services/api";
+import { extractFirstHttpUrl, formatLinkDomain, isSafeExternalHttpUrl } from "../services/links";
 import { readFileAsBytes } from "../services/media";
+import { networkMonitor } from "../services/network";
 import {
   createVoiceClipPlayer,
   formatDurationMs,
@@ -34,7 +38,7 @@ import {
 } from "../services/voiceAudio";
 import { webrtcTransferManager } from "../services/webrtcTransfer";
 import { useAppStore, useThemeColors } from "../store/useAppStore";
-import { CallMode, Conversation, Message } from "../types";
+import { CallMode, Conversation, LinkPreview, Message } from "../types";
 
 const QUICK_REACTIONS = [
   "🔥 Lit!",
@@ -93,6 +97,10 @@ export function ChatThreadPane({ chatId, embedded = false }: ChatThreadPaneProps
   const updateGroupMemberRole = useAppStore((s) => s.updateGroupMemberRole);
   const removeGroupMember = useAppStore((s) => s.removeGroupMember);
   const leaveGroup = useAppStore((s) => s.leaveGroup);
+  const settingsLinkPreviews = useAppStore((s) => s.settings.linkPreviews);
+  const searchOfflineMessages = useAppStore((s) => s.searchOfflineMessages);
+  const highlightedMessageId = useAppStore((s) => s.highlightedMessageId);
+  const setHighlightedMessageId = useAppStore((s) => s.setHighlightedMessageId);
   const fileTransfersByChat = useAppStore((s) => s.fileTransfersByChat);
   const startFileTransfer = useAppStore((s) => s.startFileTransfer);
   const acceptFileTransfer = useAppStore((s) => s.acceptFileTransfer);
@@ -157,6 +165,17 @@ export function ChatThreadPane({ chatId, embedded = false }: ChatThreadPaneProps
   const [voicePreviewPlaying, setVoicePreviewPlaying] = useState(false);
   const [voicePreviewPosMs, setVoicePreviewPosMs] = useState(0);
   const [voiceSending, setVoiceSending] = useState(false);
+  const [threadSearchOpen, setThreadSearchOpen] = useState(false);
+  const [threadSearchQuery, setThreadSearchQuery] = useState("");
+  const [threadSearchMatchIds, setThreadSearchMatchIds] = useState<string[]>([]);
+  const [threadMatchIdx, setThreadMatchIdx] = useState(0);
+  const [composerLinkPreview, setComposerLinkPreview] = useState<LinkPreview | null>(
+    null
+  );
+  const [dismissedPreviewUrl, setDismissedPreviewUrl] = useState<string | null>(
+    null
+  );
+  const [confirmLinkUrl, setConfirmLinkUrl] = useState<string | null>(null);
 
   const safetyStatus = conversation.peerId
     ? peerSafetyByUser[conversation.peerId]
@@ -166,6 +185,107 @@ export function ChatThreadPane({ chatId, embedded = false }: ChatThreadPaneProps
   const lastTypingSentRef = useRef(0);
   const voiceRecorderRef = useRef<VoiceRecorderSession | null>(null);
   const voicePlayerRef = useRef<VoiceClipPlayer | null>(null);
+
+  const scrollToMessageById = (targetId: string) => {
+    const idx = messages.findIndex((m) => m.id === targetId);
+    if (idx >= 0) {
+      try {
+        listRef.current?.scrollToIndex({
+          index: idx,
+          animated: true,
+          viewPosition: 0.4,
+        });
+      } catch {
+        // Fallback handled by onScrollToIndexFailed
+      }
+    }
+  };
+
+  useEffect(() => {
+    if (!highlightedMessageId) return;
+    const exists = messages.some((m) => m.id === highlightedMessageId);
+    if (!exists) return;
+    const scrollTimer = setTimeout(() => {
+      scrollToMessageById(highlightedMessageId);
+    }, 120);
+    const clearTimer = setTimeout(() => {
+      setHighlightedMessageId(null);
+    }, 3400);
+    return () => {
+      clearTimeout(scrollTimer);
+      clearTimeout(clearTimer);
+    };
+  }, [highlightedMessageId, messages.length, chatId]);
+
+  useEffect(() => {
+    const q = threadSearchQuery.trim();
+    if (!threadSearchOpen || !q) {
+      setThreadSearchMatchIds([]);
+      setThreadMatchIdx(0);
+      return;
+    }
+    let cancelled = false;
+    void searchOfflineMessages(q, { conversationId: chatId, limit: 80 }).then(
+      (hits) => {
+        if (cancelled) return;
+        const hitSet = new Set(hits.map((h) => h.messageId));
+        const orderedIds = messages
+          .filter((m) => hitSet.has(m.id))
+          .map((m) => m.id);
+        setThreadSearchMatchIds(orderedIds);
+        if (orderedIds.length > 0) {
+          const newestIdx = orderedIds.length - 1;
+          setThreadMatchIdx(newestIdx);
+          setHighlightedMessageId(orderedIds[newestIdx]);
+          scrollToMessageById(orderedIds[newestIdx]);
+        } else {
+          setThreadMatchIdx(0);
+        }
+      }
+    );
+    return () => {
+      cancelled = true;
+    };
+  }, [threadSearchOpen, threadSearchQuery, chatId]);
+
+  useEffect(() => {
+    if (!settingsLinkPreviews || editingMessage || voiceState !== "idle") {
+      setComposerLinkPreview(null);
+      return;
+    }
+    const detected = extractFirstHttpUrl(draft);
+    if (!detected) {
+      setComposerLinkPreview(null);
+      setDismissedPreviewUrl(null);
+      return;
+    }
+    if (detected === dismissedPreviewUrl || !networkMonitor.isOnline()) {
+      setComposerLinkPreview(null);
+      return;
+    }
+    if (composerLinkPreview?.url === detected) {
+      return;
+    }
+
+    let cancelled = false;
+    const timer = setTimeout(() => {
+      void apiService
+        .fetchLinkPreview(detected)
+        .then((res) => {
+          if (!cancelled) {
+            setComposerLinkPreview(res.preview);
+          }
+        })
+        .catch(() => {
+          if (!cancelled) setComposerLinkPreview(null);
+        });
+    }, 380);
+
+    return () => {
+      cancelled = true;
+      clearTimeout(timer);
+    };
+  }, [draft, settingsLinkPreviews, editingMessage, voiceState, dismissedPreviewUrl]);
 
   useEffect(() => {
     return () => {
@@ -470,8 +590,17 @@ export function ChatThreadPane({ chatId, embedded = false }: ChatThreadPaneProps
       return;
     }
 
-    sendMessage(chatId, text, undefined, { replyToId: replyingTo?.id });
+    const attachedPreview =
+      settingsLinkPreviews && composerLinkPreview
+        ? composerLinkPreview
+        : undefined;
+    sendMessage(chatId, text, undefined, {
+      replyToId: replyingTo?.id,
+      linkPreview: attachedPreview,
+    });
     setReplyingTo(null);
+    setComposerLinkPreview(null);
+    setDismissedPreviewUrl(null);
     setTimeout(() => {
       listRef.current?.scrollToEnd({ animated: true });
     }, 60);
@@ -634,6 +763,37 @@ export function ChatThreadPane({ chatId, embedded = false }: ChatThreadPaneProps
               ) : null}
               <Pressable
                 accessibilityRole="button"
+                accessibilityLabel="Search in conversation"
+                onPress={() => {
+                  setThreadSearchOpen((v) => {
+                    const next = !v;
+                    if (!next) {
+                      setThreadSearchQuery("");
+                      setThreadSearchMatchIds([]);
+                      setHighlightedMessageId(null);
+                    }
+                    return next;
+                  });
+                }}
+                style={({ pressed }) => [
+                  styles.iconCircle,
+                  {
+                    backgroundColor: threadSearchOpen
+                      ? colors.primaryFixed
+                      : colors.surfaceContainer,
+                  },
+                  inkShadow("sm", colors.ink),
+                  pressed && { transform: [{ scale: 0.94 }] },
+                ]}
+              >
+                <MaterialIcons
+                  name="search"
+                  size={19}
+                  color={threadSearchOpen ? colors.primary : colors.onSurface}
+                />
+              </Pressable>
+              <Pressable
+                accessibilityRole="button"
                 accessibilityLabel="Conversation details"
                 onPress={() => setDetailsOpen(true)}
                 style={({ pressed }) => [
@@ -675,6 +835,100 @@ export function ChatThreadPane({ chatId, embedded = false }: ChatThreadPaneProps
           ) : null}
 
           <OfflineStatusBanner />
+
+          {threadSearchOpen ? (
+            <View
+              style={[
+                styles.threadSearchBar,
+                {
+                  backgroundColor: colors.surfaceContainerLow,
+                  borderBottomColor: colors.outlineVariant + "40",
+                },
+              ]}
+            >
+              <MaterialIcons name="search" size={18} color={colors.primary} />
+              <TextInput
+                autoFocus
+                value={threadSearchQuery}
+                onChangeText={setThreadSearchQuery}
+                placeholder="Search messages in this thread..."
+                placeholderTextColor={colors.outline}
+                style={[styles.threadSearchInput, { color: colors.onSurface }]}
+              />
+              {threadSearchQuery.trim().length > 0 ? (
+                <Text
+                  style={[
+                    styles.threadSearchCount,
+                    { color: colors.onSurfaceVariant },
+                  ]}
+                >
+                  {threadSearchMatchIds.length > 0
+                    ? `${threadMatchIdx + 1}/${threadSearchMatchIds.length}`
+                    : "0/0"}
+                </Text>
+              ) : null}
+              <Pressable
+                accessibilityLabel="Previous match"
+                disabled={threadSearchMatchIds.length === 0}
+                onPress={() => {
+                  if (threadSearchMatchIds.length === 0) return;
+                  const nextIdx =
+                    (threadMatchIdx - 1 + threadSearchMatchIds.length) %
+                    threadSearchMatchIds.length;
+                  setThreadMatchIdx(nextIdx);
+                  setHighlightedMessageId(threadSearchMatchIds[nextIdx]);
+                  scrollToMessageById(threadSearchMatchIds[nextIdx]);
+                }}
+              >
+                <MaterialIcons
+                  name="keyboard-arrow-up"
+                  size={20}
+                  color={
+                    threadSearchMatchIds.length > 0
+                      ? colors.onSurface
+                      : colors.outline
+                  }
+                />
+              </Pressable>
+              <Pressable
+                accessibilityLabel="Next match"
+                disabled={threadSearchMatchIds.length === 0}
+                onPress={() => {
+                  if (threadSearchMatchIds.length === 0) return;
+                  const nextIdx =
+                    (threadMatchIdx + 1) % threadSearchMatchIds.length;
+                  setThreadMatchIdx(nextIdx);
+                  setHighlightedMessageId(threadSearchMatchIds[nextIdx]);
+                  scrollToMessageById(threadSearchMatchIds[nextIdx]);
+                }}
+              >
+                <MaterialIcons
+                  name="keyboard-arrow-down"
+                  size={20}
+                  color={
+                    threadSearchMatchIds.length > 0
+                      ? colors.onSurface
+                      : colors.outline
+                  }
+                />
+              </Pressable>
+              <Pressable
+                accessibilityLabel="Close search"
+                onPress={() => {
+                  setThreadSearchOpen(false);
+                  setThreadSearchQuery("");
+                  setThreadSearchMatchIds([]);
+                  setHighlightedMessageId(null);
+                }}
+              >
+                <MaterialIcons
+                  name="close"
+                  size={18}
+                  color={colors.onSurfaceVariant}
+                />
+              </Pressable>
+            </View>
+          ) : null}
 
           {safetyStatus?.keyChanged ? (
             <Pressable
@@ -759,6 +1013,12 @@ export function ChatThreadPane({ chatId, embedded = false }: ChatThreadPaneProps
             ref={listRef}
             data={messages}
             keyExtractor={(item) => item.id}
+            onScrollToIndexFailed={(info) => {
+              listRef.current?.scrollToOffset({
+                offset: Math.max(0, info.averageItemLength * info.index),
+                animated: true,
+              });
+            }}
             contentContainerStyle={styles.threadContent}
             showsVerticalScrollIndicator={false}
             ListHeaderComponent={
@@ -900,6 +1160,7 @@ export function ChatThreadPane({ chatId, embedded = false }: ChatThreadPaneProps
                   isGroup={Boolean(conversation.isGroup)}
                   showSenderName={showSenderName}
                   showMeta={!isGroupedWithNext}
+                  highlighted={highlightedMessageId === item.id}
                   onRetry={(msg) =>
                     retryMessage(chatId, msg.clientMsgId || msg.id)
                   }
@@ -907,6 +1168,11 @@ export function ChatThreadPane({ chatId, embedded = false }: ChatThreadPaneProps
                   onReactionPress={(msg, emoji) =>
                     void toggleReaction(chatId, msg.id, emoji)
                   }
+                  onOpenLink={(url) => {
+                    if (isSafeExternalHttpUrl(url)) {
+                      setConfirmLinkUrl(url);
+                    }
+                  }}
                 />
               );
             }}
@@ -1037,6 +1303,46 @@ export function ChatThreadPane({ chatId, embedded = false }: ChatThreadPaneProps
                   </Text>
                 </Pressable>
               ))}
+            </View>
+          ) : null}
+
+          {!isBlocked && composerLinkPreview && voiceState === "idle" ? (
+            <View
+              style={[
+                styles.contextBanner,
+                {
+                  backgroundColor: colors.surfaceContainerLow,
+                  borderTopColor: colors.primary,
+                },
+              ]}
+            >
+              <View style={styles.contextBannerTextWrap}>
+                <Text
+                  style={[styles.contextBannerTitle, { color: colors.primary }]}
+                  numberOfLines={1}
+                >
+                  {composerLinkPreview.siteName || composerLinkPreview.domain}
+                </Text>
+                <Text
+                  style={[styles.contextBannerSub, { color: colors.onSurface }]}
+                  numberOfLines={1}
+                >
+                  {composerLinkPreview.title}
+                </Text>
+              </View>
+              <Pressable
+                accessibilityLabel="Remove link preview"
+                onPress={() => {
+                  setDismissedPreviewUrl(composerLinkPreview.url);
+                  setComposerLinkPreview(null);
+                }}
+              >
+                <MaterialIcons
+                  name="close"
+                  size={18}
+                  color={colors.onSurfaceVariant}
+                />
+              </Pressable>
             </View>
           ) : null}
 
@@ -1684,7 +1990,11 @@ export function ChatThreadPane({ chatId, embedded = false }: ChatThreadPaneProps
             </Text>
 
             <View style={styles.safetyQrWrap}>
-              <ProfileQrMatrix seed={safetyStatus.safetyNumber} size={96} />
+              <ProfileQrMatrix
+                value={safetyStatus.qrPayload}
+                seed={safetyStatus.safetyNumber}
+                size={112}
+              />
             </View>
 
             <View
@@ -1781,6 +2091,60 @@ export function ChatThreadPane({ chatId, embedded = false }: ChatThreadPaneProps
               : "Peer identity is unavailable for this conversation."}
           </Text>
         )}
+      </InkModal>
+
+      <InkModal
+        visible={confirmLinkUrl !== null}
+        title="Open External Link"
+        badge="SAFETY CHECK"
+        onClose={() => setConfirmLinkUrl(null)}
+      >
+        {confirmLinkUrl ? (
+          <View style={styles.safetyModalBody}>
+            <Text style={[styles.detailText, { color: colors.onSurfaceVariant }]}>
+              You are leaving KRYPT to open an external website on{" "}
+              <Text style={{ fontFamily: FontFamilies.bodyBold, color: colors.onSurface }}>
+                {formatLinkDomain(confirmLinkUrl)}
+              </Text>
+              :
+            </Text>
+            <View
+              style={[
+                styles.safetyBlocksBox,
+                { backgroundColor: colors.surfaceContainerLow },
+              ]}
+            >
+              <Text
+                style={[styles.detailText, { color: colors.primary }]}
+                numberOfLines={3}
+              >
+                {confirmLinkUrl}
+              </Text>
+            </View>
+            <InkButton
+              label="Open in Browser"
+              variant="primary"
+              size="md"
+              onPress={() => {
+                const targetUrl = confirmLinkUrl;
+                setConfirmLinkUrl(null);
+                if (Platform.OS === "web" && typeof window !== "undefined") {
+                  window.open(targetUrl, "_blank", "noopener,noreferrer");
+                } else {
+                  void Linking.openURL(targetUrl);
+                }
+              }}
+              fullWidth
+            />
+            <InkButton
+              label="Cancel"
+              variant="surface"
+              size="md"
+              onPress={() => setConfirmLinkUrl(null)}
+              fullWidth
+            />
+          </View>
+        ) : null}
       </InkModal>
     </View>
   );
@@ -1940,6 +2304,25 @@ const styles = StyleSheet.create({
     fontSize: 14,
     padding: 0,
     ...webNoOutline,
+  },
+  threadSearchBar: {
+    flexDirection: "row",
+    alignItems: "center",
+    gap: 8,
+    paddingHorizontal: 14,
+    paddingVertical: 8,
+    borderBottomWidth: 1,
+  },
+  threadSearchInput: {
+    flex: 1,
+    fontFamily: FontFamilies.body,
+    fontSize: 13,
+    paddingVertical: 4,
+    ...webNoOutline,
+  },
+  threadSearchCount: {
+    fontFamily: FontFamilies.heading,
+    fontSize: 11,
   },
   voiceLivePill: {
     flex: 1,

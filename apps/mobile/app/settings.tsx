@@ -103,6 +103,7 @@ export default function SettingsScreen() {
   const unblockUser = useAppStore((s) => s.unblockUser);
   const toggleReadReceipts = useAppStore((s) => s.toggleReadReceipts);
   const toggleMessagePreviews = useAppStore((s) => s.toggleMessagePreviews);
+  const toggleLinkPreviews = useAppStore((s) => s.toggleLinkPreviews);
   const browserNotificationsEnabled = useAppStore(
     (s) => s.browserNotificationsEnabled
   );
@@ -636,6 +637,12 @@ export default function SettingsScreen() {
                     subtitle="Show message text in conversation list & notifications"
                     value={settings.messagePreviews}
                     onToggle={toggleMessagePreviews}
+                  />
+                  <ToggleRow
+                    title="Link previews"
+                    subtitle="Generate E2EE link cards on compose (zero tracking on read)"
+                    value={settings.linkPreviews}
+                    onToggle={toggleLinkPreviews}
                   />
                   <ToggleRow
                     title="Push notifications"

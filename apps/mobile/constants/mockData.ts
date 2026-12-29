@@ -245,5 +245,6 @@ export const INITIAL_DISCOVER_CONTACTS: DiscoverContact[] = [
 export const INITIAL_SETTINGS: AppSettings = {
   readReceipts: true,
   messagePreviews: true,
+  linkPreviews: true,
   appearance: "light",
 };

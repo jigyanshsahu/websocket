@@ -11,6 +11,7 @@ import {
 } from "react-native";
 import { MaterialIcons } from "@expo/vector-icons";
 import { FontFamilies, InkGradients, inkShadow, Radii, webGradient } from "../constants/theme";
+import { splitTextWithLinks } from "../services/links";
 import { downloadAndDecryptAttachment } from "../services/media";
 import {
   createVoiceClipPlayer,
@@ -30,9 +31,11 @@ interface MessageBubbleProps {
   isGroup?: boolean;
   showSenderName?: boolean;
   showMeta?: boolean;
+  highlighted?: boolean;
   onRetry?: (message: Message) => void;
   onLongPress?: (message: Message) => void;
   onReactionPress?: (message: Message, emoji: string) => void;
+  onOpenLink?: (url: string) => void;
 }
 
 function formatFileSize(bytes: number): string {
@@ -48,9 +51,11 @@ export function MessageBubble({
   isGroup = false,
   showSenderName = false,
   showMeta = true,
+  highlighted = false,
   onRetry,
   onLongPress,
   onReactionPress,
+  onOpenLink,
 }: MessageBubbleProps) {
   const colors = useThemeColors();
   const appearance = useAppStore((s) => s.settings.appearance);
@@ -305,6 +310,7 @@ export function MessageBubble({
         { backgroundColor: bubbleBg },
         useOwnGradient && webGradient(grads.outgoingBubble),
         isOwn ? styles.ownCorners : styles.otherCorners,
+        highlighted && { borderWidth: 2, borderColor: colors.tertiary },
         inkShadow("sm", colors.ink),
       ]}
     >
@@ -531,16 +537,96 @@ export function MessageBubble({
         </View>
       ) : null}
 
-      {isDeleted || message.text ? (
-        <Text
-          style={[
-            styles.text,
-            { color: textColor },
-            isDeleted && styles.deletedText,
+      {isDeleted ? (
+        <Text style={[styles.text, { color: textColor }, styles.deletedText]}>
+          Message deleted
+        </Text>
+      ) : message.text ? (
+        <Text style={[styles.text, { color: textColor }]}>
+          {splitTextWithLinks(message.text).map((seg, idx) =>
+            seg.type === "link" ? (
+              <Text
+                key={idx}
+                onPress={() => onOpenLink?.(seg.value)}
+                style={[
+                  styles.inlineLink,
+                  {
+                    color: isOwn ? colors.onSecondaryContainer : colors.primary,
+                  },
+                ]}
+              >
+                {seg.value}
+              </Text>
+            ) : (
+              <Text key={idx}>{seg.value}</Text>
+            )
+          )}
+        </Text>
+      ) : null}
+
+      {!isDeleted && message.linkPreview ? (
+        <Pressable
+          accessibilityRole="button"
+          accessibilityLabel={`Preview ${message.linkPreview.domain}`}
+          onPress={() => onOpenLink?.(message.linkPreview!.url)}
+          style={({ pressed }) => [
+            styles.linkPreviewCard,
+            {
+              backgroundColor: isOwn
+                ? colors.surfaceContainerLowest + "30"
+                : colors.surfaceContainerLowest + "D2",
+              borderLeftColor: isOwn
+                ? colors.onSecondaryContainer
+                : colors.primary,
+            },
+            pressed && { opacity: 0.86 },
           ]}
         >
-          {isDeleted ? "Message deleted" : message.text}
-        </Text>
+          <View style={styles.linkPreviewTop}>
+            <Text
+              style={[
+                styles.linkPreviewDomain,
+                {
+                  color: isOwn ? colors.onSecondaryContainer : colors.primary,
+                },
+              ]}
+              numberOfLines={1}
+            >
+              {message.linkPreview.siteName || message.linkPreview.domain}
+            </Text>
+            <MaterialIcons
+              name="open-in-new"
+              size={13}
+              color={isOwn ? colors.onSecondaryContainer : colors.primary}
+            />
+          </View>
+          <Text
+            style={[
+              styles.linkPreviewTitle,
+              {
+                color: isOwn ? colors.onSecondaryContainer : colors.onSurface,
+              },
+            ]}
+            numberOfLines={2}
+          >
+            {message.linkPreview.title}
+          </Text>
+          {message.linkPreview.description ? (
+            <Text
+              style={[
+                styles.linkPreviewDesc,
+                {
+                  color: isOwn
+                    ? colors.onSecondaryContainer + "CC"
+                    : colors.onSurfaceVariant,
+                },
+              ]}
+              numberOfLines={2}
+            >
+              {message.linkPreview.description}
+            </Text>
+          ) : null}
+        </Pressable>
       ) : null}
     </View>
   );
@@ -868,5 +954,39 @@ const styles = StyleSheet.create({
   speedPillText: {
     fontFamily: FontFamilies.heading,
     fontSize: 10,
+  },
+  inlineLink: {
+    textDecorationLine: "underline",
+    fontFamily: FontFamilies.bodySemi,
+  },
+  linkPreviewCard: {
+    borderLeftWidth: 3,
+    borderRadius: Radii.lg,
+    paddingHorizontal: 10,
+    paddingVertical: 8,
+    gap: 3,
+  },
+  linkPreviewTop: {
+    flexDirection: "row",
+    alignItems: "center",
+    justifyContent: "space-between",
+    gap: 6,
+  },
+  linkPreviewDomain: {
+    flex: 1,
+    fontFamily: FontFamilies.heading,
+    fontSize: 10,
+    letterSpacing: 0.3,
+    textTransform: "uppercase",
+  },
+  linkPreviewTitle: {
+    fontFamily: FontFamilies.bodyBold,
+    fontSize: 13,
+    lineHeight: 17,
+  },
+  linkPreviewDesc: {
+    fontFamily: FontFamilies.body,
+    fontSize: 12,
+    lineHeight: 16,
   },
 });

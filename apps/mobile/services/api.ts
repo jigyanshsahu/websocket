@@ -753,4 +753,18 @@ export const apiService = {
       body: JSON.stringify({ token, provider }),
     });
   },
+
+  fetchLinkPreview(url: string) {
+    return apiFetch<{
+      preview: {
+        url: string;
+        domain: string;
+        siteName: string;
+        title: string;
+        description: string;
+      };
+    }>(`/api/links/preview?url=${encodeURIComponent(url)}`, {
+      timeoutMs: 5000,
+    });
+  },
 };

@@ -86,6 +86,20 @@ export const outboxQueue = sqliteTable("outbox_queue", {
   seq: integer("seq").notNull(),
 });
 
+export const messageSearchTokens = sqliteTable(
+  "message_search_tokens",
+  {
+    token: text("token").notNull(),
+    messageId: text("message_id").notNull(),
+    conversationId: text("conversation_id").notNull(),
+    seq: integer("seq").notNull(),
+  },
+  (table) => [
+    index("idx_search_tokens_token").on(table.token),
+    index("idx_search_tokens_msg").on(table.messageId),
+  ]
+);
+
 export type CacheMetaRow = typeof cacheMeta.$inferSelect;
 export type ConversationRow = typeof conversations.$inferSelect;
 export type MessageRow = typeof messages.$inferSelect;

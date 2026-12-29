@@ -9,7 +9,18 @@ const DB_NAME = "krypt_cache.db";
 export type AppOrmDb = SqliteRemoteDatabase<typeof schema>;
 
 let ormInitPromise: Promise<AppOrmDb | null> | null = null;
+let rawSqliteInstance: SQLite.SQLiteDatabase | null = null;
+let fts5Supported = false;
 let writeChain: Promise<void> = Promise.resolve();
+
+export function isSqliteFts5Supported(): boolean {
+  return fts5Supported;
+}
+
+export async function getRawSqliteDb(): Promise<SQLite.SQLiteDatabase | null> {
+  await getOrmDb();
+  return rawSqliteInstance;
+}
 
 export function enqueueDbWrite<T>(task: () => Promise<T>): Promise<T> {
   const run = writeChain.then(task, task);
@@ -99,6 +110,19 @@ const SCHEMA_DDL = `
     last_error TEXT,
     seq INTEGER NOT NULL
   );
+
+  CREATE TABLE IF NOT EXISTS message_search_tokens (
+    token TEXT NOT NULL,
+    message_id TEXT NOT NULL,
+    conversation_id TEXT NOT NULL,
+    seq INTEGER NOT NULL
+  );
+
+  CREATE INDEX IF NOT EXISTS idx_search_tokens_token
+  ON message_search_tokens (token);
+
+  CREATE INDEX IF NOT EXISTS idx_search_tokens_msg
+  ON message_search_tokens (message_id);
 `;
 
 function createAsyncOrmClient(sqliteDb: SQLite.SQLiteDatabase): AppOrmDb {
@@ -158,6 +182,16 @@ export async function getOrmDb(): Promise<AppOrmDb | null> {
         } catch {
           // Column already exists
         }
+        try {
+          await sqliteDb.execAsync(
+            "CREATE VIRTUAL TABLE IF NOT EXISTS messages_fts USING fts5(message_id UNINDEXED, conversation_id UNINDEXED, body);"
+          );
+          fts5Supported = true;
+        } catch {
+          // Expo Web wa-sqlite.wasm does not include FTS5; falls back to message_search_tokens + LIKE
+          fts5Supported = false;
+        }
+        rawSqliteInstance = sqliteDb;
         return createAsyncOrmClient(sqliteDb);
       } catch {
         ormInitPromise = null;

@@ -8,6 +8,7 @@ import { pbkdf2Async } from "@noble/hashes/pbkdf2.js";
 import { sha256 } from "@noble/hashes/sha2.js";
 import {
   E2eeKeyEnvelope,
+  LinkPreview,
   MessageAttachment,
   OneTimePreKeyUpload,
   PreKeyBundleInfo,
@@ -789,6 +790,7 @@ export interface PlaintextEnvelopeContent {
   v: 1 | 2;
   text: string;
   attachment?: MessageAttachment;
+  linkPreview?: LinkPreview;
 }
 
 export async function encryptMessageWithRatchetForDevices(params: {
@@ -796,6 +798,7 @@ export async function encryptMessageWithRatchetForDevices(params: {
   mySessionId: string;
   text: string;
   attachment?: MessageAttachment;
+  linkPreview?: LinkPreview;
   recipientBundles: PreKeyBundleInfo[];
   fallbackDevices?: { sessionId: string; publicKey: string }[];
 }): Promise<{
@@ -812,6 +815,7 @@ export async function encryptMessageWithRatchetForDevices(params: {
     v: 2,
     text: params.text,
     ...(params.attachment ? { attachment: params.attachment } : {}),
+    ...(params.linkPreview ? { linkPreview: params.linkPreview } : {}),
   };
 
   const cek = randomBytes(32);
@@ -909,6 +913,7 @@ export async function encryptMessageWithRatchetForDevices(params: {
 export function encryptMessageForDevices(params: {
   text: string;
   attachment?: MessageAttachment;
+  linkPreview?: LinkPreview;
   senderDeviceId: string;
   recipientDevices: { sessionId: string; publicKey: string }[];
 }): {
@@ -921,6 +926,7 @@ export function encryptMessageForDevices(params: {
     v: 1,
     text: params.text,
     ...(params.attachment ? { attachment: params.attachment } : {}),
+    ...(params.linkPreview ? { linkPreview: params.linkPreview } : {}),
   };
 
   const cek = randomBytes(32);
@@ -1659,6 +1665,7 @@ export async function encryptGroupMessageWithSenderKey(params: {
   text: string;
   replyToId?: string;
   attachment?: MessageAttachment;
+  linkPreview?: LinkPreview;
 }): Promise<{
   ciphertext: string;
   nonce: string;
@@ -1699,6 +1706,7 @@ export async function encryptGroupMessageWithSenderKey(params: {
     v: 1,
     text: params.text,
     ...(params.attachment ? { attachment: params.attachment } : {}),
+    ...(params.linkPreview ? { linkPreview: params.linkPreview } : {}),
   };
 
   const msgNonce = randomBytes(24);

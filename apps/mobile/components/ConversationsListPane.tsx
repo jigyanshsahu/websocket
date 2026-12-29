@@ -1,4 +1,4 @@
-import React, { ComponentRef, useImperativeHandle, useMemo, useRef, useState } from "react";
+import React, { ComponentRef, useEffect, useImperativeHandle, useMemo, useRef, useState } from "react";
 import {
   FlatList,
   Pressable,
@@ -12,6 +12,7 @@ import { useRouter } from "expo-router";
 import { FontFamilies, InkGradients, Radii, webBlur, webGradient, webNoOutline } from "../constants/theme";
 import { useDebounce } from "../hooks/useDebounce";
 import { useAppStore, useThemeColors } from "../store/useAppStore";
+import { OfflineMessageSearchHit } from "../types";
 import { Avatar } from "./Avatar";
 import { ConversationRow } from "./ConversationRow";
 import { InkButton } from "./InkButton";
@@ -59,8 +60,11 @@ export const ConversationsListPane = React.forwardRef<
   );
   const createGroup = useAppStore((s) => s.createGroup);
   const markChatRead = useAppStore((s) => s.markChatRead);
+  const searchOfflineMessages = useAppStore((s) => s.searchOfflineMessages);
+  const setHighlightedMessageId = useAppStore((s) => s.setHighlightedMessageId);
 
   const [query, setQuery] = useState("");
+  const [messageHits, setMessageHits] = useState<OfflineMessageSearchHit[]>([]);
   const [searchFocused, setSearchFocused] = useState(false);
   const [composeOpen, setComposeOpen] = useState(false);
   const [composeMode, setComposeMode] = useState<"direct" | "group">("direct");
@@ -79,6 +83,20 @@ export const ConversationsListPane = React.forwardRef<
 
   const trimmed = debouncedQuery.trim().toLowerCase();
   const isSearching = trimmed.length > 0;
+
+  useEffect(() => {
+    if (!trimmed) {
+      setMessageHits([]);
+      return;
+    }
+    let cancelled = false;
+    void searchOfflineMessages(trimmed, { limit: 25 }).then((hits) => {
+      if (!cancelled) setMessageHits(hits);
+    });
+    return () => {
+      cancelled = true;
+    };
+  }, [trimmed, searchOfflineMessages]);
 
   const filtered = useMemo(() => {
     if (!trimmed) return conversations;
@@ -314,56 +332,117 @@ export const ConversationsListPane = React.forwardRef<
           />
         )}
         ListEmptyComponent={
-          <View
-            style={[
-              styles.emptyCard,
-              {
-                backgroundColor: desktopColumn
-                  ? "transparent"
-                  : colors.surfaceContainerLow,
-              },
-            ]}
-          >
+          isSearching && messageHits.length > 0 ? undefined : (
             <View
               style={[
-                styles.emptyIconCircle,
-                { backgroundColor: colors.primaryFixed },
+                styles.emptyCard,
+                {
+                  backgroundColor: desktopColumn
+                    ? "transparent"
+                    : colors.surfaceContainerLow,
+                },
               ]}
             >
-              <MaterialIcons
-                name={isSearching ? "search-off" : "chat-bubble-outline"}
-                size={26}
-                color={colors.primary}
-              />
-            </View>
-            <Text style={[styles.emptyTitle, { color: colors.onSurface }]}>
-              {isSearching ? "No conversations found" : "No conversations yet"}
-            </Text>
-            <Text
-              style={[styles.emptySub, { color: colors.onSurfaceVariant }]}
-            >
-              {isSearching
-                ? "Try searching for a different name or username."
-                : "Start a chat or visit Discover to connect with friends."}
-            </Text>
-            {isSearching ? (
-              <Pressable
-                accessibilityRole="button"
-                onPress={() => setQuery("")}
-                style={({ pressed }) => [
-                  styles.clearSearchBtn,
+              <View
+                style={[
+                  styles.emptyIconCircle,
                   { backgroundColor: colors.primaryFixed },
-                  pressed && { opacity: 0.85 },
                 ]}
               >
-                <Text
-                  style={[styles.clearSearchBtnText, { color: colors.primary }]}
+                <MaterialIcons
+                  name={isSearching ? "search-off" : "chat-bubble-outline"}
+                  size={26}
+                  color={colors.primary}
+                />
+              </View>
+              <Text style={[styles.emptyTitle, { color: colors.onSurface }]}>
+                {isSearching ? "No conversations found" : "No conversations yet"}
+              </Text>
+              <Text
+                style={[styles.emptySub, { color: colors.onSurfaceVariant }]}
+              >
+                {isSearching
+                  ? "Try searching for a different name, keyword, or message."
+                  : "Start a chat or visit Discover to connect with friends."}
+              </Text>
+              {isSearching ? (
+                <Pressable
+                  accessibilityRole="button"
+                  onPress={() => setQuery("")}
+                  style={({ pressed }) => [
+                    styles.clearSearchBtn,
+                    { backgroundColor: colors.primaryFixed },
+                    pressed && { opacity: 0.85 },
+                  ]}
                 >
-                  Clear Search
-                </Text>
-              </Pressable>
-            ) : null}
-          </View>
+                  <Text
+                    style={[styles.clearSearchBtnText, { color: colors.primary }]}
+                  >
+                    Clear Search
+                  </Text>
+                </Pressable>
+              ) : null}
+            </View>
+          )
+        }
+        ListFooterComponent={
+          isSearching && messageHits.length > 0 ? (
+            <View style={styles.msgSearchSection}>
+              <Text
+                style={[
+                  styles.resultsLabel,
+                  { color: colors.secondary, marginTop: 14, marginBottom: 8 },
+                ]}
+              >
+                MESSAGE MATCHES ({messageHits.length})
+              </Text>
+              {messageHits.map((hit) => (
+                <Pressable
+                  key={`${hit.conversationId}-${hit.messageId}`}
+                  onPress={() => {
+                    setHighlightedMessageId(hit.messageId);
+                    handleOpenChat(hit.conversationId);
+                  }}
+                  style={({ pressed }) => [
+                    styles.msgHitCard,
+                    { backgroundColor: colors.surfaceContainerLow },
+                    pressed && { opacity: 0.85 },
+                  ]}
+                >
+                  <View style={styles.msgHitTop}>
+                    <Text
+                      style={[styles.msgHitChat, { color: colors.onSurface }]}
+                      numberOfLines={1}
+                    >
+                      {hit.conversationName}
+                    </Text>
+                    <Text
+                      style={[
+                        styles.msgHitTime,
+                        { color: colors.onSurfaceVariant },
+                      ]}
+                    >
+                      {hit.timestamp}
+                    </Text>
+                  </View>
+                  <Text
+                    style={[
+                      styles.msgHitSnippet,
+                      { color: colors.onSurfaceVariant },
+                    ]}
+                    numberOfLines={2}
+                  >
+                    {hit.isOwn
+                      ? "You: "
+                      : hit.isGroup && hit.senderName
+                      ? `${hit.senderName}: `
+                      : ""}
+                    {hit.text}
+                  </Text>
+                </Pressable>
+              ))}
+            </View>
+          ) : undefined
         }
       />
 
@@ -931,5 +1010,35 @@ const styles = StyleSheet.create({
     fontFamily: FontFamilies.body,
     fontSize: 14,
     ...webNoOutline,
+  },
+  msgSearchSection: {
+    gap: 8,
+    paddingBottom: 16,
+  },
+  msgHitCard: {
+    borderRadius: Radii.xl,
+    paddingHorizontal: 14,
+    paddingVertical: 10,
+    gap: 4,
+  },
+  msgHitTop: {
+    flexDirection: "row",
+    alignItems: "center",
+    justifyContent: "space-between",
+    gap: 8,
+  },
+  msgHitChat: {
+    flex: 1,
+    fontFamily: FontFamilies.bodyBold,
+    fontSize: 13,
+  },
+  msgHitTime: {
+    fontFamily: FontFamilies.heading,
+    fontSize: 11,
+  },
+  msgHitSnippet: {
+    fontFamily: FontFamilies.body,
+    fontSize: 12,
+    lineHeight: 17,
   },
 });
