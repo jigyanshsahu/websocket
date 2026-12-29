@@ -18,6 +18,8 @@ import { Message } from "../types";
 interface MessageBubbleProps {
   message: Message;
   peerName?: string;
+  isGroup?: boolean;
+  showSenderName?: boolean;
   showMeta?: boolean;
   onRetry?: (message: Message) => void;
   onLongPress?: (message: Message) => void;
@@ -34,6 +36,8 @@ function formatFileSize(bytes: number): string {
 export function MessageBubble({
   message,
   peerName = "Contact",
+  isGroup = false,
+  showSenderName = false,
   showMeta = true,
   onRetry,
   onLongPress,
@@ -42,6 +46,7 @@ export function MessageBubble({
   const colors = useThemeColors();
   const appearance = useAppStore((s) => s.settings.appearance);
   const grads = appearance === "dark" ? InkGradients.dark : InkGradients.light;
+  const isSystem = message.messageType === "system";
   const isOwn = message.isOwn;
   const isDeleted = Boolean(message.deletedAt);
   const isFailed = isOwn && message.status === "failed";
@@ -175,6 +180,28 @@ export function MessageBubble({
 
   const useOwnGradient = isOwn && !isDeleted && !isFailed && !isPending;
 
+  if (isSystem) {
+    return (
+      <View style={styles.systemWrap}>
+        <View
+          style={[
+            styles.systemPill,
+            {
+              backgroundColor: colors.surfaceContainerLow,
+              borderColor: colors.outlineVariant + "50",
+            },
+          ]}
+        >
+          <Text
+            style={[styles.systemText, { color: colors.onSurfaceVariant }]}
+          >
+            {message.text}
+          </Text>
+        </View>
+      </View>
+    );
+  }
+
   const bubbleContent = (
     <View
       style={[
@@ -296,6 +323,14 @@ export function MessageBubble({
         isOwn ? styles.alignEnd : styles.alignStart,
       ]}
     >
+      {isGroup && !isOwn && showSenderName && !isDeleted ? (
+        <Text
+          style={[styles.groupSenderLabel, { color: colors.primary }]}
+          numberOfLines={1}
+        >
+          {message.senderName || peerName}
+        </Text>
+      ) : null}
       <Pressable
         accessibilityRole="button"
         accessibilityLabel={
@@ -528,5 +563,29 @@ const styles = StyleSheet.create({
     fontFamily: FontFamilies.heading,
     fontSize: 11,
     lineHeight: 14,
+  },
+  groupSenderLabel: {
+    fontFamily: FontFamilies.heading,
+    fontSize: 11,
+    lineHeight: 14,
+    paddingLeft: 6,
+    marginBottom: 2,
+  },
+  systemWrap: {
+    alignItems: "center",
+    paddingVertical: 4,
+  },
+  systemPill: {
+    paddingHorizontal: 14,
+    paddingVertical: 6,
+    borderRadius: Radii.full,
+    borderWidth: 1,
+    maxWidth: "85%",
+  },
+  systemText: {
+    fontFamily: FontFamilies.bodySemi,
+    fontSize: 12,
+    lineHeight: 16,
+    textAlign: "center",
   },
 });

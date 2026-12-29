@@ -16,18 +16,25 @@ import {
   clearKeyVault,
   clearPeerVerification,
   computeSafetyNumber,
+  createOrGetMyGroupSenderKey,
   decodeJwtSessionId,
+  decryptAndImportSenderKeyDistributions,
+  decryptGroupMessageWithSenderKey,
   decryptKeyBackupWithPin,
   decryptMessageEnvelope,
+  encryptGroupMessageWithSenderKey,
   encryptKeyBackupWithPin,
   encryptMessageForDevices,
   encryptMessageWithRatchetForDevices,
+  encryptSenderKeyDistributionsForRecipients,
   ensureLocalDeviceKeypair,
   generateAdditionalOneTimePreKeys,
   getAllLocalPrivateKeys,
   getDevicePreKeyUploadPayload,
+  getMissingSenderKeyRecipientSessions,
   getVerifiedPeerRecord,
   markPeerSafetyNumberVerified,
+  markSenderKeyDistributedToSessions,
 } from "../services/crypto";
 import {
   base64ToRawBytes,
@@ -218,6 +225,31 @@ interface AppState {
   clearChatMessages: (chatId: string) => Promise<void>;
   markChatRead: (chatId: string) => void;
   ensureConversationForContact: (contact: DiscoverContact) => Promise<string>;
+  syncGroupSenderKeys: (chatId: string) => Promise<void>;
+  createGroup: (params: {
+    title: string;
+    description?: string;
+    avatar?: string;
+    memberIds: string[];
+  }) => Promise<{ ok: boolean; conversationId?: string; error?: string }>;
+  updateGroupInfo: (
+    chatId: string,
+    patch: { title?: string; description?: string; avatar?: string }
+  ) => Promise<{ ok: boolean; error?: string }>;
+  addGroupMembers: (
+    chatId: string,
+    memberIds: string[]
+  ) => Promise<{ ok: boolean; error?: string }>;
+  updateGroupMemberRole: (
+    chatId: string,
+    userId: string,
+    role: "admin" | "member"
+  ) => Promise<{ ok: boolean; error?: string }>;
+  removeGroupMember: (
+    chatId: string,
+    userId: string
+  ) => Promise<{ ok: boolean; error?: string }>;
+  leaveGroup: (chatId: string) => Promise<{ ok: boolean; error?: string }>;
 
   discoverContacts: DiscoverContact[];
   pendingConnections: {
@@ -311,8 +343,23 @@ function mergeMessageList(existing: Message[], incoming: Message): Message[] {
       (incoming.clientMsgId && m.clientMsgId === incoming.clientMsgId)
   );
   if (idx >= 0) {
+    const prev = existing[idx];
     const next = [...existing];
-    next[idx] = incoming;
+    if (
+      incoming.e2eeLocked &&
+      !prev.e2eeLocked &&
+      prev.text &&
+      !incoming.deletedAt
+    ) {
+      next[idx] = {
+        ...incoming,
+        text: prev.text,
+        attachment: prev.attachment ?? incoming.attachment,
+        e2eeLocked: false,
+      };
+    } else {
+      next[idx] = incoming;
+    }
     return next;
   }
   return [...existing, incoming];
@@ -335,6 +382,9 @@ async function decryptMessageForStore(
   msg: Message
 ): Promise<Message> {
   let nextMsg = msg;
+  if (msg.messageType === "system") {
+    return { ...msg, e2eeLocked: false };
+  }
   if (msg.deletedAt) {
     nextMsg = {
       ...msg,
@@ -345,6 +395,33 @@ async function decryptMessageForStore(
       attachment: undefined,
       e2eeLocked: false,
     };
+  } else if (
+    msg.ciphertext &&
+    msg.nonce &&
+    msg.senderKeyId !== undefined &&
+    msg.senderChainIter !== undefined &&
+    msg.senderSignature &&
+    msg.conversationId
+  ) {
+    const res = await decryptGroupMessageWithSenderKey(
+      userId,
+      msg.conversationId,
+      msg
+    );
+    if (res.ok) {
+      nextMsg = {
+        ...msg,
+        text: res.content.text,
+        attachment: res.content.attachment ?? msg.attachment,
+        e2eeLocked: false,
+      };
+    } else {
+      nextMsg = {
+        ...msg,
+        text: "Encrypted message — waiting for group sender key",
+        e2eeLocked: true,
+      };
+    }
   } else if (msg.ciphertext && msg.nonce && msg.keyEnvelopes) {
     const res = await decryptMessageEnvelope(userId, msg);
     if (res.ok) {
@@ -424,10 +501,109 @@ async function fetchPreKeyBundlesForEncryption(
   return { bundles, fallbackDevices };
 }
 
+async function ensureGroupSenderKeyDistributed(params: {
+  myUserId: string;
+  sessionId: string;
+  conversation: Conversation;
+}): Promise<number> {
+  const epoch = params.conversation.senderKeyEpoch || 1;
+  const { record } = await createOrGetMyGroupSenderKey({
+    userId: params.myUserId,
+    conversationId: params.conversation.id,
+    senderSessionId: params.sessionId,
+    epoch,
+  });
+
+  const memberIds =
+    params.conversation.members && params.conversation.members.length > 0
+      ? params.conversation.members.map((m) => m.id)
+      : [params.myUserId];
+
+  const bundlesByUser = new Map<string, PreKeyBundleInfo[]>();
+  const allTargetSessionIds: string[] = [];
+
+  await Promise.all(
+    memberIds.map(async (uid) => {
+      try {
+        const userBundles = await apiService.fetchUserPreKeyBundles(uid);
+        bundlesByUser.set(uid, userBundles);
+        for (const b of userBundles) {
+          if (b.sessionId && b.sessionId !== params.sessionId) {
+            allTargetSessionIds.push(b.sessionId);
+          }
+        }
+      } catch {
+        // Skip unreachable member devices cleanly
+      }
+    })
+  );
+
+  const missingSessionIds = await getMissingSenderKeyRecipientSessions({
+    userId: params.myUserId,
+    conversationId: params.conversation.id,
+    senderSessionId: params.sessionId,
+    epoch,
+    keyId: record.keyId,
+    targetSessionIds: allTargetSessionIds,
+  });
+
+  if (missingSessionIds.length > 0) {
+    const missingSet = new Set(missingSessionIds);
+    const recipientTargets: Array<{
+      userId: string;
+      bundles: PreKeyBundleInfo[];
+      fallbackDevices?: Array<{ sessionId: string; publicKey: string }>;
+    }> = [];
+
+    for (const [uid, bundles] of bundlesByUser.entries()) {
+      const targetBundles = bundles.filter((b) => missingSet.has(b.sessionId));
+      if (targetBundles.length === 0) continue;
+      const preKeyBundles = targetBundles.filter(
+        (b) => b.signedPreKey && b.identitySignKey
+      );
+      const fallbackDevices = targetBundles
+        .filter((b) => !b.signedPreKey || !b.identitySignKey)
+        .map((b) => ({ sessionId: b.sessionId, publicKey: b.identityKey }));
+      recipientTargets.push({
+        userId: uid,
+        bundles: preKeyBundles,
+        fallbackDevices,
+      });
+    }
+
+    const distributions = await encryptSenderKeyDistributionsForRecipients({
+      userId: params.myUserId,
+      senderSessionId: params.sessionId,
+      record,
+      recipientTargets,
+    });
+
+    if (distributions.length > 0) {
+      await apiService.publishGroupSenderKeys(params.conversation.id, {
+        senderSessionId: params.sessionId,
+        epoch,
+        keyId: record.keyId,
+        distributions,
+      });
+      await markSenderKeyDistributedToSessions({
+        userId: params.myUserId,
+        conversationId: params.conversation.id,
+        senderSessionId: params.sessionId,
+        epoch,
+        keyId: record.keyId,
+        recipientSessionIds: distributions.map((d) => d.recipientSessionId),
+      });
+    }
+  }
+
+  return epoch;
+}
+
 async function buildEncryptedEnvelopeForChat(params: {
   myUserId: string;
   authToken: string | null;
   peerId?: string;
+  conversation?: Conversation;
   text: string;
   attachment?: MessageAttachment;
 }): Promise<{
@@ -436,6 +612,9 @@ async function buildEncryptedEnvelopeForChat(params: {
   nonce?: string;
   senderDeviceId?: string;
   keyEnvelopes?: Record<string, E2eeKeyEnvelope>;
+  senderKeyId?: number;
+  senderChainIter?: number;
+  senderSignature?: string;
 }> {
   const sessionId = decodeJwtSessionId(params.authToken);
   if (!sessionId || !params.myUserId || params.myUserId === "me") {
@@ -443,6 +622,22 @@ async function buildEncryptedEnvelopeForChat(params: {
   }
 
   const localKey = await ensureLocalDeviceKeypair(params.myUserId, sessionId);
+
+  if (params.conversation?.isGroup) {
+    const epoch = await ensureGroupSenderKeyDistributed({
+      myUserId: params.myUserId,
+      sessionId,
+      conversation: params.conversation,
+    });
+    return encryptGroupMessageWithSenderKey({
+      userId: params.myUserId,
+      conversationId: params.conversation.id,
+      senderSessionId: sessionId,
+      epoch,
+      text: params.text,
+      attachment: params.attachment,
+    });
+  }
   const { bundles, fallbackDevices } = await fetchPreKeyBundlesForEncryption(
     params.myUserId,
     params.peerId
@@ -1468,6 +1663,7 @@ export const useAppStore = create<AppState>((set, get) => ({
               myUserId: st.profile.id,
               authToken: st.authToken,
               peerId: conv?.peerId,
+              conversation: conv,
               text: item.text,
             });
             const savedRaw = await apiService.sendMessageHttp(
@@ -1517,6 +1713,7 @@ export const useAppStore = create<AppState>((set, get) => ({
               myUserId: st.profile.id,
               authToken: st.authToken,
               peerId: conv?.peerId,
+              conversation: conv,
               text: item.text,
               attachment: uploaded,
             });
@@ -1552,6 +1749,7 @@ export const useAppStore = create<AppState>((set, get) => ({
               myUserId: st.profile.id,
               authToken: st.authToken,
               peerId: conv?.peerId,
+              conversation: conv,
               text: item.text,
             });
             const savedRaw = await apiService.editMessageHttp(
@@ -1770,6 +1968,33 @@ export const useAppStore = create<AppState>((set, get) => ({
       const conversations = await Promise.all(
         rawConversations.map(async (conv) => {
           if (!conv.latestEnvelope) return conv;
+          if (
+            conv.isGroup &&
+            conv.latestEnvelope.senderKeyId !== undefined &&
+            conv.latestEnvelope.senderChainIter !== undefined &&
+            conv.latestEnvelope.senderSignature
+          ) {
+            const decSk = await decryptGroupMessageWithSenderKey(
+              myUserId,
+              conv.id,
+              conv.latestEnvelope
+            );
+            if (decSk.ok) {
+              return {
+                ...conv,
+                lastMessage:
+                  decSk.content.text ||
+                  (decSk.content.attachment
+                    ? `📎 ${decSk.content.attachment.name}`
+                    : "Encrypted message"),
+              };
+            }
+            const existingConv = get().conversations.find((c) => c.id === conv.id);
+            if (existingConv && existingConv.lastMessage && existingConv.lastMessage !== "Encrypted message") {
+              return { ...conv, lastMessage: existingConv.lastMessage };
+            }
+            return conv;
+          }
           const dec = await decryptMessageEnvelope(myUserId, conv.latestEnvelope);
           if (dec.ok) {
             return {
@@ -1830,10 +2055,37 @@ export const useAppStore = create<AppState>((set, get) => ({
   loadConversationMessages: async (chatId) => {
     if (!get().isAuthenticated || !chatId || !networkMonitor.isOnline()) return;
     try {
+      const targetConv = get().conversations.find((c) => c.id === chatId);
+      if (targetConv?.isGroup) {
+        await get().syncGroupSenderKeys(chatId);
+      }
       const page = await apiService.fetchMessages(chatId, { limit: 30 });
       const myUserId = get().profile.id;
+      const prevMessages = get().messagesByChat[chatId] ?? [];
+      const prevById = new Map(prevMessages.map((m) => [m.id, m]));
+      const prevByClient = new Map(
+        prevMessages
+          .filter((m) => Boolean(m.clientMsgId))
+          .map((m) => [m.clientMsgId!, m])
+      );
       const decryptedMessages = await Promise.all(
-        page.messages.map((m) => decryptMessageForStore(myUserId, m))
+        page.messages.map(async (m) => {
+          const dec = await decryptMessageForStore(myUserId, m);
+          if (dec.e2eeLocked && !dec.deletedAt) {
+            const cached =
+              prevById.get(dec.id) ??
+              (dec.clientMsgId ? prevByClient.get(dec.clientMsgId) : undefined);
+            if (cached && !cached.e2eeLocked && cached.text) {
+              return {
+                ...dec,
+                text: cached.text,
+                attachment: cached.attachment ?? dec.attachment,
+                e2eeLocked: false,
+              };
+            }
+          }
+          return dec;
+        })
       );
       const hasLocked = decryptedMessages.some((m) => m.e2eeLocked);
       const nowIso = new Date().toISOString();
@@ -2072,6 +2324,7 @@ export const useAppStore = create<AppState>((set, get) => ({
         myUserId: st.profile.id,
         authToken: st.authToken,
         peerId: conv?.peerId,
+        conversation: conv,
         text: trimmed,
         attachment,
       });
@@ -2339,17 +2592,17 @@ export const useAppStore = create<AppState>((set, get) => ({
     try {
       const st = get();
       const conv = st.conversations.find((c) => c.id === chatId);
-      const envelope = await buildEncryptedEnvelopeForChat({
-        myUserId: st.profile.id,
-        authToken: st.authToken,
-        peerId: conv?.peerId,
-        text: trimmed,
-        attachment: existingMsg.attachment,
-      });
       const updatedRaw = await apiService.editMessageHttp(
         chatId,
         messageId,
-        envelope
+        await buildEncryptedEnvelopeForChat({
+          myUserId: st.profile.id,
+          authToken: st.authToken,
+          peerId: conv?.peerId,
+          conversation: conv,
+          text: trimmed,
+          attachment: existingMsg.attachment,
+        })
       );
       const updated = await decryptMessageForStore(st.profile.id, updatedRaw);
       set((state) => ({
@@ -2688,7 +2941,7 @@ export const useAppStore = create<AppState>((set, get) => ({
 
   ensureConversationForContact: async (contact) => {
     const existing = get().conversations.find(
-      (c) => c.peerId === contact.id || c.id === contact.id
+      (c) => !c.isGroup && (c.peerId === contact.id || c.id === contact.id)
     );
     if (existing) return existing.id;
 
@@ -2706,6 +2959,182 @@ export const useAppStore = create<AppState>((set, get) => ({
       };
     });
     return conv.id;
+  },
+
+  syncGroupSenderKeys: async (chatId) => {
+    const st = get();
+    const sessionId = decodeJwtSessionId(st.authToken);
+    if (!st.isAuthenticated || !sessionId || !st.profile.id || !networkMonitor.isOnline()) {
+      return;
+    }
+    try {
+      const res = await apiService.fetchGroupSenderKeys(chatId, sessionId);
+      if (res.distributions.length > 0) {
+        const imported = await decryptAndImportSenderKeyDistributions(
+          st.profile.id,
+          sessionId,
+          res.distributions
+        );
+        if (imported > 0) {
+          const existing = get().messagesByChat[chatId] ?? [];
+          const lockedMsgs = existing.filter((m) => m.e2eeLocked);
+          if (lockedMsgs.length > 0) {
+            const redecrypted = await Promise.all(
+              existing.map((m) =>
+                m.e2eeLocked ? decryptMessageForStore(st.profile.id, m) : Promise.resolve(m)
+              )
+            );
+            set((prev) => ({
+              messagesByChat: {
+                ...prev.messagesByChat,
+                [chatId]: redecrypted,
+              },
+            }));
+            saveSnapshotFromState(get());
+          }
+        }
+      }
+      if (res.epoch) {
+        set((prev) => ({
+          conversations: prev.conversations.map((c) =>
+            c.id === chatId ? { ...c, senderKeyEpoch: res.epoch } : c
+          ),
+        }));
+      }
+    } catch {
+      // Ignore transient sender-key sync errors
+    }
+  },
+
+  createGroup: async (params) => {
+    if (!networkMonitor.isOnline()) {
+      return { ok: false, error: "Connect to the internet to create a group" };
+    }
+    try {
+      const conversation = await apiService.createGroupConversation(params);
+      set((state) => ({
+        conversations: [
+          conversation,
+          ...state.conversations.filter((c) => c.id !== conversation.id),
+        ],
+        messagesByChat: {
+          ...state.messagesByChat,
+          [conversation.id]: state.messagesByChat[conversation.id] ?? [],
+        },
+        activeChatId: conversation.id,
+      }));
+      saveSnapshotFromState(get());
+      void get().loadConversationMessages(conversation.id);
+      return { ok: true, conversationId: conversation.id };
+    } catch (err) {
+      return {
+        ok: false,
+        error: err instanceof Error ? err.message : "Failed to create group",
+      };
+    }
+  },
+
+  updateGroupInfo: async (chatId, patch) => {
+    try {
+      const conversation = await apiService.updateGroupMetadata(chatId, patch);
+      set((state) => ({
+        conversations: state.conversations.map((c) =>
+          c.id === chatId ? { ...c, ...conversation } : c
+        ),
+      }));
+      saveSnapshotFromState(get());
+      return { ok: true };
+    } catch (err) {
+      return {
+        ok: false,
+        error: err instanceof Error ? err.message : "Failed to update group",
+      };
+    }
+  },
+
+  addGroupMembers: async (chatId, memberIds) => {
+    try {
+      const res = await apiService.addGroupMembers(chatId, memberIds);
+      set((state) => ({
+        conversations: state.conversations.map((c) =>
+          c.id === chatId ? { ...c, ...res.conversation } : c
+        ),
+      }));
+      saveSnapshotFromState(get());
+      return { ok: true };
+    } catch (err) {
+      return {
+        ok: false,
+        error: err instanceof Error ? err.message : "Failed to add members",
+      };
+    }
+  },
+
+  updateGroupMemberRole: async (chatId, userId, role) => {
+    try {
+      const conversation = await apiService.updateGroupMemberRole(
+        chatId,
+        userId,
+        role
+      );
+      set((state) => ({
+        conversations: state.conversations.map((c) =>
+          c.id === chatId ? { ...c, ...conversation } : c
+        ),
+      }));
+      saveSnapshotFromState(get());
+      return { ok: true };
+    } catch (err) {
+      return {
+        ok: false,
+        error: err instanceof Error ? err.message : "Failed to update role",
+      };
+    }
+  },
+
+  removeGroupMember: async (chatId, userId) => {
+    try {
+      await apiService.removeGroupMember(chatId, userId);
+      set((state) => ({
+        conversations: state.conversations.map((c) =>
+          c.id === chatId && c.members
+            ? {
+                ...c,
+                members: c.members.filter((m) => m.id !== userId),
+                memberCount: Math.max(0, (c.memberCount ?? c.members.length) - 1),
+              }
+            : c
+        ),
+      }));
+      saveSnapshotFromState(get());
+      return { ok: true };
+    } catch (err) {
+      return {
+        ok: false,
+        error: err instanceof Error ? err.message : "Failed to remove member",
+      };
+    }
+  },
+
+  leaveGroup: async (chatId) => {
+    try {
+      await apiService.leaveGroupConversation(chatId);
+      set((state) => {
+        const remainingConvs = state.conversations.filter((c) => c.id !== chatId);
+        return {
+          conversations: remainingConvs,
+          activeChatId:
+            state.activeChatId === chatId ? null : state.activeChatId,
+        };
+      });
+      saveSnapshotFromState(get());
+      return { ok: true };
+    } catch (err) {
+      return {
+        ok: false,
+        error: err instanceof Error ? err.message : "Failed to leave group",
+      };
+    }
   },
 
   loadPendingConnections: async () => {
@@ -3353,12 +3782,27 @@ socketService.onEvent((event: SocketEvent) => {
     const onlineSet = new Set(event.onlineUserIds);
     useAppStore.setState((prev) => ({
       isOnline: true,
-      conversations: prev.conversations.map((conv) => ({
-        ...conv,
-        online: conv.peerId ? onlineSet.has(conv.peerId) : conv.online,
-        lastSeen:
-          conv.peerId && onlineSet.has(conv.peerId) ? undefined : conv.lastSeen,
-      })),
+      conversations: prev.conversations.map((conv) => {
+        if (conv.isGroup && conv.members) {
+          const nextMembers = conv.members.map((m) => ({
+            ...m,
+            online: m.id === prev.profile.id || onlineSet.has(m.id),
+          }));
+          const onlineCount = nextMembers.filter((m) => m.online).length;
+          return {
+            ...conv,
+            members: nextMembers,
+            onlineCount,
+            online: onlineCount > 1,
+          };
+        }
+        return {
+          ...conv,
+          online: conv.peerId ? onlineSet.has(conv.peerId) : conv.online,
+          lastSeen:
+            conv.peerId && onlineSet.has(conv.peerId) ? undefined : conv.lastSeen,
+        };
+      }),
       discoverContacts: prev.discoverContacts.map((c) => ({
         ...c,
         online: onlineSet.has(c.id),
@@ -3370,18 +3814,31 @@ socketService.onEvent((event: SocketEvent) => {
 
   if (event.type === "presence") {
     useAppStore.setState((prev) => ({
-      conversations: prev.conversations.map((conv) =>
-        conv.peerId === event.userId
-          ? {
-              ...conv,
-              online: event.online,
-              lastSeen: event.online
-                ? undefined
-                : event.lastSeen || conv.lastSeen,
-              isTyping: event.online ? conv.isTyping : false,
-            }
-          : conv
-      ),
+      conversations: prev.conversations.map((conv) => {
+        if (conv.isGroup && conv.members?.some((m) => m.id === event.userId)) {
+          const nextMembers = conv.members.map((m) =>
+            m.id === event.userId ? { ...m, online: event.online } : m
+          );
+          const onlineCount = nextMembers.filter((m) => m.online).length;
+          return {
+            ...conv,
+            members: nextMembers,
+            onlineCount,
+            online: onlineCount > 1,
+          };
+        }
+        if (conv.peerId === event.userId) {
+          return {
+            ...conv,
+            online: event.online,
+            lastSeen: event.online
+              ? undefined
+              : event.lastSeen || conv.lastSeen,
+            isTyping: event.online ? conv.isTyping : false,
+          };
+        }
+        return conv;
+      }),
       discoverContacts: prev.discoverContacts.map((c) =>
         c.id === event.userId ? { ...c, online: event.online } : c
       ),
@@ -3428,7 +3885,18 @@ socketService.onEvent((event: SocketEvent) => {
       (c) => c.id === conversationId
     );
 
-    void decryptMessageForStore(state.profile.id, rawMessage).then((message) => {
+    const processIncomingMessage = async () => {
+      if (
+        rawMessage.senderKeyId !== undefined &&
+        !rawMessage.isOwn &&
+        rawMessage.messageType !== "system"
+      ) {
+        await useAppStore.getState().syncGroupSenderKeys(conversationId);
+      }
+      const message = await decryptMessageForStore(
+        state.profile.id,
+        rawMessage
+      );
       const latestState = useAppStore.getState();
       const previewText =
         message.text ||
@@ -3499,8 +3967,14 @@ socketService.onEvent((event: SocketEvent) => {
           .getState()
           .conversations.find((c) => c.id === conversationId);
         const senderTitle = conv?.name || "New message";
+        const senderLabel =
+          conv?.isGroup && message.senderName
+            ? `${message.senderName}: `
+            : conv?.username
+            ? `${conv.username}: `
+            : "";
         const body = latestState.settings.messagePreviews
-          ? `${conv?.username ? `${conv.username}: ` : ""}${previewText}`
+          ? `${senderLabel}${previewText}`
           : "New private message";
         showBrowserNotification({
           title: senderTitle,
@@ -3511,7 +3985,8 @@ socketService.onEvent((event: SocketEvent) => {
           },
         });
       }
-    });
+    };
+    void processIncomingMessage();
     return;
   }
 
@@ -3622,6 +4097,51 @@ socketService.onEvent((event: SocketEvent) => {
       };
     });
     saveSnapshotFromState(useAppStore.getState());
+    return;
+  }
+
+  if (event.type === "group:updated") {
+    const incoming = event.conversation;
+    useAppStore.setState((prev) => {
+      const existing = prev.conversations.find((c) => c.id === incoming.id);
+      const mergedConv: Conversation = existing
+        ? {
+            ...existing,
+            ...incoming,
+            lastMessage:
+              incoming.latestEnvelope &&
+              existing.lastMessage &&
+              existing.lastMessage !== "Encrypted message"
+                ? existing.lastMessage
+                : incoming.lastMessage,
+          }
+        : incoming;
+      return {
+        conversations: existing
+          ? prev.conversations.map((c) =>
+              c.id === incoming.id ? mergedConv : c
+            )
+          : [mergedConv, ...prev.conversations],
+      };
+    });
+    saveSnapshotFromState(useAppStore.getState());
+    return;
+  }
+
+  if (event.type === "group:removed") {
+    useAppStore.setState((prev) => ({
+      conversations: prev.conversations.filter(
+        (c) => c.id !== event.conversationId
+      ),
+      activeChatId:
+        prev.activeChatId === event.conversationId ? null : prev.activeChatId,
+    }));
+    saveSnapshotFromState(useAppStore.getState());
+    return;
+  }
+
+  if (event.type === "group:sender-key") {
+    void useAppStore.getState().syncGroupSenderKeys(event.conversationId);
     return;
   }
 

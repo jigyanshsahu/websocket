@@ -44,6 +44,7 @@ const SCHEMA_DDL = `
     is_blocked_by_peer INTEGER NOT NULL DEFAULT 0,
     has_more INTEGER NOT NULL DEFAULT 0,
     next_cursor TEXT,
+    extra_json TEXT,
     sort_order INTEGER NOT NULL DEFAULT 0
   );
 
@@ -146,6 +147,13 @@ export async function getOrmDb(): Promise<AppOrmDb | null> {
         try {
           await sqliteDb.execAsync(
             "ALTER TABLE messages ADD COLUMN extra_json TEXT;"
+          );
+        } catch {
+          // Column already exists
+        }
+        try {
+          await sqliteDb.execAsync(
+            "ALTER TABLE conversations ADD COLUMN extra_json TEXT;"
           );
         } catch {
           // Column already exists

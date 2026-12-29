@@ -372,6 +372,130 @@ export const apiService = {
     return res.conversation;
   },
 
+  async createGroupConversation(payload: {
+    title: string;
+    description?: string;
+    avatar?: string;
+    memberIds: string[];
+  }): Promise<Conversation> {
+    const res = await apiFetch<{ conversation: Conversation }>(
+      "/api/conversations/group",
+      {
+        method: "POST",
+        body: JSON.stringify(payload),
+      }
+    );
+    return res.conversation;
+  },
+
+  async updateGroupMetadata(
+    conversationId: string,
+    payload: { title?: string; description?: string; avatar?: string }
+  ): Promise<Conversation> {
+    const res = await apiFetch<{ conversation: Conversation }>(
+      `/api/conversations/${encodeURIComponent(conversationId)}`,
+      {
+        method: "PATCH",
+        body: JSON.stringify(payload),
+      }
+    );
+    return res.conversation;
+  },
+
+  async addGroupMembers(
+    conversationId: string,
+    memberIds: string[]
+  ): Promise<{ conversation: Conversation; addedIds: string[] }> {
+    return apiFetch<{ conversation: Conversation; addedIds: string[] }>(
+      `/api/conversations/${encodeURIComponent(conversationId)}/members`,
+      {
+        method: "POST",
+        body: JSON.stringify({ memberIds }),
+      }
+    );
+  },
+
+  async updateGroupMemberRole(
+    conversationId: string,
+    userId: string,
+    role: "admin" | "member"
+  ): Promise<Conversation> {
+    const res = await apiFetch<{ conversation: Conversation }>(
+      `/api/conversations/${encodeURIComponent(
+        conversationId
+      )}/members/${encodeURIComponent(userId)}`,
+      {
+        method: "PATCH",
+        body: JSON.stringify({ role }),
+      }
+    );
+    return res.conversation;
+  },
+
+  removeGroupMember(conversationId: string, userId: string) {
+    return apiFetch<{
+      ok: boolean;
+      deleted: boolean;
+      removedUserId?: string;
+    }>(
+      `/api/conversations/${encodeURIComponent(
+        conversationId
+      )}/members/${encodeURIComponent(userId)}`,
+      { method: "DELETE" }
+    );
+  },
+
+  leaveGroupConversation(conversationId: string) {
+    return apiFetch<{ ok: boolean; deleted: boolean }>(
+      `/api/conversations/${encodeURIComponent(conversationId)}/leave`,
+      { method: "POST" }
+    );
+  },
+
+  publishGroupSenderKeys(
+    conversationId: string,
+    payload: {
+      senderSessionId: string;
+      epoch: number;
+      keyId: number;
+      distributions: Array<{
+        recipientUserId: string;
+        recipientSessionId: string;
+        envelope: Record<string, unknown>;
+      }>;
+    }
+  ) {
+    return apiFetch<{ ok: boolean; stored: number }>(
+      `/api/conversations/${encodeURIComponent(conversationId)}/sender-keys`,
+      {
+        method: "PUT",
+        body: JSON.stringify(payload),
+      }
+    );
+  },
+
+  fetchGroupSenderKeys(conversationId: string, sessionId?: string) {
+    const qs = sessionId ? `?sessionId=${encodeURIComponent(sessionId)}` : "";
+    return apiFetch<{
+      epoch: number;
+      distributions: Array<{
+        id: string;
+        conversationId: string;
+        senderUserId: string;
+        senderSessionId: string;
+        recipientSessionId: string;
+        epoch: number;
+        keyId: number;
+        envelope: Record<string, unknown>;
+        createdAt: string;
+      }>;
+    }>(
+      `/api/conversations/${encodeURIComponent(
+        conversationId
+      )}/sender-keys${qs}`
+    );
+  },
+
   async fetchMessages(
     conversationId: string,
     opts?: { before?: string | null; limit?: number }
@@ -395,6 +519,9 @@ export const apiService = {
           nonce?: string;
           senderDeviceId?: string;
           keyEnvelopes?: Record<string, E2eeKeyEnvelope>;
+          senderKeyId?: number;
+          senderChainIter?: number;
+          senderSignature?: string;
           replyToId?: string;
           attachmentMeta?: { objectKey: string; sizeBytes: number };
           clientMsgId?: string;
@@ -424,6 +551,9 @@ export const apiService = {
       nonce?: string;
       senderDeviceId?: string;
       keyEnvelopes?: Record<string, E2eeKeyEnvelope>;
+      senderKeyId?: number;
+      senderChainIter?: number;
+      senderSignature?: string;
     }
   ): Promise<Message> {
     const res = await apiFetch<{ message: Message }>(

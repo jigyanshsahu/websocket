@@ -1,6 +1,6 @@
 # KRYPT — Encrypted Offline-First Real-Time Messaging App
 
-**KRYPT** is a full-stack, end-to-end encrypted (E2EE), offline-first 1-to-1 messaging application with an **InkPop** editorial UI for **Mobile (Expo / React Native)** and **Desktop Web (React Native Web)**. It pairs an **Express 5 + WebSocket (`ws`) + Prisma 7 + PostgreSQL 16** backend (with **MinIO/S3** encrypted media storage and **Coturn** STUN/TURN) with an **Expo SDK 58 + Zustand + Drizzle ORM (`expo-sqlite`)** client.
+**KRYPT** is a full-stack, end-to-end encrypted (E2EE), offline-first 1-to-1 and group messaging application with an **InkPop** gradient editorial UI for **Mobile (Expo / React Native)** and **Desktop Web (React Native Web)**. It pairs an **Express 5 + WebSocket (`ws`) + Prisma 7 + PostgreSQL 16** backend (with **MinIO/S3** encrypted media storage, **Coturn** STUN/TURN, and **Web Push / Expo Push**) with an **Expo SDK 58 + Zustand + Drizzle ORM (`expo-sqlite`)** client.
 
 ---
 
@@ -42,8 +42,8 @@
 │   │   └── migrations/          # Versioned SQL migrations
 │   ├── src/
 │   │   ├── middleware/          # In-memory sliding-window rateLimit.js
-│   │   ├── routes/              # auth.js, chat.js, keys.js, media.js
-│   │   ├── services/            # auth.js, chat.js, keys.js, media.js, otp.js
+│   │   ├── routes/              # auth.js, chat.js, keys.js, media.js, notifications.js
+│   │   ├── services/            # auth.js, chat.js, groups.js, keys.js, media.js, otp.js, push.js
 │   │   ├── ws/                  # presence.js, websocket.js
 │   │   ├── app.js               # Express app factory, CORS, security headers, logging, probes
 │   │   ├── config.js            # Fail-fast env validation & TURN credential generator
@@ -65,9 +65,9 @@
 | --- | --- |
 | **Client App** | Expo SDK `58.1.5`, Expo Router `58.1.2`, React `19.3.0`, React Native `0.88.2`, React Native Web `0.21.4`, Zustand `5.1.1` |
 | **Client Offline DB** | `expo-sqlite` (`wa-sqlite` WASM on web via `metro.config.js`), Drizzle ORM `0.45.4` (`drizzle-orm`) |
-| **Client Cryptography** | `@noble/curves` (`X25519`), `@noble/ciphers` (`XChaCha20-Poly1305`), `@noble/hashes` (`PBKDF2-SHA256`), `expo-secure-store` |
-| **Typography & UI** | `Bricolage Grotesque` + `Plus Jakarta Sans`, Stitch InkPop responsive system (Mobile `< 900px` & Desktop `>= 900px`) |
-| **Backend Server** | Node.js ESM, Express `5.3.0`, `ws` `8.23.0`, `@aws-sdk/client-s3`, `@aws-sdk/s3-request-presigner` |
+| **Client Cryptography** | `@noble/curves` (`X25519` + `Ed25519`), `@noble/ciphers` (`XChaCha20-Poly1305`), `@noble/hashes` (`HKDF-SHA256`, `HMAC-SHA256`, `PBKDF2-SHA256`), `expo-secure-store` |
+| **Typography & UI** | `Bricolage Grotesque` + `Plus Jakarta Sans`, Stitch InkPop gradient responsive system (Mobile `< 900px` & Desktop `>= 900px`) |
+| **Backend Server** | Node.js ESM, Express `5.3.0`, `ws` `8.23.0`, `web-push`, `@aws-sdk/client-s3`, `@aws-sdk/s3-request-presigner` |
 | **Backend Database** | PostgreSQL `16-alpine`, Prisma `7.10.1` (`@prisma/client` + `@prisma/adapter-pg` + `pg`) |
 | **Infra & Media** | MinIO (S3-compatible encrypted blob store), Coturn `4.6-alpine` (STUN/TURN), Nginx static web container |
 
@@ -80,7 +80,7 @@ flowchart LR
   subgraph Client["apps/mobile (Mobile & Desktop Web)"]
     UI["Responsive InkPop UI<br/>(Mobile Tabs & Desktop 3-Pane Split)"]
     Store["Zustand Store + Outbox Queue<br/>(useAppStore.ts)"]
-    Crypto["E2EE Engine<br/>(X25519 + XChaCha20-Poly1305 + PBKDF2)"]
+    Crypto["E2EE Engine<br/>(X3DH + Double Ratchet + Sender Keys)"]
     SQLite["Local Cache<br/>(Expo SQLite + Drizzle ORM)"]
     RTC["WebRTC Manager<br/>(Audio/Video Calls & P2P Files)"]
     UI <--> Store
@@ -119,15 +119,17 @@ flowchart LR
    - Phone + 6-digit OTP verification (`otp_challenges` stores HMAC-SHA256 hashed codes with expiration, attempt limits, and resend cooldowns). Supports `dev` OTP and `twilio` SMS providers.
    - Issues HMAC-signed session tokens backed by `user_sessions` rows, accepted via both `Authorization: Bearer` headers and `HttpOnly` session cookies (`krypt_session`), with per-device tracking and remote revocation.
 2. **End-to-End Encryption (E2EE)**:
-   - Each authenticated session registers an `X25519` public key in `device_keys`; private keys stay in the local vault (`expo-secure-store` on native / storage vault on web).
-   - Messages generate a random 256-bit Content Encryption Key (CEK), encrypt plaintext + optional attachment metadata (`name`, `mimeType`, `sizeBytes`, `fileKey`, `fileNonce`) using `XChaCha20-Poly1305`, and wrap the CEK for every active device of the recipient and sender (`keyEnvelopes`) using ephemeral X25519 ECDH + HKDF/SHA-256.
-   - Cross-device recovery is handled via PIN-encrypted private key backups (`key_backups`) derived with `PBKDF2-SHA256`.
+   - **1-to-1 Threads (X3DH + Double Ratchet)**: Each session registers an `X25519` identity key, `Ed25519`-signed prekey, and a batch of single-use one-time prekeys (`one_time_pre_keys`). Sessions establish shared secrets via Extended Triple Diffie-Hellman (X3DH) and step forward per message via a symmetric/DH Double Ratchet (`v2` envelopes) with out-of-order skipped-key support and automatic `v1` fallback for legacy keys.
+   - **Group Chats (Sender Keys)**: Each group sender maintains an epoch-scoped symmetric chain key and `Ed25519` signing key, distributed once per member device over pairwise E2EE (`group_sender_key_distributions`), then encrypting messages symmetrically in O(1) with `XChaCha20-Poly1305` and Ed25519 signatures. Adding or removing members increments `sender_key_epoch` and deletes removed members' key distributions.
+   - **Verification & Recovery**: Peer identity keys produce 60-digit + QR **Safety Numbers** (`computeSafetyNumber`) with key-change alerts. Cross-device recovery uses PIN-encrypted key backups (`key_backups`) derived with `PBKDF2-SHA256`.
 3. **Offline-First Cache & Outbox Synchronization**:
    - Conversations, paginated messages, contacts, pending requests, and queued mutations persist locally via Drizzle ORM on `expo-sqlite` (`wa-sqlite` WASM on web, `SQLite` on native, plus `offlineStorage.ts` fallback).
    - Outgoing messages and actions created offline are appended to `outbox_queue`, rendered immediately with a `pending` state and per-conversation pending counter, and automatically flushed sequentially when connectivity + WebSocket authentication restore.
 4. **Encrypted Media Storage & WebRTC**:
    - Files picked via image/document pickers are encrypted client-side with a fresh symmetric key before uploading via presigned S3/MinIO URLs (`POST /api/media/presign-upload`), falling back to `PUT /api/media/local` in non-production environments when `S3_ENDPOINT` is unset.
    - Live audio/video calls and P2P DataChannel file transfers use WebSocket `rtc:*` signaling and time-limited HMAC TURN credentials from `GET /api/webrtc/ice-config`.
+5. **Background Push Notifications**:
+   - Browser Service Worker (`public/sw.js`) VAPID **Web Push** subscriptions and native **Expo Push** token registration (`POST/DELETE /api/notifications/subscribe`), foreground socket suppression (`appState` visibility tracking), and privacy-aware previews (`message_previews`).
 
 ---
 
@@ -156,6 +158,11 @@ flowchart LR
 - **Offline Mode & Queuing**:
   - Full read access to cached threads, messages, and contacts offline (`OfflineStatusBanner`).
   - Outbox queuing for messages, read receipts, connection requests, profile updates, and settings updates with `pending` / `failed` UI indicators and manual retry.
+- **Group Chats & Multi-Party E2EE (Sender Keys)**:
+  - Multi-member group creation from connected contacts, group metadata editing (title/description), admin/member roles, member add/remove/leave with automatic admin promotion on last-admin departure.
+  - Per-epoch Sender Keys with Ed25519 message signing, system event pills (`created`, `added`, `renamed`, `left`, `removed`), sender attribution on incoming group bubbles, and automatic `senderKeyEpoch` rotation on membership changes.
+- **Background Push Notifications**:
+  - Service Worker Web Push (VAPID) + native Expo Push dispatch for offline/backgrounded message recipients, incoming calls, and connection requests, respecting foreground tab visibility and `message_previews` privacy settings.
 - **Backend Hardening & Containerization**:
   - Fail-fast production env checks (`config.js`), `/health` & `/ready` endpoints, strict CORS, HTTP security headers, sliding-window rate limiters on OTP/login/username/media/general APIs, and full `docker-compose.yml` stack.
 
@@ -168,11 +175,13 @@ flowchart LR
 - `users`: profile, `@username`, preferences (`appearance`, `read_receipts`, `message_previews`), `last_seen_at`
 - `otp_challenges`: hashed OTP codes, expiry, attempt counters, resend timestamps
 - `user_sessions`: active sessions per device (`device_label`, `user_agent`, `revoked_at`)
-- `device_keys`: per-session `X25519` public keys for E2EE fan-out
+- `device_keys`, `one_time_pre_keys`: per-session `X25519` identity keys, signed prekeys, and single-use one-time prekeys for X3DH + Double Ratchet
 - `key_backups`: PIN-encrypted private key vault (`encrypted_private_keys`, `kdf_salt`, `kdf_params`, `version`)
 - `blocked_users`, `user_contacts`, `connection_requests`: social graph & safety relationships
-- `conversations`, `conversation_participants`: direct conversation metadata, `last_read_at`, `cleared_at`
-- `messages`, `message_reactions`: E2EE `ciphertext`, `nonce`, `sender_device_id`, `key_envelopes`, `reply_to_id`, `attachment_meta`, `edited_at`, `deleted_at`, and emoji reactions
+- `conversations`, `conversation_participants`: direct & group chat metadata (`is_group`, `title`, `description`, `sender_key_epoch`), `role`, `joined_at`, `last_read_at`, `cleared_at`
+- `group_sender_key_distributions`: pairwise E2EE-wrapped Sender Keys per `(conversation_id, sender_session_id, recipient_session_id, epoch, key_id)`
+- `messages`, `message_reactions`: chat & system messages (`message_type`), E2EE fields (`ciphertext`, `nonce`, `sender_device_id`, `key_envelopes`, `sender_key_id`, `sender_chain_iter`, `sender_signature`), `reply_to_id`, `attachment_meta`, `edited_at`, `deleted_at`, and emoji reactions
+- `push_subscriptions`: Web Push / Expo Push device endpoints (`platform`, `provider`, `token`, `subscription_json`)
 
 ### Client SQLite (`apps/mobile/db/schema.ts` via Drizzle ORM)
 
@@ -192,15 +201,16 @@ flowchart LR
 | --- | --- |
 | **Probes** | `GET /health`, `GET /ready` |
 | **Auth (`/api/auth`)** | `POST /request-otp`, `POST /login`, `POST /register/verify-otp`, `GET /check-username`, `POST /register/complete`, `GET /me`, `PATCH /me`, `POST /logout`, `GET /sessions`, `DELETE /sessions/:id`, `POST /sessions/revoke-others` |
-| **E2EE Keys (`/api/keys`)** | `POST /device`, `GET /user/:userId`, `GET /backup`, `PUT /backup` |
+| **E2EE Keys (`/api/keys`)** | `POST /device`, `GET /user/:userId`, `POST /prekeys`, `GET /prekey-bundles/:userId`, `GET /backup`, `PUT /backup` |
+| **Push (`/api/notifications`)** | `GET /vapid-public-key`, `POST /subscribe`, `DELETE /subscribe`, `GET /subscriptions` |
 | **Media (`/api/media`)** | `POST /presign-upload`, `GET /presign-download`, `PUT /local` (non-prod fallback), `GET /local` (non-prod fallback) |
-| **Chat & Social (`/api`)** | `GET /users/discover`, `GET /users/blocked`, `POST /users/:userId/block`, `DELETE /users/:userId/block`, `GET /connections/pending`, `POST /connections/request`, `DELETE /connections/:id`, `POST /connections/:id/respond`, `GET /webrtc/ice-config`, `GET /conversations`, `POST /conversations/direct`, `GET /conversations/:id/messages`, `POST /conversations/:id/messages`, `PATCH /conversations/:id/messages/:msgId`, `DELETE /conversations/:id/messages/:msgId`, `POST /conversations/:id/messages/:msgId/reactions`, `POST /conversations/:id/read`, `DELETE /conversations/:id/messages` |
+| **Chat & Social (`/api`)** | `GET /users/discover`, `GET /users/blocked`, `POST /users/:userId/block`, `DELETE /users/:userId/block`, `GET /connections/pending`, `POST /connections/request`, `DELETE /connections/:id`, `POST /connections/:id/respond`, `GET /webrtc/ice-config`, `GET /conversations`, `POST /conversations/direct`, `POST /conversations/group`, `PATCH /conversations/:id`, `POST /conversations/:id/members`, `PATCH /conversations/:id/members/:userId`, `DELETE /conversations/:id/members/:userId`, `POST /conversations/:id/leave`, `PUT /conversations/:id/sender-keys`, `GET /conversations/:id/sender-keys`, `GET /conversations/:id/messages`, `POST /conversations/:id/messages`, `PATCH /conversations/:id/messages/:msgId`, `DELETE /conversations/:id/messages/:msgId`, `POST /conversations/:id/messages/:msgId/reactions`, `POST /conversations/:id/read`, `DELETE /conversations/:id/messages` |
 
 ### WebSocket Protocol (`/ws`)
 
 - **First-frame authentication**: Client connects and must send `{ "type": "auth", "token": "..." }` within `WS_AUTH_TIMEOUT_MS` (default `5000ms`), receiving `{ "type": "authenticated", ... }`.
-- **Handled client events**: `auth`, `sendMessage`, `typing`, `markRead`, `ping`, `editMessage`, `deleteMessage`, `reactMessage`, `rtc:*` (`rtc:call-invite`, `rtc:call-accept`, `rtc:call-reject`, `rtc:call-hangup`, `rtc:offer`, `rtc:answer`, `rtc:ice`, `rtc:file-offer`, `rtc:file-accept`, `rtc:file-reject`, `rtc:file-cancel`).
-- **Emitted server events**: `authenticated`, `message`, `message:edit`, `message:delete`, `message:reaction`, `readReceipt`, `deliveryReceipt`, `typing`, `presence`, `pong`, `system`, `error`, `rtc:call-claimed`, `rtc:error`, plus relayed `rtc:*` signals.
+- **Handled client events**: `auth`, `sendMessage`, `typing`, `markRead`, `appState`, `ping`, `editMessage`, `deleteMessage`, `reactMessage`, `rtc:*` (`rtc:call-invite`, `rtc:call-accept`, `rtc:call-reject`, `rtc:call-hangup`, `rtc:offer`, `rtc:answer`, `rtc:ice`, `rtc:file-offer`, `rtc:file-accept`, `rtc:file-reject`, `rtc:file-cancel`).
+- **Emitted server events**: `authenticated`, `message`, `message:edit`, `message:delete`, `message:reaction`, `readReceipt`, `deliveryReceipt`, `typing`, `presence`, `group:updated`, `group:removed`, `group:sender-key`, `pong`, `system`, `error`, `rtc:call-claimed`, `rtc:error`, plus relayed `rtc:*` signals.
 
 ---
 
@@ -289,23 +299,17 @@ cd apps/mobile && npx expo export --platform web
 
 ## Core Features Remaining (Roadmap)
 
-While core 1-to-1 E2EE messaging, offline caching, responsive mobile/desktop UI, media uploads, and browser WebRTC calls are implemented, the following core features are **not yet built** and are next up:
+While core 1-to-1 & group E2EE messaging, X3DH + Double Ratchet + Sender Keys, background push notifications, offline caching, responsive mobile/desktop UI, media uploads, and browser WebRTC calls are implemented, the following core features remain on the roadmap:
 
-1. **Background Push Notifications (FCM / APNs / Expo Push & Web Push)**:
-   - Currently `apps/mobile/services/notifications.ts` only uses the in-tab Browser `Notification` API. Native mobile push tokens, service-worker Web Push subscriptions, and server-side push dispatch for offline/backgrounded recipients are still needed.
-2. **Group Chats & Multi-Party E2EE**:
-   - Currently conversations are strictly 1-to-1 (`conversations.direct_key`). Group creation, member management/roles, group presence, and multi-party E2EE (e.g. Sender Keys or MLS) remain to be implemented.
-3. **Horizontal Backend Scaling (Redis Pub/Sub & Distributed Rate Limiting)**:
+1. **Horizontal Backend Scaling (Redis Pub/Sub & Distributed Rate Limiting)**:
    - `backend/src/ws/websocket.js`, `presence.js`, and `middleware/rateLimit.js` currently store active sockets, presence state, and rate-limit buckets in single-process memory. Multi-instance deployments will require a Redis Pub/Sub WS fan-out adapter and Redis-backed rate limits.
-4. **Double Ratchet Forward Secrecy & Peer Key Verification (Safety Numbers)**:
-   - E2EE currently uses per-device static `X25519` keys with ephemeral sender ECDH + `XChaCha20-Poly1305` per message. Adding a Double Ratchet protocol for forward secrecy / post-compromise security, automated key rotation, and QR/Safety Number peer fingerprint verification is still pending.
-5. **Voice Notes & Rich In-Chat Recording**:
+2. **Voice Notes & Rich In-Chat Recording**:
    - Text, images, and document attachments are supported, while in-app microphone recording, Opus/AAC encrypted audio upload, and inline waveform playback are not yet implemented.
-6. **Offline Full-Text Search (SQLite FTS5) & Safe Link Previews**:
+3. **Offline Full-Text Search (SQLite FTS5) & Safe Link Previews**:
    - Conversation search currently filters in-memory loaded threads. Adding SQLite FTS5 indexing over locally decrypted messages (keeping E2EE intact) and client-generated link preview cards is still missing.
-7. **Native iOS / Android WebRTC Parity**:
+4. **Native iOS / Android WebRTC Parity**:
    - `webrtcCall.ts` and `webrtcTransfer.ts` currently rely on browser `RTCPeerConnection` (`Platform.OS === "web"`). Native mobile calling and P2P transfers require integrating `react-native-webrtc` (custom dev client / EAS build).
-8. **Dedicated Desktop Packaging (`apps/desktop`)**:
+5. **Dedicated Desktop Packaging (`apps/desktop`)**:
    - `apps/desktop/package.json` is currently an empty workspace stub. Wrapping the desktop web build in Electron or Tauri (for native tray notifications, deep links, and auto-updates) remains unbuilt.
-9. **End-to-End Automated UI & Live Browser Tests**:
-   - Add Playwright E2E coverage for Auth, E2EE multi-client messaging, offline queue replay, and WebRTC signaling alongside the backend unit/integration suite.
+6. **End-to-End Automated UI & Live Browser Tests**:
+   - Add Playwright E2E coverage for Auth, E2EE multi-client messaging, offline queue replay, group chats, and WebRTC signaling alongside the backend unit/integration suite.

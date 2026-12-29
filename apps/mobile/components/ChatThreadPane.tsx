@@ -4,6 +4,7 @@ import {
   KeyboardAvoidingView,
   Platform,
   Pressable,
+  ScrollView,
   StyleSheet,
   Text,
   TextInput,
@@ -50,6 +51,8 @@ export function ChatThreadPane({ chatId, embedded = false }: ChatThreadPaneProps
   const grads = appearance === "dark" ? InkGradients.dark : InkGradients.light;
 
   const conversations = useAppStore((s) => s.conversations);
+  const myUserId = useAppStore((s) => s.profile.id);
+  const discoverContacts = useAppStore((s) => s.discoverContacts);
   const messagesByChat = useAppStore((s) => s.messagesByChat);
   const messageHasMoreByChat = useAppStore((s) => s.messageHasMoreByChat);
   const loadingMoreByChat = useAppStore((s) => s.loadingMoreByChat);
@@ -78,6 +81,11 @@ export function ChatThreadPane({ chatId, embedded = false }: ChatThreadPaneProps
   const setActiveChatId = useAppStore((s) => s.setActiveChatId);
   const blockUser = useAppStore((s) => s.blockUser);
   const unblockUser = useAppStore((s) => s.unblockUser);
+  const updateGroupInfo = useAppStore((s) => s.updateGroupInfo);
+  const addGroupMembers = useAppStore((s) => s.addGroupMembers);
+  const updateGroupMemberRole = useAppStore((s) => s.updateGroupMemberRole);
+  const removeGroupMember = useAppStore((s) => s.removeGroupMember);
+  const leaveGroup = useAppStore((s) => s.leaveGroup);
   const fileTransfersByChat = useAppStore((s) => s.fileTransfersByChat);
   const startFileTransfer = useAppStore((s) => s.startFileTransfer);
   const acceptFileTransfer = useAppStore((s) => s.acceptFileTransfer);
@@ -391,7 +399,23 @@ export function ChatThreadPane({ chatId, embedded = false }: ChatThreadPaneProps
                   >
                     {conversation.name}
                   </Text>
-                  {conversation.online ? (
+                  {conversation.isGroup ? (
+                    <View
+                      style={[
+                        styles.onlinePill,
+                        { backgroundColor: colors.primaryFixed },
+                      ]}
+                    >
+                      <Text
+                        style={[
+                          styles.onlinePillText,
+                          { color: colors.primary },
+                        ]}
+                      >
+                        Group
+                      </Text>
+                    </View>
+                  ) : conversation.online ? (
                     <View
                       style={[
                         styles.onlinePill,
@@ -410,13 +434,19 @@ export function ChatThreadPane({ chatId, embedded = false }: ChatThreadPaneProps
                   ) : null}
                 </View>
                 <Text style={[styles.handle, { color: colors.primary }]}>
-                  {conversation.username}
+                  {conversation.isGroup
+                    ? `${
+                        conversation.memberCount ??
+                        conversation.members?.length ??
+                        1
+                      } members · ${conversation.onlineCount ?? 1} online`
+                    : conversation.username}
                 </Text>
               </View>
             </View>
 
             <View style={styles.headerActions}>
-              {!isBlocked && conversation.peerId ? (
+              {!isBlocked && !conversation.isGroup && conversation.peerId ? (
                 <>
                   <Pressable
                     accessibilityRole="button"
@@ -588,6 +618,10 @@ export function ChatThreadPane({ chatId, embedded = false }: ChatThreadPaneProps
                 <Pressable
                   accessibilityRole="button"
                   onPress={() => {
+                    if (conversation.isGroup) {
+                      setDetailsOpen(true);
+                      return;
+                    }
                     if (conversation.peerId) {
                       void refreshPeerSafetyNumber(conversation.peerId);
                     }
@@ -597,10 +631,16 @@ export function ChatThreadPane({ chatId, embedded = false }: ChatThreadPaneProps
                   style={styles.e2eeRow}
                 >
                   <MaterialIcons
-                    name={safetyStatus?.verified ? "verified-user" : "lock"}
+                    name={
+                      conversation.isGroup
+                        ? "lock"
+                        : safetyStatus?.verified
+                        ? "verified-user"
+                        : "lock"
+                    }
                     size={14}
                     color={
-                      safetyStatus?.keyChanged
+                      !conversation.isGroup && safetyStatus?.keyChanged
                         ? colors.tertiary
                         : colors.primary
                     }
@@ -609,13 +649,18 @@ export function ChatThreadPane({ chatId, embedded = false }: ChatThreadPaneProps
                     style={[
                       styles.e2eeText,
                       {
-                        color: safetyStatus?.keyChanged
-                          ? colors.tertiary
-                          : colors.primary,
+                        color:
+                          !conversation.isGroup && safetyStatus?.keyChanged
+                            ? colors.tertiary
+                            : colors.primary,
                       },
                     ]}
                   >
-                    {safetyStatus?.verified
+                    {conversation.isGroup
+                      ? `End-to-end encrypted (Sender Keys · Epoch ${
+                          conversation.senderKeyEpoch || 1
+                        })`
+                      : safetyStatus?.verified
                       ? "End-to-end encrypted • Verified ✓"
                       : safetyStatus?.keyChanged
                       ? "Safety number changed — Tap to verify"
@@ -681,17 +726,31 @@ export function ChatThreadPane({ chatId, embedded = false }: ChatThreadPaneProps
             }
             ItemSeparatorComponent={() => <View style={{ height: 14 }} />}
             renderItem={({ item, index }) => {
+              const prevMsg = messages[index - 1];
               const nextMsg = messages[index + 1];
+              const isSystem = item.messageType === "system";
+              const nextIsSystem = nextMsg?.messageType === "system";
               const isGroupedWithNext =
+                !isSystem &&
+                !nextIsSystem &&
                 nextMsg &&
-                nextMsg.isOwn === item.isOwn &&
+                nextMsg.senderId === item.senderId &&
                 nextMsg.timestamp === item.timestamp &&
                 nextMsg.status !== "failed";
+              const showSenderName =
+                Boolean(conversation.isGroup) &&
+                !item.isOwn &&
+                !isSystem &&
+                (!prevMsg ||
+                  prevMsg.messageType === "system" ||
+                  prevMsg.senderId !== item.senderId);
 
               return (
                 <MessageBubble
                   message={item}
                   peerName={conversation.name}
+                  isGroup={Boolean(conversation.isGroup)}
+                  showSenderName={showSenderName}
                   showMeta={!isGroupedWithNext}
                   onRetry={(msg) =>
                     retryMessage(chatId, msg.clientMsgId || msg.id)
@@ -1148,70 +1207,103 @@ export function ChatThreadPane({ chatId, embedded = false }: ChatThreadPaneProps
       <InkModal
         visible={detailsOpen}
         title={conversation.name}
-        badge="1-TO-1 DIRECT THREAD"
+        badge={
+          conversation.isGroup
+            ? `GROUP · EPOCH ${conversation.senderKeyEpoch || 1}`
+            : "1-TO-1 DIRECT THREAD"
+        }
         onClose={() => setDetailsOpen(false)}
       >
-        <Text style={[styles.detailText, { color: colors.onSurfaceVariant }]}>
-          {conversation.username} • Private 1-to-1 conversation on KRYPT.
-        </Text>
-        {conversation.peerId ? (
-          <InkButton
-            label={
-              safetyStatus?.verified
-                ? "Safety Number (Verified ✓)"
-                : safetyStatus?.keyChanged
-                ? "Verify Safety Number (Changed!)"
-                : "Verify Safety Number"
-            }
-            variant={safetyStatus?.keyChanged ? "softPink" : "surface"}
-            size="md"
-            onPress={() => {
+        {conversation.isGroup ? (
+          <GroupDetailsModalBody
+            chatId={chatId}
+            embedded={embedded}
+            conversation={conversation}
+            myUserId={myUserId}
+            discoverContacts={discoverContacts}
+            onUpdateGroupInfo={updateGroupInfo}
+            onAddGroupMembers={addGroupMembers}
+            onUpdateRole={updateGroupMemberRole}
+            onRemoveMember={removeGroupMember}
+            onLeaveGroup={leaveGroup}
+            onClearMessages={() => {
+              void clearChatMessages(chatId);
               setDetailsOpen(false);
-              void refreshPeerSafetyNumber(conversation.peerId!);
-              setCompareInput("");
-              setVerifyOpen(true);
             }}
-            fullWidth
-          />
-        ) : null}
-        <InkButton
-          label="Open Settings & Privacy"
-          variant="softPurple"
-          size="md"
-          onPress={() => {
-            setDetailsOpen(false);
-            router.push("/settings");
-          }}
-          fullWidth
-        />
-        {conversation.peerId ? (
-          <InkButton
-            label={
-              conversation.isBlockedByMe ? "Unblock User" : "Block User"
-            }
-            variant={conversation.isBlockedByMe ? "surface" : "softPink"}
-            size="md"
-            onPress={async () => {
-              if (conversation.isBlockedByMe) {
-                await unblockUser(conversation.peerId!);
+            onClose={() => setDetailsOpen(false)}
+            onNavigateBack={() => {
+              if (!embedded && router.canGoBack()) {
+                router.back();
               } else {
-                await blockUser(conversation.peerId!);
+                router.replace("/(tabs)");
               }
-              setDetailsOpen(false);
             }}
-            fullWidth
           />
-        ) : null}
-        <InkButton
-          label="Clear Messages"
-          variant="softPink"
-          size="md"
-          onPress={() => {
-            void clearChatMessages(chatId);
-            setDetailsOpen(false);
-          }}
-          fullWidth
-        />
+        ) : (
+          <>
+            <Text style={[styles.detailText, { color: colors.onSurfaceVariant }]}>
+              {conversation.username} • Private 1-to-1 conversation on KRYPT.
+            </Text>
+            {conversation.peerId ? (
+              <InkButton
+                label={
+                  safetyStatus?.verified
+                    ? "Safety Number (Verified ✓)"
+                    : safetyStatus?.keyChanged
+                    ? "Verify Safety Number (Changed!)"
+                    : "Verify Safety Number"
+                }
+                variant={safetyStatus?.keyChanged ? "softPink" : "surface"}
+                size="md"
+                onPress={() => {
+                  setDetailsOpen(false);
+                  void refreshPeerSafetyNumber(conversation.peerId!);
+                  setCompareInput("");
+                  setVerifyOpen(true);
+                }}
+                fullWidth
+              />
+            ) : null}
+            <InkButton
+              label="Open Settings & Privacy"
+              variant="softPurple"
+              size="md"
+              onPress={() => {
+                setDetailsOpen(false);
+                router.push("/settings");
+              }}
+              fullWidth
+            />
+            {conversation.peerId ? (
+              <InkButton
+                label={
+                  conversation.isBlockedByMe ? "Unblock User" : "Block User"
+                }
+                variant={conversation.isBlockedByMe ? "surface" : "softPink"}
+                size="md"
+                onPress={async () => {
+                  if (conversation.isBlockedByMe) {
+                    await unblockUser(conversation.peerId!);
+                  } else {
+                    await blockUser(conversation.peerId!);
+                  }
+                  setDetailsOpen(false);
+                }}
+                fullWidth
+              />
+            ) : null}
+            <InkButton
+              label="Clear Messages"
+              variant="softPink"
+              size="md"
+              onPress={() => {
+                void clearChatMessages(chatId);
+                setDetailsOpen(false);
+              }}
+              fullWidth
+            />
+          </>
+        )}
       </InkModal>
 
       <InkModal
@@ -1635,4 +1727,360 @@ const styles = StyleSheet.create({
     fontSize: 14,
     letterSpacing: 0.6,
   },
+  groupScrollBody: {
+    maxHeight: 440,
+  },
+  groupModalStack: {
+    gap: 12,
+  },
+  groupSectionLabel: {
+    fontFamily: FontFamilies.heading,
+    fontSize: 11,
+    letterSpacing: 0.5,
+  },
+  groupMemberCard: {
+    flexDirection: "row",
+    alignItems: "center",
+    gap: 10,
+    padding: 10,
+    borderRadius: Radii.xl,
+  },
+  groupMemberName: {
+    fontFamily: FontFamilies.bodyBold,
+    fontSize: 13,
+  },
+  groupMemberSub: {
+    fontFamily: FontFamilies.body,
+    fontSize: 11,
+  },
+  adminChip: {
+    paddingHorizontal: 7,
+    paddingVertical: 2,
+    borderRadius: Radii.full,
+  },
+  adminChipText: {
+    fontFamily: FontFamilies.heading,
+    fontSize: 10,
+  },
+  smallActionBtn: {
+    paddingHorizontal: 8,
+    paddingVertical: 5,
+    borderRadius: Radii.md,
+  },
+  smallActionText: {
+    fontFamily: FontFamilies.heading,
+    fontSize: 11,
+  },
 });
+
+interface GroupDetailsModalBodyProps {
+  chatId: string;
+  embedded: boolean;
+  conversation: Conversation;
+  myUserId: string;
+  discoverContacts: ReturnType<typeof useAppStore.getState>["discoverContacts"];
+  onUpdateGroupInfo: (
+    chatId: string,
+    patch: { title?: string; description?: string }
+  ) => Promise<{ ok: boolean; error?: string }>;
+  onAddGroupMembers: (
+    chatId: string,
+    memberIds: string[]
+  ) => Promise<{ ok: boolean; error?: string }>;
+  onUpdateRole: (
+    chatId: string,
+    userId: string,
+    role: "admin" | "member"
+  ) => Promise<{ ok: boolean; error?: string }>;
+  onRemoveMember: (
+    chatId: string,
+    userId: string
+  ) => Promise<{ ok: boolean; error?: string }>;
+  onLeaveGroup: (chatId: string) => Promise<{ ok: boolean; error?: string }>;
+  onClearMessages: () => void;
+  onClose: () => void;
+  onNavigateBack: () => void;
+}
+
+function GroupDetailsModalBody({
+  chatId,
+  embedded,
+  conversation,
+  myUserId,
+  discoverContacts,
+  onUpdateGroupInfo,
+  onAddGroupMembers,
+  onUpdateRole,
+  onRemoveMember,
+  onLeaveGroup,
+  onClearMessages,
+  onClose,
+  onNavigateBack,
+}: GroupDetailsModalBodyProps) {
+  const colors = useThemeColors();
+  const members = conversation.members ?? [];
+  const isAdmin = conversation.myRole === "admin";
+  const memberIdSet = new Set(members.map((m) => m.id));
+  const addableContacts = discoverContacts.filter(
+    (c) => c.added && !memberIdSet.has(c.id)
+  );
+
+  const [titleDraft, setTitleDraft] = useState(conversation.name);
+  const [descDraft, setDescDraft] = useState(conversation.description || "");
+  const [statusError, setStatusError] = useState<string | null>(null);
+  const [busy, setBusy] = useState(false);
+
+  return (
+    <ScrollView
+      style={styles.groupScrollBody}
+      showsVerticalScrollIndicator={false}
+    >
+      <View style={styles.groupModalStack}>
+        <Text style={[styles.detailText, { color: colors.onSurfaceVariant }]}>
+          {members.length} members • End-to-end encrypted with Sender Keys
+          (Epoch {conversation.senderKeyEpoch || 1}).
+        </Text>
+
+        {conversation.description ? (
+          <Text style={[styles.detailText, { color: colors.onSurface }]}>
+            {conversation.description}
+          </Text>
+        ) : null}
+
+        {statusError ? (
+          <Text style={[styles.pinErrorText, { color: colors.error }]}>
+            {statusError}
+          </Text>
+        ) : null}
+
+        {isAdmin ? (
+          <View style={styles.groupModalStack}>
+            <Text
+              style={[styles.groupSectionLabel, { color: colors.primary }]}
+            >
+              EDIT GROUP DETAILS
+            </Text>
+            <TextInput
+              value={titleDraft}
+              onChangeText={setTitleDraft}
+              placeholder="Group title"
+              placeholderTextColor={colors.outline}
+              style={[
+                styles.pinInput,
+                {
+                  backgroundColor: colors.surfaceContainerLow,
+                  color: colors.onSurface,
+                },
+              ]}
+            />
+            <TextInput
+              value={descDraft}
+              onChangeText={setDescDraft}
+              placeholder="Group description"
+              placeholderTextColor={colors.outline}
+              style={[
+                styles.pinInput,
+                {
+                  backgroundColor: colors.surfaceContainerLow,
+                  color: colors.onSurface,
+                },
+              ]}
+            />
+            <InkButton
+              label={busy ? "Saving..." : "Save Group Info"}
+              variant="softPurple"
+              size="sm"
+              disabled={busy}
+              onPress={async () => {
+                setStatusError(null);
+                setBusy(true);
+                const res = await onUpdateGroupInfo(chatId, {
+                  title: titleDraft,
+                  description: descDraft,
+                });
+                setBusy(false);
+                if (!res.ok) setStatusError(res.error || "Update failed");
+              }}
+              fullWidth
+            />
+          </View>
+        ) : null}
+
+        <Text
+          style={[
+            styles.groupSectionLabel,
+            { color: colors.onSurfaceVariant },
+          ]}
+        >
+          MEMBERS ({members.length})
+        </Text>
+        {members.map((m) => (
+          <View
+            key={m.id}
+            style={[
+              styles.groupMemberCard,
+              { backgroundColor: colors.surfaceContainerLow },
+            ]}
+          >
+            <Avatar uri={m.avatar} name={m.name} size={34} online={m.online} />
+            <View style={{ flex: 1, minWidth: 0 }}>
+              <View
+                style={{ flexDirection: "row", alignItems: "center", gap: 6 }}
+              >
+                <Text
+                  style={[styles.groupMemberName, { color: colors.onSurface }]}
+                  numberOfLines={1}
+                >
+                  {m.name}
+                  {m.id === myUserId ? " (You)" : ""}
+                </Text>
+                {m.role === "admin" ? (
+                  <View
+                    style={[
+                      styles.adminChip,
+                      { backgroundColor: colors.primaryFixed },
+                    ]}
+                  >
+                    <Text
+                      style={[styles.adminChipText, { color: colors.primary }]}
+                    >
+                      ADMIN
+                    </Text>
+                  </View>
+                ) : null}
+              </View>
+              <Text
+                style={[styles.groupMemberSub, { color: colors.secondary }]}
+                numberOfLines={1}
+              >
+                {m.username}
+              </Text>
+            </View>
+            {isAdmin && m.id !== myUserId ? (
+              <View style={{ flexDirection: "row", gap: 6 }}>
+                <Pressable
+                  onPress={async () => {
+                    const res = await onUpdateRole(
+                      chatId,
+                      m.id,
+                      m.role === "admin" ? "member" : "admin"
+                    );
+                    if (!res.ok) {
+                      setStatusError(res.error || "Could not change role");
+                    }
+                  }}
+                  style={[
+                    styles.smallActionBtn,
+                    { backgroundColor: colors.primaryFixed },
+                  ]}
+                >
+                  <Text
+                    style={[styles.smallActionText, { color: colors.primary }]}
+                  >
+                    {m.role === "admin" ? "Demote" : "Admin"}
+                  </Text>
+                </Pressable>
+                <Pressable
+                  onPress={async () => {
+                    const res = await onRemoveMember(chatId, m.id);
+                    if (!res.ok) {
+                      setStatusError(res.error || "Could not remove member");
+                    }
+                  }}
+                  style={[
+                    styles.smallActionBtn,
+                    { backgroundColor: colors.errorContainer },
+                  ]}
+                >
+                  <Text
+                    style={[
+                      styles.smallActionText,
+                      { color: colors.onErrorContainer },
+                    ]}
+                  >
+                    Remove
+                  </Text>
+                </Pressable>
+              </View>
+            ) : null}
+          </View>
+        ))}
+
+        {isAdmin && addableContacts.length > 0 ? (
+          <View style={styles.groupModalStack}>
+            <Text
+              style={[styles.groupSectionLabel, { color: colors.secondary }]}
+            >
+              ADD CONNECTED CONTACTS
+            </Text>
+            {addableContacts.map((c) => (
+              <Pressable
+                key={c.id}
+                onPress={async () => {
+                  const res = await onAddGroupMembers(chatId, [c.id]);
+                  if (!res.ok) {
+                    setStatusError(res.error || "Could not add member");
+                  }
+                }}
+                style={[
+                  styles.groupMemberCard,
+                  { backgroundColor: colors.surfaceContainer },
+                ]}
+              >
+                <Avatar uri={c.avatar} name={c.name} size={32} />
+                <View style={{ flex: 1, minWidth: 0 }}>
+                  <Text
+                    style={[
+                      styles.groupMemberName,
+                      { color: colors.onSurface },
+                    ]}
+                    numberOfLines={1}
+                  >
+                    {c.name}
+                  </Text>
+                  <Text
+                    style={[
+                      styles.groupMemberSub,
+                      { color: colors.onSurfaceVariant },
+                    ]}
+                    numberOfLines={1}
+                  >
+                    {c.username}
+                  </Text>
+                </View>
+                <MaterialIcons
+                  name="person-add"
+                  size={18}
+                  color={colors.primary}
+                />
+              </Pressable>
+            ))}
+          </View>
+        ) : null}
+
+        <InkButton
+          label="Clear Messages"
+          variant="surface"
+          size="md"
+          onPress={onClearMessages}
+          fullWidth
+        />
+        <InkButton
+          label="Leave Group"
+          variant="softPink"
+          size="md"
+          onPress={async () => {
+            const res = await onLeaveGroup(chatId);
+            if (!res.ok) {
+              setStatusError(res.error || "Could not leave group");
+              return;
+            }
+            onClose();
+            if (!embedded) onNavigateBack();
+          }}
+          fullWidth
+        />
+      </View>
+    </ScrollView>
+  );
+}

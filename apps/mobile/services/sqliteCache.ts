@@ -114,7 +114,9 @@ export const sqliteCache = {
       const messageCursorByChat: Record<string, string | null> = {};
 
       for (const r of convRows) {
+        const convExtra = parseJsonSafe<Partial<Conversation>>(r.extraJson, {});
         mappedConversations.push({
+          ...convExtra,
           id: r.id,
           peerId: r.peerId ?? undefined,
           name: r.name,
@@ -278,26 +280,44 @@ export const sqliteCache = {
           }
 
           await tx.delete(conversations);
-          const convValues = snapshot.conversations.map((c, i) => ({
-            id: c.id,
-            peerId: c.peerId ?? null,
-            name: c.name,
-            username: c.username,
-            avatar: c.avatar ?? "",
-            lastMessage: c.lastMessage ?? "",
-            timestamp: c.timestamp ?? "",
-            unread: Boolean(c.unread),
-            unreadCount: c.unreadCount ?? 0,
-            unreadAccent: c.unreadAccent ?? null,
-            online: Boolean(c.online),
-            lastSeen: c.lastSeen ?? null,
-            isTyping: Boolean(c.isTyping),
-            isBlockedByMe: Boolean(c.isBlockedByMe),
-            isBlockedByPeer: Boolean(c.isBlockedByPeer),
-            hasMore: Boolean(snapshot.messageHasMoreByChat[c.id]),
-            nextCursor: snapshot.messageCursorByChat[c.id] ?? null,
-            sortOrder: i,
-          }));
+          const convValues = snapshot.conversations.map((c, i) => {
+            const convExtra: Partial<Conversation> = {};
+            if (c.isGroup) convExtra.isGroup = true;
+            if (c.description) convExtra.description = c.description;
+            if (c.memberCount !== undefined) convExtra.memberCount = c.memberCount;
+            if (c.onlineCount !== undefined) convExtra.onlineCount = c.onlineCount;
+            if (c.myRole) convExtra.myRole = c.myRole;
+            if (c.senderKeyEpoch !== undefined) {
+              convExtra.senderKeyEpoch = c.senderKeyEpoch;
+            }
+            if (c.members && c.members.length > 0) convExtra.members = c.members;
+            if (c.latestEnvelope) convExtra.latestEnvelope = c.latestEnvelope;
+
+            return {
+              id: c.id,
+              peerId: c.peerId ?? null,
+              name: c.name,
+              username: c.username,
+              avatar: c.avatar ?? "",
+              lastMessage: c.lastMessage ?? "",
+              timestamp: c.timestamp ?? "",
+              unread: Boolean(c.unread),
+              unreadCount: c.unreadCount ?? 0,
+              unreadAccent: c.unreadAccent ?? null,
+              online: Boolean(c.online),
+              lastSeen: c.lastSeen ?? null,
+              isTyping: Boolean(c.isTyping),
+              isBlockedByMe: Boolean(c.isBlockedByMe),
+              isBlockedByPeer: Boolean(c.isBlockedByPeer),
+              hasMore: Boolean(snapshot.messageHasMoreByChat[c.id]),
+              nextCursor: snapshot.messageCursorByChat[c.id] ?? null,
+              extraJson:
+                Object.keys(convExtra).length > 0
+                  ? JSON.stringify(convExtra)
+                  : null,
+              sortOrder: i,
+            };
+          });
           await insertInChunks(convValues, (batch) =>
             tx.insert(conversations).values(batch)
           );
@@ -322,6 +342,15 @@ export const sqliteCache = {
               if (m.nonce) extra.nonce = m.nonce;
               if (m.senderDeviceId) extra.senderDeviceId = m.senderDeviceId;
               if (m.keyEnvelopes) extra.keyEnvelopes = m.keyEnvelopes;
+              if (m.senderKeyId !== undefined) extra.senderKeyId = m.senderKeyId;
+              if (m.senderChainIter !== undefined) {
+                extra.senderChainIter = m.senderChainIter;
+              }
+              if (m.senderSignature) extra.senderSignature = m.senderSignature;
+              if (m.senderName) extra.senderName = m.senderName;
+              if (m.senderUsername) extra.senderUsername = m.senderUsername;
+              if (m.senderAvatar) extra.senderAvatar = m.senderAvatar;
+              if (m.messageType) extra.messageType = m.messageType;
               if (m.e2eeLocked) extra.e2eeLocked = m.e2eeLocked;
               if (m.replyToId) extra.replyToId = m.replyToId;
               if (m.replyTo) extra.replyTo = m.replyTo;

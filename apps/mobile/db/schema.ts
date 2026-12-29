@@ -27,6 +27,7 @@ export const conversations = sqliteTable("conversations", {
     .default(false),
   hasMore: integer("has_more", { mode: "boolean" }).notNull().default(false),
   nextCursor: text("next_cursor"),
+  extraJson: text("extra_json"),
   sortOrder: integer("sort_order").notNull().default(0),
 });
 

@@ -16,6 +16,7 @@ import {
 
 const VAULT_STORAGE_KEY = "krypt_e2ee_vault_v1";
 const RATCHET_STORAGE_KEY = "krypt_e2ee_ratchet_v2";
+const SENDER_KEYS_STORAGE_KEY = "krypt_e2ee_sender_keys_v1";
 const VERIFIED_PEERS_KEY = "krypt_e2ee_verified_v1";
 
 const SPK_ROTATION_MS = 7 * 24 * 60 * 60 * 1000;
@@ -87,8 +88,30 @@ export interface VerifiedPeerRecord {
 
 type VerifiedPeerMap = Record<string, VerifiedPeerRecord>;
 
+export interface SenderKeyRecord {
+  conversationId: string;
+  senderUserId: string;
+  senderSessionId: string;
+  epoch: number;
+  keyId: number;
+  chainKey: string;
+  iteration: number;
+  signPublicKey: string;
+  signPrivateKey?: string;
+  skippedMessageKeys: Record<string, string>;
+  skippedOrder: string[];
+  updatedAt: string;
+}
+
+interface SenderKeyVaultState {
+  records: Record<string, SenderKeyRecord>;
+  myActiveKeys: Record<string, number>;
+  distributedSessions: Record<string, string[]>;
+}
+
 const memoryVaultByUser: Record<string, KeyVaultState> = {};
 const memoryRatchetsByUser: Record<string, RatchetVaultState> = {};
+const memorySenderKeysByUser: Record<string, SenderKeyVaultState> = {};
 const memoryVerified: Record<string, VerifiedPeerMap> = {};
 
 function randomBytes(length: number): Uint8Array {
@@ -1284,5 +1307,531 @@ export async function decryptKeyBackupWithPin(
     return true;
   } catch {
     return false;
+  }
+}
+
+// ---------- Group E2EE: Sender Keys ----------
+
+function senderKeyRecordMapKey(
+  conversationId: string,
+  senderSessionId: string,
+  epoch: number,
+  keyId: number
+): string {
+  return `${conversationId}::${senderSessionId}::${epoch}::${keyId}`;
+}
+
+function senderKeyActiveMapKey(
+  conversationId: string,
+  senderSessionId: string,
+  epoch: number
+): string {
+  return `${conversationId}::${senderSessionId}::${epoch}`;
+}
+
+async function readSenderKeyVault(userId: string): Promise<SenderKeyVaultState> {
+  if (!userId) {
+    return { records: {}, myActiveKeys: {}, distributedSessions: {} };
+  }
+  if (!memorySenderKeysByUser[userId]) {
+    const parsed = await readStorageJson<SenderKeyVaultState>(
+      `${SENDER_KEYS_STORAGE_KEY}_${userId}`
+    );
+    memorySenderKeysByUser[userId] = {
+      records: parsed?.records || {},
+      myActiveKeys: parsed?.myActiveKeys || {},
+      distributedSessions: parsed?.distributedSessions || {},
+    };
+  }
+  return memorySenderKeysByUser[userId];
+}
+
+async function writeSenderKeyVault(
+  userId: string,
+  state: SenderKeyVaultState
+): Promise<void> {
+  if (!userId) return;
+  memorySenderKeysByUser[userId] = state;
+  await writeStorageJson(`${SENDER_KEYS_STORAGE_KEY}_${userId}`, state);
+}
+
+function deriveSenderChainStep(chainKeyBytes: Uint8Array): {
+  messageKey: Uint8Array;
+  nextChainKey: Uint8Array;
+} {
+  const messageKey = hmac(sha256, chainKeyBytes, new Uint8Array([0x01]));
+  const nextChainKey = hmac(sha256, chainKeyBytes, new Uint8Array([0x02]));
+  return { messageKey, nextChainKey };
+}
+
+function senderKeySigInput(
+  nonceBytes: Uint8Array,
+  cipherBytes: Uint8Array
+): Uint8Array {
+  return concatBytes(utf8Encode("KRYPT_SK_V1|"), nonceBytes, cipherBytes);
+}
+
+export async function createOrGetMyGroupSenderKey(params: {
+  userId: string;
+  conversationId: string;
+  senderSessionId: string;
+  epoch: number;
+}): Promise<{ record: SenderKeyRecord; distributedSessionIds: string[] }> {
+  const vault = await readSenderKeyVault(params.userId);
+  const activeKey = senderKeyActiveMapKey(
+    params.conversationId,
+    params.senderSessionId,
+    params.epoch
+  );
+  const existingKeyId = vault.myActiveKeys[activeKey];
+  if (existingKeyId !== undefined) {
+    const recKey = senderKeyRecordMapKey(
+      params.conversationId,
+      params.senderSessionId,
+      params.epoch,
+      existingKeyId
+    );
+    const existing = vault.records[recKey];
+    if (existing && existing.signPrivateKey) {
+      return {
+        record: existing,
+        distributedSessionIds: vault.distributedSessions[recKey] || [],
+      };
+    }
+  }
+
+  const randBuf = new Uint32Array(1);
+  if (globalThis.crypto && typeof globalThis.crypto.getRandomValues === "function") {
+    globalThis.crypto.getRandomValues(randBuf);
+  }
+  const keyId = (randBuf[0] & 0x3fffffff) || 1;
+  const chainKey = randomBytes(32);
+  const signPriv = ed25519.utils.randomSecretKey();
+  const signPub = ed25519.getPublicKey(signPriv);
+
+  const record: SenderKeyRecord = {
+    conversationId: params.conversationId,
+    senderUserId: params.userId,
+    senderSessionId: params.senderSessionId,
+    epoch: params.epoch,
+    keyId,
+    chainKey: toBase64(chainKey),
+    iteration: 0,
+    signPublicKey: toBase64(signPub),
+    signPrivateKey: toBase64(signPriv),
+    skippedMessageKeys: {},
+    skippedOrder: [],
+    updatedAt: new Date().toISOString(),
+  };
+
+  const recKey = senderKeyRecordMapKey(
+    params.conversationId,
+    params.senderSessionId,
+    params.epoch,
+    keyId
+  );
+  vault.myActiveKeys[activeKey] = keyId;
+  vault.records[recKey] = record;
+  vault.distributedSessions[recKey] = vault.distributedSessions[recKey] || [];
+  await writeSenderKeyVault(params.userId, vault);
+
+  return { record, distributedSessionIds: [] };
+}
+
+export async function getMissingSenderKeyRecipientSessions(params: {
+  userId: string;
+  conversationId: string;
+  senderSessionId: string;
+  epoch: number;
+  keyId: number;
+  targetSessionIds: string[];
+}): Promise<string[]> {
+  const vault = await readSenderKeyVault(params.userId);
+  const recKey = senderKeyRecordMapKey(
+    params.conversationId,
+    params.senderSessionId,
+    params.epoch,
+    params.keyId
+  );
+  const sent = new Set(vault.distributedSessions[recKey] || []);
+  return params.targetSessionIds.filter((sid) => sid && !sent.has(sid));
+}
+
+export async function markSenderKeyDistributedToSessions(params: {
+  userId: string;
+  conversationId: string;
+  senderSessionId: string;
+  epoch: number;
+  keyId: number;
+  recipientSessionIds: string[];
+}): Promise<void> {
+  const vault = await readSenderKeyVault(params.userId);
+  const recKey = senderKeyRecordMapKey(
+    params.conversationId,
+    params.senderSessionId,
+    params.epoch,
+    params.keyId
+  );
+  const merged = new Set([
+    ...(vault.distributedSessions[recKey] || []),
+    ...params.recipientSessionIds,
+  ]);
+  vault.distributedSessions[recKey] = Array.from(merged);
+  await writeSenderKeyVault(params.userId, vault);
+}
+
+export async function encryptSenderKeyDistributionsForRecipients(params: {
+  userId: string;
+  senderSessionId: string;
+  record: SenderKeyRecord;
+  recipientTargets: Array<{
+    userId: string;
+    bundles: PreKeyBundleInfo[];
+    fallbackDevices?: Array<{ sessionId: string; publicKey: string }>;
+  }>;
+}): Promise<
+  Array<{
+    recipientUserId: string;
+    recipientSessionId: string;
+    envelope: Record<string, unknown>;
+  }>
+> {
+  const payloadText = JSON.stringify({
+    kind: "sender-key-v1",
+    conversationId: params.record.conversationId,
+    senderUserId: params.record.senderUserId,
+    senderSessionId: params.record.senderSessionId,
+    epoch: params.record.epoch,
+    keyId: params.record.keyId,
+    iteration: params.record.iteration,
+    chainKey: params.record.chainKey,
+    signPublicKey: params.record.signPublicKey,
+  });
+
+  const out: Array<{
+    recipientUserId: string;
+    recipientSessionId: string;
+    envelope: Record<string, unknown>;
+  }> = [];
+
+  for (const target of params.recipientTargets) {
+    if (!target.userId) continue;
+    let encrypted: {
+      ciphertext: string;
+      nonce: string;
+      senderDeviceId: string;
+      keyEnvelopes: Record<string, E2eeKeyEnvelope>;
+    } | null = null;
+
+    if (target.bundles.length > 0) {
+      encrypted = await encryptMessageWithRatchetForDevices({
+        myUserId: params.userId,
+        mySessionId: params.senderSessionId,
+        recipientBundles: target.bundles,
+        fallbackDevices: target.fallbackDevices,
+        text: payloadText,
+      });
+    } else if (target.fallbackDevices && target.fallbackDevices.length > 0) {
+      encrypted = await encryptMessageForDevices({
+        senderDeviceId: params.senderSessionId,
+        recipientDevices: target.fallbackDevices,
+        text: payloadText,
+      });
+    }
+
+    if (!encrypted) continue;
+    for (const [recipientSessionId, keyEnvelope] of Object.entries(
+      encrypted.keyEnvelopes
+    )) {
+      out.push({
+        recipientUserId: target.userId,
+        recipientSessionId,
+        envelope: {
+          ciphertext: encrypted.ciphertext,
+          nonce: encrypted.nonce,
+          senderDeviceId: encrypted.senderDeviceId,
+          keyEnvelope,
+        },
+      });
+    }
+  }
+
+  return out;
+}
+
+export async function decryptAndImportSenderKeyDistributions(
+  userId: string,
+  mySessionId: string,
+  distributions: Array<{
+    conversationId: string;
+    senderUserId: string;
+    senderSessionId: string;
+    recipientSessionId: string;
+    epoch: number;
+    keyId: number;
+    envelope: Record<string, unknown>;
+  }>
+): Promise<number> {
+  if (!userId || !mySessionId || distributions.length === 0) return 0;
+  const vault = await readSenderKeyVault(userId);
+  let imported = 0;
+
+  for (const dist of distributions) {
+    if (!dist || !dist.envelope || typeof dist.envelope !== "object") continue;
+    const env = dist.envelope as {
+      ciphertext?: string;
+      nonce?: string;
+      senderDeviceId?: string;
+      keyEnvelope?: E2eeKeyEnvelope;
+    };
+    if (!env.ciphertext || !env.nonce || !env.keyEnvelope) continue;
+
+    const recKey = senderKeyRecordMapKey(
+      dist.conversationId,
+      dist.senderSessionId,
+      dist.epoch,
+      dist.keyId
+    );
+    if (vault.records[recKey]) {
+      continue;
+    }
+
+    const dec = await decryptMessageEnvelope(userId, {
+      ciphertext: env.ciphertext,
+      nonce: env.nonce,
+      senderDeviceId: env.senderDeviceId || dist.senderSessionId,
+      keyEnvelopes: {
+        [dist.recipientSessionId || mySessionId]: env.keyEnvelope,
+      },
+    });
+    if (!dec.ok) continue;
+
+    try {
+      const parsed = JSON.parse(dec.content.text) as {
+        kind?: string;
+        conversationId?: string;
+        senderUserId?: string;
+        senderSessionId?: string;
+        epoch?: number;
+        keyId?: number;
+        iteration?: number;
+        chainKey?: string;
+        signPublicKey?: string;
+      };
+      if (
+        parsed.kind !== "sender-key-v1" ||
+        !parsed.chainKey ||
+        !parsed.signPublicKey
+      ) {
+        continue;
+      }
+
+      vault.records[recKey] = {
+        conversationId: parsed.conversationId || dist.conversationId,
+        senderUserId: parsed.senderUserId || dist.senderUserId,
+        senderSessionId: parsed.senderSessionId || dist.senderSessionId,
+        epoch: Number(parsed.epoch ?? dist.epoch),
+        keyId: Number(parsed.keyId ?? dist.keyId),
+        chainKey: parsed.chainKey,
+        iteration: Number(parsed.iteration ?? 0),
+        signPublicKey: parsed.signPublicKey,
+        skippedMessageKeys: {},
+        skippedOrder: [],
+        updatedAt: new Date().toISOString(),
+      };
+      imported += 1;
+    } catch {
+      // Ignore malformed distribution JSON
+    }
+  }
+
+  if (imported > 0) {
+    await writeSenderKeyVault(userId, vault);
+  }
+  return imported;
+}
+
+export async function encryptGroupMessageWithSenderKey(params: {
+  userId: string;
+  conversationId: string;
+  senderSessionId: string;
+  epoch: number;
+  text: string;
+  replyToId?: string;
+  attachment?: MessageAttachment;
+}): Promise<{
+  ciphertext: string;
+  nonce: string;
+  senderDeviceId: string;
+  senderKeyId: number;
+  senderChainIter: number;
+  senderSignature: string;
+}> {
+  const { record } = await createOrGetMyGroupSenderKey({
+    userId: params.userId,
+    conversationId: params.conversationId,
+    senderSessionId: params.senderSessionId,
+    epoch: params.epoch,
+  });
+  if (!record.signPrivateKey) {
+    throw new Error("Missing local Sender Key signing secret");
+  }
+
+  const vault = await readSenderKeyVault(params.userId);
+  const recKey = senderKeyRecordMapKey(
+    params.conversationId,
+    params.senderSessionId,
+    params.epoch,
+    record.keyId
+  );
+
+  const iter = record.iteration;
+  const { messageKey, nextChainKey } = deriveSenderChainStep(
+    fromBase64(record.chainKey)
+  );
+  record.chainKey = toBase64(nextChainKey);
+  record.iteration = iter + 1;
+  record.updatedAt = new Date().toISOString();
+  vault.records[recKey] = record;
+  await writeSenderKeyVault(params.userId, vault);
+
+  const payload: PlaintextEnvelopeContent = {
+    v: 1,
+    text: params.text,
+    ...(params.attachment ? { attachment: params.attachment } : {}),
+  };
+
+  const msgNonce = randomBytes(24);
+  const cipherBytes = xchacha20poly1305(messageKey, msgNonce).encrypt(
+    utf8Encode(JSON.stringify(payload))
+  );
+  const sigBytes = ed25519.sign(
+    senderKeySigInput(msgNonce, cipherBytes),
+    fromBase64(record.signPrivateKey)
+  );
+
+  return {
+    ciphertext: toBase64(cipherBytes),
+    nonce: toBase64(msgNonce),
+    senderDeviceId: params.senderSessionId,
+    senderKeyId: record.keyId,
+    senderChainIter: iter,
+    senderSignature: toBase64(sigBytes),
+  };
+}
+
+export async function decryptGroupMessageWithSenderKey(
+  userId: string,
+  conversationId: string,
+  msg: {
+    ciphertext?: string;
+    nonce?: string;
+    senderDeviceId?: string;
+    senderKeyId?: number;
+    senderChainIter?: number;
+    senderSignature?: string;
+  }
+): Promise<
+  | { ok: true; content: PlaintextEnvelopeContent }
+  | { ok: false; locked: boolean }
+> {
+  if (
+    !msg.ciphertext ||
+    !msg.nonce ||
+    !msg.senderDeviceId ||
+    msg.senderKeyId === undefined ||
+    msg.senderChainIter === undefined ||
+    !msg.senderSignature
+  ) {
+    return { ok: false, locked: false };
+  }
+
+  const vault = await readSenderKeyVault(userId);
+  const matchingEntries = Object.entries(vault.records).filter(
+    ([, r]) =>
+      r.conversationId === conversationId &&
+      r.senderSessionId === msg.senderDeviceId &&
+      r.keyId === msg.senderKeyId
+  );
+  if (matchingEntries.length === 0) {
+    return { ok: false, locked: true };
+  }
+
+  const [recKey, origRecord] = matchingEntries.sort(
+    (a, b) => b[1].epoch - a[1].epoch
+  )[0];
+
+  const cipherBytes = fromBase64(msg.ciphertext);
+  const nonceBytes = fromBase64(msg.nonce);
+  const sigBytes = fromBase64(msg.senderSignature);
+
+  let validSig = false;
+  try {
+    validSig = ed25519.verify(
+      sigBytes,
+      senderKeySigInput(nonceBytes, cipherBytes),
+      fromBase64(origRecord.signPublicKey)
+    );
+  } catch {
+    validSig = false;
+  }
+  if (!validSig) {
+    return { ok: false, locked: true };
+  }
+
+  const record: SenderKeyRecord = JSON.parse(JSON.stringify(origRecord));
+  const targetIter = msg.senderChainIter;
+  let messageKeyBytes: Uint8Array | null = null;
+
+  const skippedB64 = record.skippedMessageKeys[String(targetIter)];
+  if (skippedB64) {
+    messageKeyBytes = fromBase64(skippedB64);
+    delete record.skippedMessageKeys[String(targetIter)];
+    record.skippedOrder = record.skippedOrder.filter(
+      (k) => k !== String(targetIter)
+    );
+  } else if (targetIter >= record.iteration) {
+    if (targetIter - record.iteration > MAX_SKIP) {
+      return { ok: false, locked: true };
+    }
+    let ck = fromBase64(record.chainKey);
+    while (record.iteration < targetIter) {
+      const step = deriveSenderChainStep(ck);
+      const skipKey = String(record.iteration);
+      record.skippedMessageKeys[skipKey] = toBase64(step.messageKey);
+      record.skippedOrder.push(skipKey);
+      while (record.skippedOrder.length > MAX_SKIPPED_CACHE) {
+        const oldest = record.skippedOrder.shift();
+        if (oldest) delete record.skippedMessageKeys[oldest];
+      }
+      ck = step.nextChainKey;
+      record.iteration += 1;
+    }
+    const targetStep = deriveSenderChainStep(ck);
+    messageKeyBytes = targetStep.messageKey;
+    record.chainKey = toBase64(targetStep.nextChainKey);
+    record.iteration += 1;
+  }
+
+  if (!messageKeyBytes) {
+    return { ok: false, locked: true };
+  }
+
+  try {
+    const plainBytes = xchacha20poly1305(messageKeyBytes, nonceBytes).decrypt(
+      cipherBytes
+    );
+    const parsed = JSON.parse(
+      utf8Decode(plainBytes)
+    ) as PlaintextEnvelopeContent;
+    if (!parsed || typeof parsed.text !== "string") {
+      return { ok: false, locked: true };
+    }
+    record.updatedAt = new Date().toISOString();
+    vault.records[recKey] = record;
+    await writeSenderKeyVault(userId, vault);
+    return { ok: true, content: parsed };
+  } catch {
+    return { ok: false, locked: true };
   }
 }

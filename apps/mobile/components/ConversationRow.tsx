@@ -77,12 +77,22 @@ export function ConversationRow({
 
       <View style={styles.content}>
         <View style={styles.topLine}>
-          <Text
-            style={[styles.name, { color: colors.onSurface }]}
-            numberOfLines={1}
-          >
-            {conversation.name}
-          </Text>
+          <View style={styles.nameCluster}>
+            {conversation.isGroup ? (
+              <MaterialIcons
+                name="groups"
+                size={16}
+                color={colors.primary}
+                style={{ marginRight: 4 }}
+              />
+            ) : null}
+            <Text
+              style={[styles.name, { color: colors.onSurface }]}
+              numberOfLines={1}
+            >
+              {conversation.name}
+            </Text>
+          </View>
           <Text
             style={[
               styles.time,
@@ -98,7 +108,14 @@ export function ConversationRow({
           </Text>
         </View>
 
-        {conversation.lastSeen ? (
+        {conversation.isGroup ? (
+          <Text style={[styles.lastSeen, { color: colors.secondary }]}>
+            {conversation.memberCount ?? conversation.members?.length ?? 1} members
+            {(conversation.onlineCount ?? 0) > 1
+              ? ` · ${conversation.onlineCount} online`
+              : ""}
+          </Text>
+        ) : conversation.lastSeen ? (
           <Text style={[styles.lastSeen, { color: colors.outline }]}>
             {conversation.lastSeen}
           </Text>
@@ -185,8 +202,14 @@ const styles = StyleSheet.create({
     justifyContent: "space-between",
     gap: 8,
   },
-  name: {
+  nameCluster: {
     flex: 1,
+    minWidth: 0,
+    flexDirection: "row",
+    alignItems: "center",
+  },
+  name: {
+    flexShrink: 1,
     fontFamily: FontFamilies.bodyBold,
     fontSize: 15,
     lineHeight: 20,

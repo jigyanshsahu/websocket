@@ -1,5 +1,6 @@
 import {
   CallMode,
+  Conversation,
   E2eeKeyEnvelope,
   Message,
   MessageReaction,
@@ -61,6 +62,22 @@ export type SocketEvent =
       type: "connection:cancelled";
       requestId: string;
       peerId: string;
+    }
+  | {
+      type: "group:updated";
+      conversation: Conversation;
+    }
+  | {
+      type: "group:removed";
+      conversationId: string;
+    }
+  | {
+      type: "group:sender-key";
+      conversationId: string;
+      senderUserId: string;
+      senderSessionId: string;
+      epoch: number;
+      keyId: number;
     }
   | {
       type: "rtc:call-invite";
@@ -336,6 +353,9 @@ class SocketService {
           nonce?: string;
           senderDeviceId?: string;
           keyEnvelopes?: Record<string, E2eeKeyEnvelope>;
+          senderKeyId?: number;
+          senderChainIter?: number;
+          senderSignature?: string;
           replyToId?: string;
           attachmentMeta?: { objectKey: string; sizeBytes: number };
           clientMsgId?: string;
@@ -362,6 +382,9 @@ class SocketService {
       nonce?: string;
       senderDeviceId?: string;
       keyEnvelopes?: Record<string, E2eeKeyEnvelope>;
+      senderKeyId?: number;
+      senderChainIter?: number;
+      senderSignature?: string;
     }
   ): boolean {
     return this.sendJson({

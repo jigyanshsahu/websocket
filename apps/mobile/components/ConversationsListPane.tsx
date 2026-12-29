@@ -57,11 +57,17 @@ export const ConversationsListPane = React.forwardRef<
   const ensureConversationForContact = useAppStore(
     (s) => s.ensureConversationForContact
   );
+  const createGroup = useAppStore((s) => s.createGroup);
   const markChatRead = useAppStore((s) => s.markChatRead);
 
   const [query, setQuery] = useState("");
   const [searchFocused, setSearchFocused] = useState(false);
   const [composeOpen, setComposeOpen] = useState(false);
+  const [composeMode, setComposeMode] = useState<"direct" | "group">("direct");
+  const [groupTitle, setGroupTitle] = useState("");
+  const [groupDescription, setGroupDescription] = useState("");
+  const [selectedMemberIds, setSelectedMemberIds] = useState<string[]>([]);
+  const [creatingGroup, setCreatingGroup] = useState(false);
   const [composeError, setComposeError] = useState<string | null>(null);
   const debouncedQuery = useDebounce(query, 120);
   const searchRef = useRef<ComponentRef<typeof TextInput>>(null);
@@ -383,83 +389,321 @@ export const ConversationsListPane = React.forwardRef<
 
       <InkModal
         visible={composeOpen}
-        title="New Conversation"
-        badge="1-TO-1 CHAT"
+        title={composeMode === "group" ? "New Group Chat" : "New Conversation"}
+        badge={composeMode === "group" ? "SENDER KEYS E2EE" : "1-TO-1 CHAT"}
         onClose={() => {
           setComposeError(null);
           setComposeOpen(false);
         }}
       >
+        <View style={styles.composeTabs}>
+          <Pressable
+            onPress={() => {
+              setComposeMode("direct");
+              setComposeError(null);
+            }}
+            style={[
+              styles.composeTabBtn,
+              {
+                backgroundColor:
+                  composeMode === "direct"
+                    ? colors.primaryFixed
+                    : colors.surfaceContainerLow,
+              },
+            ]}
+          >
+            <MaterialIcons
+              name="person"
+              size={15}
+              color={
+                composeMode === "direct"
+                  ? colors.primary
+                  : colors.onSurfaceVariant
+              }
+            />
+            <Text
+              style={[
+                styles.composeTabText,
+                {
+                  color:
+                    composeMode === "direct"
+                      ? colors.primary
+                      : colors.onSurfaceVariant,
+                },
+              ]}
+            >
+              1-to-1 Chat
+            </Text>
+          </Pressable>
+          <Pressable
+            onPress={() => {
+              setComposeMode("group");
+              setComposeError(null);
+            }}
+            style={[
+              styles.composeTabBtn,
+              {
+                backgroundColor:
+                  composeMode === "group"
+                    ? colors.primaryFixed
+                    : colors.surfaceContainerLow,
+              },
+            ]}
+          >
+            <MaterialIcons
+              name="groups"
+              size={15}
+              color={
+                composeMode === "group"
+                  ? colors.primary
+                  : colors.onSurfaceVariant
+              }
+            />
+            <Text
+              style={[
+                styles.composeTabText,
+                {
+                  color:
+                    composeMode === "group"
+                      ? colors.primary
+                      : colors.onSurfaceVariant,
+                },
+              ]}
+            >
+              New Group
+            </Text>
+          </Pressable>
+        </View>
+
         {composeError ? (
           <Text style={[styles.composeError, { color: colors.error }]}>
             {composeError}
           </Text>
         ) : null}
-        <View style={styles.composeList}>
-          {discoverContacts.filter((c) => c.added).length === 0 ? (
-            <Text
+
+        {composeMode === "group" ? (
+          <View style={styles.groupCreateWrap}>
+            <TextInput
+              value={groupTitle}
+              onChangeText={(val) => {
+                setGroupTitle(val);
+                setComposeError(null);
+              }}
+              placeholder="Group name (e.g. Weekend Crew)"
+              placeholderTextColor={colors.outline}
               style={[
-                styles.emptySub,
+                styles.groupInput,
                 {
-                  color: colors.onSurfaceVariant,
-                  textAlign: "center",
-                  paddingVertical: 8,
+                  backgroundColor: colors.surfaceContainerLow,
+                  color: colors.onSurface,
                 },
               ]}
+            />
+            <TextInput
+              value={groupDescription}
+              onChangeText={setGroupDescription}
+              placeholder="Optional topic or description"
+              placeholderTextColor={colors.outline}
+              style={[
+                styles.groupInput,
+                {
+                  backgroundColor: colors.surfaceContainerLow,
+                  color: colors.onSurface,
+                },
+              ]}
+            />
+            <Text
+              style={[
+                styles.resultsLabel,
+                { color: colors.onSurfaceVariant, marginBottom: 2 },
+              ]}
             >
-              No connected contacts yet. Send or accept a connection request in
-              Discover.
+              SELECT CONNECTED MEMBERS ({selectedMemberIds.length})
             </Text>
-          ) : (
-            discoverContacts
-              .filter((c) => c.added)
-              .map((contact) => (
-                <Pressable
-                  key={contact.id}
-                  onPress={async () => {
-                    setComposeError(null);
-                    try {
-                      const chatId = await ensureConversationForContact(contact);
-                      setComposeOpen(false);
-                      onSelectChat(chatId);
-                    } catch (err) {
-                      setComposeError(
-                        err instanceof Error
-                          ? err.message
-                          : "Could not start conversation"
-                      );
-                    }
-                  }}
-                  style={({ pressed }) => [
-                    styles.composeItem,
-                    { backgroundColor: colors.surfaceContainerLow },
-                    pressed && { opacity: 0.85 },
+            <View style={styles.composeList}>
+              {discoverContacts.filter((c) => c.added).length === 0 ? (
+                <Text
+                  style={[
+                    styles.emptySub,
+                    {
+                      color: colors.onSurfaceVariant,
+                      textAlign: "center",
+                      paddingVertical: 8,
+                    },
                   ]}
                 >
-                  <Avatar uri={contact.avatar} name={contact.name} size={40} />
-                  <View style={{ flex: 1, minWidth: 0 }}>
-                    <Text
-                      style={[styles.composeName, { color: colors.onSurface }]}
-                      numberOfLines={1}
-                    >
-                      {contact.name}
-                    </Text>
-                    <Text
-                      style={[styles.composeHandle, { color: colors.secondary }]}
-                      numberOfLines={1}
-                    >
-                      {contact.username}
-                    </Text>
-                  </View>
-                  <MaterialIcons
-                    name="arrow-forward"
-                    size={18}
-                    color={colors.primary}
-                  />
-                </Pressable>
-              ))
-          )}
-        </View>
+                  Connect with at least 1 friend in Discover first.
+                </Text>
+              ) : (
+                discoverContacts
+                  .filter((c) => c.added)
+                  .map((contact) => {
+                    const selected = selectedMemberIds.includes(contact.id);
+                    return (
+                      <Pressable
+                        key={contact.id}
+                        onPress={() => {
+                          setSelectedMemberIds((prev) =>
+                            prev.includes(contact.id)
+                              ? prev.filter((id) => id !== contact.id)
+                              : [...prev, contact.id]
+                          );
+                        }}
+                        style={({ pressed }) => [
+                          styles.composeItem,
+                          {
+                            backgroundColor: selected
+                              ? colors.primaryFixed
+                              : colors.surfaceContainerLow,
+                          },
+                          pressed && { opacity: 0.85 },
+                        ]}
+                      >
+                        <Avatar
+                          uri={contact.avatar}
+                          name={contact.name}
+                          size={36}
+                        />
+                        <View style={{ flex: 1, minWidth: 0 }}>
+                          <Text
+                            style={[
+                              styles.composeName,
+                              { color: colors.onSurface },
+                            ]}
+                            numberOfLines={1}
+                          >
+                            {contact.name}
+                          </Text>
+                          <Text
+                            style={[
+                              styles.composeHandle,
+                              { color: colors.secondary },
+                            ]}
+                            numberOfLines={1}
+                          >
+                            {contact.username}
+                          </Text>
+                        </View>
+                        <MaterialIcons
+                          name={
+                            selected ? "check-circle" : "radio-button-unchecked"
+                          }
+                          size={20}
+                          color={selected ? colors.primary : colors.outline}
+                        />
+                      </Pressable>
+                    );
+                  })
+              )}
+            </View>
+            <InkButton
+              label={
+                creatingGroup ? "Creating Group..." : "Create Encrypted Group"
+              }
+              variant="primary"
+              size="md"
+              disabled={creatingGroup}
+              onPress={async () => {
+                if (groupTitle.trim().length < 2) {
+                  setComposeError("Enter a group name (2+ characters)");
+                  return;
+                }
+                if (selectedMemberIds.length === 0) {
+                  setComposeError("Select at least 1 connected contact");
+                  return;
+                }
+                setCreatingGroup(true);
+                const res = await createGroup({
+                  title: groupTitle.trim(),
+                  description: groupDescription.trim(),
+                  memberIds: selectedMemberIds,
+                });
+                setCreatingGroup(false);
+                if (!res.ok || !res.conversationId) {
+                  setComposeError(res.error || "Failed to create group");
+                  return;
+                }
+                setGroupTitle("");
+                setGroupDescription("");
+                setSelectedMemberIds([]);
+                setComposeOpen(false);
+                onSelectChat(res.conversationId);
+              }}
+              fullWidth
+            />
+          </View>
+        ) : (
+          <View style={styles.composeList}>
+            {discoverContacts.filter((c) => c.added).length === 0 ? (
+              <Text
+                style={[
+                  styles.emptySub,
+                  {
+                    color: colors.onSurfaceVariant,
+                    textAlign: "center",
+                    paddingVertical: 8,
+                  },
+                ]}
+              >
+                No connected contacts yet. Send or accept a connection request in
+                Discover.
+              </Text>
+            ) : (
+              discoverContacts
+                .filter((c) => c.added)
+                .map((contact) => (
+                  <Pressable
+                    key={contact.id}
+                    onPress={async () => {
+                      setComposeError(null);
+                      try {
+                        const chatId = await ensureConversationForContact(
+                          contact
+                        );
+                        setComposeOpen(false);
+                        onSelectChat(chatId);
+                      } catch (err) {
+                        setComposeError(
+                          err instanceof Error
+                            ? err.message
+                            : "Could not start conversation"
+                        );
+                      }
+                    }}
+                    style={({ pressed }) => [
+                      styles.composeItem,
+                      { backgroundColor: colors.surfaceContainerLow },
+                      pressed && { opacity: 0.85 },
+                    ]}
+                  >
+                    <Avatar uri={contact.avatar} name={contact.name} size={40} />
+                    <View style={{ flex: 1, minWidth: 0 }}>
+                      <Text
+                        style={[styles.composeName, { color: colors.onSurface }]}
+                        numberOfLines={1}
+                      >
+                        {contact.name}
+                      </Text>
+                      <Text
+                        style={[
+                          styles.composeHandle,
+                          { color: colors.secondary },
+                        ]}
+                        numberOfLines={1}
+                      >
+                        {contact.username}
+                      </Text>
+                    </View>
+                    <MaterialIcons
+                      name="arrow-forward"
+                      size={18}
+                      color={colors.primary}
+                    />
+                  </Pressable>
+                ))
+            )}
+          </View>
+        )}
 
         <InkButton
           label="Browse Discover →"
@@ -659,5 +903,33 @@ const styles = StyleSheet.create({
   composeHandle: {
     fontFamily: FontFamilies.body,
     fontSize: 12,
+  },
+  composeTabs: {
+    flexDirection: "row",
+    gap: 8,
+  },
+  composeTabBtn: {
+    flex: 1,
+    flexDirection: "row",
+    alignItems: "center",
+    justifyContent: "center",
+    gap: 6,
+    paddingVertical: 9,
+    borderRadius: Radii.full,
+  },
+  composeTabText: {
+    fontFamily: FontFamilies.heading,
+    fontSize: 12,
+  },
+  groupCreateWrap: {
+    gap: 10,
+  },
+  groupInput: {
+    borderRadius: Radii.xl,
+    paddingHorizontal: 14,
+    paddingVertical: 10,
+    fontFamily: FontFamilies.body,
+    fontSize: 14,
+    ...webNoOutline,
   },
 });

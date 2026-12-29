@@ -91,16 +91,53 @@ export interface ReplyPreview {
   deletedAt?: string;
 }
 
+export type GroupMemberRole = "admin" | "member";
+
+export interface GroupMember {
+  id: string;
+  name: string;
+  username: string;
+  avatar: string;
+  role: GroupMemberRole;
+  online: boolean;
+}
+
+export interface GroupSenderKeyEnvelope {
+  ciphertext: string;
+  nonce: string;
+  senderDeviceId: string;
+  keyEnvelope: E2eeKeyEnvelope;
+}
+
+export interface GroupSenderKeyDistributionRecord {
+  id?: string;
+  conversationId: string;
+  senderUserId: string;
+  senderSessionId: string;
+  recipientSessionId: string;
+  epoch: number;
+  keyId: number;
+  envelope: GroupSenderKeyEnvelope | E2eeKeyEnvelope;
+  createdAt?: string;
+}
+
 export interface Message {
   id: string;
   conversationId?: string;
   senderId: string;
+  senderName?: string;
+  senderUsername?: string;
+  senderAvatar?: string;
+  messageType?: "chat" | "system";
   clientMsgId?: string;
   text: string;
   ciphertext?: string;
   nonce?: string;
   senderDeviceId?: string;
   keyEnvelopes?: Record<string, E2eeKeyEnvelope>;
+  senderKeyId?: number;
+  senderChainIter?: number;
+  senderSignature?: string;
   e2eeLocked?: boolean;
   replyToId?: string;
   replyTo?: ReplyPreview;
@@ -119,9 +156,16 @@ export interface Message {
 export interface Conversation {
   id: string;
   peerId?: string;
+  isGroup?: boolean;
   name: string;
   username: string;
+  description?: string;
   avatar: string;
+  memberCount?: number;
+  onlineCount?: number;
+  myRole?: GroupMemberRole;
+  senderKeyEpoch?: number;
+  members?: GroupMember[];
   lastMessage: string;
   latestEnvelope?: {
     id: string;
@@ -130,6 +174,10 @@ export interface Conversation {
     nonce: string;
     senderDeviceId?: string;
     keyEnvelopes?: Record<string, E2eeKeyEnvelope>;
+    senderKeyId?: number;
+    senderChainIter?: number;
+    senderSignature?: string;
+    isGroup?: boolean;
   };
   timestamp: string;
   unread: boolean;
