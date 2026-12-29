@@ -204,6 +204,8 @@ interface AppState {
       caption?: string;
       replyToId?: string;
       localUri?: string;
+      durationMs?: number;
+      waveform?: number[];
     }
   ) => Promise<{ ok: boolean; error?: string }>;
   editMessage: (
@@ -373,6 +375,12 @@ function prependMessageList(existing: Message[], older: Message[]): Message[] {
 
 function makeQueueId(): string {
   return `q-${Date.now()}-${Math.random().toString(36).slice(2, 8)}`;
+}
+
+function formatAttachmentPreview(att: MessageAttachment): string {
+  return att.mimeType?.startsWith("audio/")
+    ? "🎤 Voice note"
+    : `📎 ${att.name}`;
 }
 
 const cachedDeviceKeysByUser = new Map<string, DeviceKeyInfo[]>();
@@ -1708,6 +1716,8 @@ export const useAppStore = create<AppState>((set, get) => ({
               rawBytes,
               name: item.fileName,
               mimeType: item.mimeType,
+              durationMs: item.durationMs,
+              waveform: item.waveform,
             });
             const envelope = await buildEncryptedEnvelopeForChat({
               myUserId: st.profile.id,
@@ -1985,7 +1995,7 @@ export const useAppStore = create<AppState>((set, get) => ({
                 lastMessage:
                   decSk.content.text ||
                   (decSk.content.attachment
-                    ? `📎 ${decSk.content.attachment.name}`
+                    ? formatAttachmentPreview(decSk.content.attachment)
                     : "Encrypted message"),
               };
             }
@@ -2002,7 +2012,7 @@ export const useAppStore = create<AppState>((set, get) => ({
               lastMessage:
                 dec.content.text ||
                 (dec.content.attachment
-                  ? `📎 ${dec.content.attachment.name}`
+                  ? formatAttachmentPreview(dec.content.attachment)
                   : "Encrypted message"),
             };
           }
@@ -2031,7 +2041,7 @@ export const useAppStore = create<AppState>((set, get) => ({
               lastMessage:
                 latestPending.text ||
                 (latestPending.attachment
-                  ? `📎 ${latestPending.attachment.name}`
+                  ? formatAttachmentPreview(latestPending.attachment)
                   : conv.lastMessage),
               timestamp: latestPending.timestamp,
             };
@@ -2270,7 +2280,8 @@ export const useAppStore = create<AppState>((set, get) => ({
     };
 
     const previewLabel =
-      trimmed || (attachment ? `📎 ${attachment.name}` : "Encrypted message");
+      trimmed ||
+      (attachment ? formatAttachmentPreview(attachment) : "Encrypted message");
 
     set((state) => {
       const existing = state.messagesByChat[chatId] ?? [];
@@ -2454,6 +2465,10 @@ export const useAppStore = create<AppState>((set, get) => ({
           fileKey: "",
           fileNonce: "",
           localUri: params.localUri,
+          ...(params.durationMs !== undefined ? { durationMs: params.durationMs } : {}),
+          ...(params.waveform && params.waveform.length > 0
+            ? { waveform: params.waveform }
+            : {}),
         },
         timestamp: timeStr,
         createdAt: now.toISOString(),
@@ -2476,6 +2491,10 @@ export const useAppStore = create<AppState>((set, get) => ({
             mimeType: params.mimeType,
             sizeBytes: params.rawBytes.length,
             rawBase64,
+            ...(params.durationMs !== undefined ? { durationMs: params.durationMs } : {}),
+            ...(params.waveform && params.waveform.length > 0
+              ? { waveform: params.waveform }
+              : {}),
             createdAt: now.toISOString(),
             attempts: 0,
             lastError: "Queued offline",
@@ -2483,7 +2502,11 @@ export const useAppStore = create<AppState>((set, get) => ({
         ];
         offlineStorage.saveOutbox(nextQueue);
         const targetConv = state.conversations.find((c) => c.id === chatId);
-        const preview = caption || `📎 ${params.name}`;
+        const preview =
+          caption ||
+          (params.mimeType.startsWith("audio/")
+            ? "🎤 Voice note"
+            : `📎 ${params.name}`);
         return {
           outboxQueue: nextQueue,
           messagesByChat: {
@@ -2520,6 +2543,8 @@ export const useAppStore = create<AppState>((set, get) => ({
         rawBytes: params.rawBytes,
         name: params.name,
         mimeType: params.mimeType,
+        durationMs: params.durationMs,
+        waveform: params.waveform,
       });
       get().sendMessage(chatId, caption, clientMsgId, {
         replyToId: params.replyToId,
@@ -3900,7 +3925,9 @@ socketService.onEvent((event: SocketEvent) => {
       const latestState = useAppStore.getState();
       const previewText =
         message.text ||
-        (message.attachment ? `📎 ${message.attachment.name}` : "Encrypted message");
+        (message.attachment
+          ? formatAttachmentPreview(message.attachment)
+          : "Encrypted message");
 
       useAppStore.setState((prev) => {
         const currentMsgs = prev.messagesByChat[conversationId] ?? [];

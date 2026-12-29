@@ -70,6 +70,8 @@ export interface MessageAttachment {
   fileKey: string;
   fileNonce: string;
   localUri?: string;
+  durationMs?: number;
+  waveform?: number[];
 }
 
 export interface MessageReaction {

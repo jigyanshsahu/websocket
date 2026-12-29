@@ -25,6 +25,13 @@ import { ProfileQrMatrix } from "../components/ProfileQrMatrix";
 import { TypingIndicator } from "../components/TypingIndicator";
 import { FontFamilies, InkGradients, inkShadow, Radii, webBlur, webGradient, webNoOutline } from "../constants/theme";
 import { readFileAsBytes } from "../services/media";
+import {
+  createVoiceClipPlayer,
+  formatDurationMs,
+  RecordedVoiceClip,
+  VoiceClipPlayer,
+  VoiceRecorderSession,
+} from "../services/voiceAudio";
 import { webrtcTransferManager } from "../services/webrtcTransfer";
 import { useAppStore, useThemeColors } from "../store/useAppStore";
 import { CallMode, Conversation, Message } from "../types";
@@ -141,6 +148,15 @@ export function ChatThreadPane({ chatId, embedded = false }: ChatThreadPaneProps
   const [verifyOpen, setVerifyOpen] = useState(false);
   const [safetyCopied, setSafetyCopied] = useState(false);
   const [compareInput, setCompareInput] = useState("");
+  const [voiceState, setVoiceState] = useState<"idle" | "recording" | "review">(
+    "idle"
+  );
+  const [voiceElapsedMs, setVoiceElapsedMs] = useState(0);
+  const [voiceLiveBars, setVoiceLiveBars] = useState<number[]>([]);
+  const [voiceClip, setVoiceClip] = useState<RecordedVoiceClip | null>(null);
+  const [voicePreviewPlaying, setVoicePreviewPlaying] = useState(false);
+  const [voicePreviewPosMs, setVoicePreviewPosMs] = useState(0);
+  const [voiceSending, setVoiceSending] = useState(false);
 
   const safetyStatus = conversation.peerId
     ? peerSafetyByUser[conversation.peerId]
@@ -148,6 +164,138 @@ export function ChatThreadPane({ chatId, embedded = false }: ChatThreadPaneProps
   const listRef = useRef<FlatList>(null);
   const typingTimeoutRef = useRef<ReturnType<typeof setTimeout> | null>(null);
   const lastTypingSentRef = useRef(0);
+  const voiceRecorderRef = useRef<VoiceRecorderSession | null>(null);
+  const voicePlayerRef = useRef<VoiceClipPlayer | null>(null);
+
+  useEffect(() => {
+    return () => {
+      voicePlayerRef.current?.dispose();
+      voicePlayerRef.current = null;
+      void voiceRecorderRef.current?.cancel();
+      voiceRecorderRef.current = null;
+    };
+  }, [chatId]);
+
+  const handleStopRecording = async () => {
+    const rec = voiceRecorderRef.current;
+    voiceRecorderRef.current = null;
+    if (!rec) {
+      setVoiceState("idle");
+      return;
+    }
+    try {
+      const clip = await rec.stop();
+      if (!clip) {
+        setVoiceState("idle");
+        return;
+      }
+      voicePlayerRef.current?.dispose();
+      voicePlayerRef.current = createVoiceClipPlayer(
+        clip.localUri,
+        (status) => {
+          setVoicePreviewPlaying(status.playing);
+          setVoicePreviewPosMs(status.didFinish ? 0 : status.currentMs);
+        }
+      );
+      setVoiceClip(clip);
+      setVoicePreviewPlaying(false);
+      setVoicePreviewPosMs(0);
+      setVoiceState("review");
+    } catch (err) {
+      setRtcNotice(
+        err instanceof Error ? err.message : "Could not finalize voice note"
+      );
+      setVoiceState("idle");
+    }
+  };
+
+  const handleStartRecording = async () => {
+    if (isBlocked || voiceState !== "idle") return;
+    setRtcNotice(null);
+    setAttachOpen(false);
+    try {
+      const session = new VoiceRecorderSession();
+      voiceRecorderRef.current = session;
+      setVoiceElapsedMs(0);
+      setVoiceLiveBars([0.2]);
+      setVoiceState("recording");
+      await session.start(
+        ({ elapsedMs, liveBars }) => {
+          setVoiceElapsedMs(elapsedMs);
+          setVoiceLiveBars(liveBars);
+        },
+        () => {
+          void handleStopRecording();
+        }
+      );
+    } catch (err) {
+      voiceRecorderRef.current = null;
+      setVoiceState("idle");
+      setRtcNotice(
+        err instanceof Error
+          ? err.message
+          : "Microphone access was denied or unavailable"
+      );
+    }
+  };
+
+  const handleCancelVoice = async () => {
+    if (voiceRecorderRef.current) {
+      await voiceRecorderRef.current.cancel();
+      voiceRecorderRef.current = null;
+    }
+    voicePlayerRef.current?.dispose();
+    voicePlayerRef.current = null;
+    setVoicePreviewPlaying(false);
+    setVoicePreviewPosMs(0);
+    setVoiceClip(null);
+    setVoiceElapsedMs(0);
+    setVoiceLiveBars([]);
+    setVoiceState("idle");
+  };
+
+  const handleTogglePreviewPlay = () => {
+    if (!voicePlayerRef.current) return;
+    if (voicePreviewPlaying) {
+      voicePlayerRef.current.pause();
+    } else {
+      voicePlayerRef.current.play();
+    }
+  };
+
+  const handleSendVoice = async () => {
+    if (!voiceClip || voiceSending) return;
+    setVoiceSending(true);
+    voicePlayerRef.current?.dispose();
+    voicePlayerRef.current = null;
+    setVoicePreviewPlaying(false);
+
+    const clipToSend = voiceClip;
+    const sendRes = await sendAttachmentMessage(chatId, {
+      name: clipToSend.fileName,
+      mimeType: clipToSend.mimeType,
+      rawBytes: clipToSend.bytes,
+      durationMs: clipToSend.durationMs,
+      waveform: clipToSend.waveform,
+      replyToId: replyingTo?.id,
+      localUri: clipToSend.localUri,
+    });
+
+    setVoiceSending(false);
+    if (!sendRes.ok) {
+      setRtcNotice(sendRes.error || "Failed to send voice note");
+      return;
+    }
+    setVoiceClip(null);
+    setVoiceElapsedMs(0);
+    setVoiceLiveBars([]);
+    setVoicePreviewPosMs(0);
+    setVoiceState("idle");
+    setReplyingTo(null);
+    setTimeout(() => {
+      listRef.current?.scrollToEnd({ animated: true });
+    }, 60);
+  };
 
   const handlePickEncryptedImage = async () => {
     setRtcNotice(null);
@@ -973,6 +1121,213 @@ export function ChatThreadPane({ chatId, embedded = false }: ChatThreadPaneProps
                 />
               ) : null}
             </View>
+          ) : voiceState === "recording" ? (
+            <View
+              style={[
+                styles.composerBar,
+                embedded
+                  ? [
+                      styles.composerBarEmbedded,
+                      { backgroundColor: colors.surfaceContainerLowest + "EA" },
+                      webBlur(12),
+                      inkShadow("md", colors.ink),
+                    ]
+                  : [
+                      {
+                        backgroundColor: colors.surface + "DC",
+                        borderTopColor: colors.ink,
+                      },
+                      webBlur(12),
+                    ],
+              ]}
+            >
+              <Pressable
+                accessibilityRole="button"
+                accessibilityLabel="Cancel voice recording"
+                onPress={() => void handleCancelVoice()}
+                style={({ pressed }) => [
+                  styles.composerCircle,
+                  { backgroundColor: colors.errorContainer },
+                  inkShadow("sm", colors.ink),
+                  pressed && { transform: [{ scale: 0.94 }] },
+                ]}
+              >
+                <MaterialIcons
+                  name="delete-outline"
+                  size={20}
+                  color={colors.onErrorContainer}
+                />
+              </Pressable>
+
+              <View
+                style={[
+                  styles.voiceLivePill,
+                  { backgroundColor: colors.surfaceContainerLow },
+                  inkShadow("sm", colors.error),
+                ]}
+              >
+                <View style={[styles.recDot, { backgroundColor: colors.error }]} />
+                <Text style={[styles.voiceTimerText, { color: colors.error }]}>
+                  {formatDurationMs(voiceElapsedMs)}
+                </Text>
+                <View style={styles.liveBarsRow}>
+                  {voiceLiveBars.map((peak, idx) => (
+                    <View
+                      key={idx}
+                      style={[
+                        styles.liveBar,
+                        {
+                          height: Math.max(5, Math.round(peak * 22)),
+                          backgroundColor: colors.primary,
+                        },
+                      ]}
+                    />
+                  ))}
+                </View>
+              </View>
+
+              <Pressable
+                accessibilityRole="button"
+                accessibilityLabel="Stop and preview recording"
+                onPress={() => void handleStopRecording()}
+                style={({ pressed }) => [
+                  styles.composerCircle,
+                  { backgroundColor: colors.secondaryContainer },
+                  webGradient(grads.primaryAction),
+                  inkShadow("sm", colors.ink),
+                  pressed && { transform: [{ scale: 0.94 }] },
+                ]}
+              >
+                <MaterialIcons
+                  name="stop"
+                  size={20}
+                  color={colors.onSecondaryContainer}
+                />
+              </Pressable>
+            </View>
+          ) : voiceState === "review" && voiceClip ? (
+            <View
+              style={[
+                styles.composerBar,
+                embedded
+                  ? [
+                      styles.composerBarEmbedded,
+                      { backgroundColor: colors.surfaceContainerLowest + "EA" },
+                      webBlur(12),
+                      inkShadow("md", colors.ink),
+                    ]
+                  : [
+                      {
+                        backgroundColor: colors.surface + "DC",
+                        borderTopColor: colors.ink,
+                      },
+                      webBlur(12),
+                    ],
+              ]}
+            >
+              <Pressable
+                accessibilityRole="button"
+                accessibilityLabel="Discard voice note"
+                disabled={voiceSending}
+                onPress={() => void handleCancelVoice()}
+                style={({ pressed }) => [
+                  styles.composerCircle,
+                  { backgroundColor: colors.errorContainer },
+                  inkShadow("sm", colors.ink),
+                  pressed && { transform: [{ scale: 0.94 }] },
+                ]}
+              >
+                <MaterialIcons
+                  name="delete-outline"
+                  size={20}
+                  color={colors.onErrorContainer}
+                />
+              </Pressable>
+
+              <View
+                style={[
+                  styles.voiceLivePill,
+                  { backgroundColor: colors.surfaceContainerLow },
+                  inkShadow("sm", colors.primary),
+                ]}
+              >
+                <Pressable
+                  accessibilityRole="button"
+                  accessibilityLabel={
+                    voicePreviewPlaying ? "Pause preview" : "Play preview"
+                  }
+                  onPress={handleTogglePreviewPlay}
+                  style={[
+                    styles.previewPlayBtn,
+                    { backgroundColor: colors.primaryFixed },
+                  ]}
+                >
+                  <MaterialIcons
+                    name={voicePreviewPlaying ? "pause" : "play-arrow"}
+                    size={18}
+                    color={colors.primary}
+                  />
+                </Pressable>
+                <View style={styles.liveBarsRow}>
+                  {voiceClip.waveform.slice(0, 24).map((peak, idx) => {
+                    const progress =
+                      voiceClip.durationMs > 0
+                        ? voicePreviewPosMs / voiceClip.durationMs
+                        : 0;
+                    const active = idx / 24 <= progress;
+                    return (
+                      <View
+                        key={idx}
+                        style={[
+                          styles.liveBar,
+                          {
+                            height: Math.max(5, Math.round(peak * 22)),
+                            backgroundColor: active
+                              ? colors.primary
+                              : colors.outlineVariant,
+                          },
+                        ]}
+                      />
+                    );
+                  })}
+                </View>
+                <Text
+                  style={[
+                    styles.voiceTimerText,
+                    { color: colors.onSurfaceVariant },
+                  ]}
+                >
+                  {formatDurationMs(
+                    voicePreviewPlaying
+                      ? voicePreviewPosMs
+                      : voiceClip.durationMs
+                  )}
+                </Text>
+              </View>
+
+              <Pressable
+                accessibilityRole="button"
+                accessibilityLabel="Send encrypted voice note"
+                disabled={voiceSending}
+                onPress={() => void handleSendVoice()}
+                style={({ pressed }) => [
+                  styles.composerCircle,
+                  {
+                    backgroundColor: colors.secondaryContainer,
+                    opacity: voiceSending ? 0.6 : 1,
+                  },
+                  webGradient(grads.primaryAction),
+                  inkShadow("sm", colors.ink),
+                  pressed && !voiceSending && { transform: [{ scale: 0.94 }] },
+                ]}
+              >
+                <MaterialIcons
+                  name={voiceSending ? "hourglass-top" : "arrow-upward"}
+                  size={20}
+                  color={colors.onSecondaryContainer}
+                />
+              </Pressable>
+            </View>
           ) : (
             <View
               style={[
@@ -1039,29 +1394,33 @@ export function ChatThreadPane({ chatId, embedded = false }: ChatThreadPaneProps
 
               <Pressable
                 accessibilityRole="button"
-                accessibilityLabel="Send message"
-                disabled={!hasText}
-                onPress={handleActionPress}
+                accessibilityLabel={
+                  hasText ? "Send message" : "Record voice note"
+                }
+                onPress={() => {
+                  if (hasText) {
+                    handleActionPress();
+                  } else {
+                    void handleStartRecording();
+                  }
+                }}
                 style={({ pressed }) => [
                   styles.composerCircle,
                   {
                     backgroundColor: hasText
                       ? colors.secondaryContainer
-                      : colors.surfaceContainer,
-                    opacity: hasText ? 1 : 0.55,
+                      : colors.primaryFixed,
                   },
                   hasText && webGradient(grads.primaryAction),
                   inkShadow("sm", colors.ink),
-                  pressed && hasText && { transform: [{ scale: 0.94 }] },
+                  pressed && { transform: [{ scale: 0.94 }] },
                 ]}
               >
                 <MaterialIcons
-                  name="arrow-upward"
+                  name={hasText ? "arrow-upward" : "mic"}
                   size={20}
                   color={
-                    hasText
-                      ? colors.onSecondaryContainer
-                      : colors.onSurfaceVariant
+                    hasText ? colors.onSecondaryContainer : colors.primary
                   }
                 />
               </Pressable>
@@ -1581,6 +1940,46 @@ const styles = StyleSheet.create({
     fontSize: 14,
     padding: 0,
     ...webNoOutline,
+  },
+  voiceLivePill: {
+    flex: 1,
+    flexDirection: "row",
+    alignItems: "center",
+    gap: 10,
+    borderRadius: Radii.full,
+    paddingHorizontal: 14,
+    paddingVertical: 8,
+    minHeight: 40,
+  },
+  recDot: {
+    width: 9,
+    height: 9,
+    borderRadius: 5,
+  },
+  voiceTimerText: {
+    fontFamily: FontFamilies.heading,
+    fontSize: 12,
+    minWidth: 34,
+  },
+  liveBarsRow: {
+    flex: 1,
+    flexDirection: "row",
+    alignItems: "center",
+    justifyContent: "flex-end",
+    gap: 2.5,
+    height: 24,
+    overflow: "hidden",
+  },
+  liveBar: {
+    width: 3,
+    borderRadius: 2,
+  },
+  previewPlayBtn: {
+    width: 28,
+    height: 28,
+    borderRadius: 14,
+    alignItems: "center",
+    justifyContent: "center",
   },
   attachTray: {
     flexDirection: "row",

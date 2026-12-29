@@ -56,6 +56,8 @@ export type OfflineQueueItem =
       mimeType: string;
       sizeBytes: number;
       rawBase64: string;
+      durationMs?: number;
+      waveform?: number[];
       createdAt: string;
       attempts: number;
       lastError?: string;

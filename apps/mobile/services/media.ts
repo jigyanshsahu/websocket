@@ -33,6 +33,8 @@ export async function encryptAndUploadAttachment(params: {
   rawBytes: Uint8Array;
   name: string;
   mimeType: string;
+  durationMs?: number;
+  waveform?: number[];
 }): Promise<MessageAttachment> {
   if (params.rawBytes.length === 0) {
     throw new Error("Cannot attach an empty file");
@@ -66,6 +68,10 @@ export async function encryptAndUploadAttachment(params: {
     sizeBytes: params.rawBytes.length,
     fileKey,
     fileNonce,
+    ...(params.durationMs !== undefined ? { durationMs: params.durationMs } : {}),
+    ...(params.waveform && params.waveform.length > 0
+      ? { waveform: params.waveform }
+      : {}),
   };
 }
 

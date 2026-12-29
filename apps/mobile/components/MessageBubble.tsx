@@ -1,4 +1,4 @@
-import React, { useEffect, useState } from "react";
+import React, { useEffect, useId, useRef, useState } from "react";
 import {
   ActivityIndicator,
   Image,
@@ -12,6 +12,15 @@ import {
 import { MaterialIcons } from "@expo/vector-icons";
 import { FontFamilies, InkGradients, inkShadow, Radii, webGradient } from "../constants/theme";
 import { downloadAndDecryptAttachment } from "../services/media";
+import {
+  createVoiceClipPlayer,
+  formatDurationMs,
+  normalizeWaveformPeaks,
+  notifyVoicePlaybackStarted,
+  registerVoicePlayer,
+  unregisterVoicePlayer,
+  VoiceClipPlayer,
+} from "../services/voiceAudio";
 import { useAppStore, useThemeColors } from "../store/useAppStore";
 import { Message } from "../types";
 
@@ -56,12 +65,23 @@ export function MessageBubble({
   const isImageAttachment = Boolean(
     attachment && attachment.mimeType.startsWith("image/")
   );
+  const isAudioAttachment = Boolean(
+    attachment && attachment.mimeType.startsWith("audio/")
+  );
 
+  const playerInstanceId = useId();
   const [decryptedUrl, setDecryptedUrl] = useState<string | null>(
     attachment?.localUri || null
   );
   const [decryptingMedia, setDecryptingMedia] = useState(false);
   const [mediaError, setMediaError] = useState<string | null>(null);
+
+  const audioPlayerRef = useRef<VoiceClipPlayer | null>(null);
+  const [audioPlaying, setAudioPlaying] = useState(false);
+  const [audioPosMs, setAudioPosMs] = useState(0);
+  const [audioDurMs, setAudioDurMs] = useState(attachment?.durationMs ?? 0);
+  const [playbackRate, setPlaybackRate] = useState<1 | 1.5 | 2>(1);
+  const [trackWidth, setTrackWidth] = useState(140);
 
   useEffect(() => {
     if (!attachment) {
@@ -109,6 +129,82 @@ export function MessageBubble({
     attachment?.fileKey,
     isImageAttachment,
   ]);
+
+  useEffect(() => {
+    registerVoicePlayer(playerInstanceId, () => {
+      audioPlayerRef.current?.pause();
+    });
+    return () => {
+      unregisterVoicePlayer(playerInstanceId);
+      audioPlayerRef.current?.dispose();
+      audioPlayerRef.current = null;
+    };
+  }, [playerInstanceId]);
+
+  const ensureAudioPlayer = (uri: string): VoiceClipPlayer => {
+    if (audioPlayerRef.current) return audioPlayerRef.current;
+    const player = createVoiceClipPlayer(uri, (st) => {
+      setAudioPlaying(st.playing);
+      setAudioPosMs(st.didFinish ? 0 : st.currentMs);
+      if (st.durationMs > 0) setAudioDurMs(st.durationMs);
+    });
+    player.setRate(playbackRate);
+    audioPlayerRef.current = player;
+    return player;
+  };
+
+  const handleToggleVoicePlay = async () => {
+    if (!attachment) return;
+    if (audioPlaying && audioPlayerRef.current) {
+      audioPlayerRef.current.pause();
+      return;
+    }
+
+    let playableUri = decryptedUrl;
+    if (!playableUri) {
+      if (attachment.objectKey.startsWith("pending:")) {
+        setMediaError("Voice note waiting to upload");
+        return;
+      }
+      try {
+        setDecryptingMedia(true);
+        setMediaError(null);
+        const { url } = await downloadAndDecryptAttachment(attachment);
+        playableUri = url;
+        setDecryptedUrl(url);
+      } catch (err) {
+        setMediaError(
+          err instanceof Error ? err.message : "Could not decrypt voice note"
+        );
+        return;
+      } finally {
+        setDecryptingMedia(false);
+      }
+    }
+
+    if (!playableUri) return;
+    const player = ensureAudioPlayer(playableUri);
+    notifyVoicePlaybackStarted(playerInstanceId);
+    player.play();
+  };
+
+  const handleSeekVoice = (locationX: number) => {
+    const totalMs = audioDurMs || attachment?.durationMs || 0;
+    if (totalMs <= 0 || trackWidth <= 0) return;
+    const ratio = Math.min(1, Math.max(0, locationX / trackWidth));
+    const targetMs = Math.round(ratio * totalMs);
+    setAudioPosMs(targetMs);
+    if (audioPlayerRef.current) {
+      audioPlayerRef.current.seekToMs(targetMs);
+    }
+  };
+
+  const handleCyclePlaybackRate = () => {
+    const nextRate: 1 | 1.5 | 2 =
+      playbackRate === 1 ? 1.5 : playbackRate === 1.5 ? 2 : 1;
+    setPlaybackRate(nextRate);
+    audioPlayerRef.current?.setRate(nextRate);
+  };
 
   const handleDownloadFile = async () => {
     if (!attachment || attachment.objectKey.startsWith("pending:")) return;
@@ -266,6 +362,141 @@ export function MessageBubble({
                 )}
               </View>
             )
+          ) : isAudioAttachment ? (
+            <View
+              style={[
+                styles.voicePlayerCard,
+                {
+                  backgroundColor: isOwn
+                    ? colors.surfaceContainerLowest + "35"
+                    : colors.surfaceContainerLowest + "C4",
+                },
+              ]}
+            >
+              <Pressable
+                accessibilityRole="button"
+                accessibilityLabel={
+                  audioPlaying ? "Pause voice note" : "Play voice note"
+                }
+                disabled={decryptingMedia}
+                onPress={() => void handleToggleVoicePlay()}
+                style={({ pressed }) => [
+                  styles.voicePlayBtn,
+                  {
+                    backgroundColor: isOwn
+                      ? colors.onSecondaryContainer
+                      : colors.primary,
+                  },
+                  pressed && { transform: [{ scale: 0.94 }] },
+                ]}
+              >
+                {decryptingMedia ? (
+                  <ActivityIndicator
+                    size="small"
+                    color={
+                      isOwn ? colors.secondaryContainer : colors.onPrimary
+                    }
+                  />
+                ) : (
+                  <MaterialIcons
+                    name={audioPlaying ? "pause" : "play-arrow"}
+                    size={20}
+                    color={
+                      isOwn ? colors.secondaryContainer : colors.onPrimary
+                    }
+                  />
+                )}
+              </Pressable>
+
+              <View style={styles.voiceCenterCol}>
+                <Pressable
+                  onLayout={(e) => setTrackWidth(e.nativeEvent.layout.width)}
+                  onPress={(e) => {
+                    const lx = e.nativeEvent.locationX;
+                    if (typeof lx === "number") handleSeekVoice(lx);
+                  }}
+                  style={styles.voiceBarsRow}
+                >
+                  {(attachment.waveform && attachment.waveform.length > 0
+                    ? attachment.waveform
+                    : normalizeWaveformPeaks([], 32)
+                  ).map((peak, idx, arr) => {
+                    const total = audioDurMs || attachment.durationMs || 0;
+                    const progress =
+                      total > 0 ? Math.min(1, audioPosMs / total) : 0;
+                    const isFilled =
+                      audioPosMs > 0 && idx / Math.max(1, arr.length) <= progress;
+                    return (
+                      <View
+                        key={idx}
+                        style={[
+                          styles.voiceWaveBar,
+                          {
+                            height: Math.max(4, Math.round(peak * 24)),
+                            backgroundColor: isFilled
+                              ? isOwn
+                                ? colors.onSecondaryContainer
+                                : colors.primary
+                              : isOwn
+                              ? colors.onSecondaryContainer + "55"
+                              : colors.primary + "45",
+                          },
+                        ]}
+                      />
+                    );
+                  })}
+                </Pressable>
+
+                <View style={styles.voiceMetaRow}>
+                  <Text
+                    style={[
+                      styles.voiceDurationText,
+                      {
+                        color: isOwn
+                          ? colors.onSecondaryContainer
+                          : colors.onSurfaceVariant,
+                      },
+                    ]}
+                  >
+                    {mediaError
+                      ? mediaError
+                      : audioPlaying || audioPosMs > 0
+                      ? `${formatDurationMs(audioPosMs)} / ${formatDurationMs(
+                          audioDurMs || attachment.durationMs || 0
+                        )}`
+                      : formatDurationMs(
+                          audioDurMs || attachment.durationMs || 0
+                        )}
+                  </Text>
+                  <Pressable
+                    accessibilityRole="button"
+                    accessibilityLabel="Playback speed"
+                    onPress={handleCyclePlaybackRate}
+                    style={[
+                      styles.speedPill,
+                      {
+                        backgroundColor: isOwn
+                          ? colors.onSecondaryContainer + "25"
+                          : colors.primaryFixed,
+                      },
+                    ]}
+                  >
+                    <Text
+                      style={[
+                        styles.speedPillText,
+                        {
+                          color: isOwn
+                            ? colors.onSecondaryContainer
+                            : colors.primary,
+                        },
+                      ]}
+                    >
+                      {playbackRate}x
+                    </Text>
+                  </Pressable>
+                </View>
+              </View>
+            </View>
           ) : (
             <Pressable
               onPress={() => void handleDownloadFile()}
@@ -587,5 +818,55 @@ const styles = StyleSheet.create({
     fontSize: 12,
     lineHeight: 16,
     textAlign: "center",
+  },
+  voicePlayerCard: {
+    flexDirection: "row",
+    alignItems: "center",
+    gap: 10,
+    paddingHorizontal: 10,
+    paddingVertical: 8,
+    borderRadius: Radii.xl,
+    minWidth: 224,
+  },
+  voicePlayBtn: {
+    width: 36,
+    height: 36,
+    borderRadius: 18,
+    alignItems: "center",
+    justifyContent: "center",
+  },
+  voiceCenterCol: {
+    flex: 1,
+    minWidth: 0,
+    gap: 4,
+  },
+  voiceBarsRow: {
+    flexDirection: "row",
+    alignItems: "center",
+    justifyContent: "space-between",
+    gap: 2,
+    height: 26,
+  },
+  voiceWaveBar: {
+    width: 3,
+    borderRadius: 2,
+  },
+  voiceMetaRow: {
+    flexDirection: "row",
+    alignItems: "center",
+    justifyContent: "space-between",
+  },
+  voiceDurationText: {
+    fontFamily: FontFamilies.heading,
+    fontSize: 11,
+  },
+  speedPill: {
+    paddingHorizontal: 7,
+    paddingVertical: 2,
+    borderRadius: Radii.full,
+  },
+  speedPillText: {
+    fontFamily: FontFamilies.heading,
+    fontSize: 10,
   },
 });
