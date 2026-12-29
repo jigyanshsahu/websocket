@@ -10,6 +10,7 @@ import {
     editMessage,
     getConversationMessages,
     getConversationPeerIds,
+    getConversationSummaryForUser,
     getDiscoverUsers,
     getOrCreateDirectConversation,
     listBlockedUsers,
@@ -22,6 +23,15 @@ import {
     toggleMessageReaction,
     unblockUser,
 } from "../services/chat.js";
+import {
+    addGroupMembers,
+    createGroupConversation,
+    fetchGroupSenderKeysForDevice,
+    publishGroupSenderKeys,
+    removeOrLeaveGroupMember,
+    updateGroupMemberRole,
+    updateGroupMetadata,
+} from "../services/groups.js";
 import { isAuthUserOnline } from "../ws/presence.js";
 import { notifyConnectionRequestPush } from "../services/push.js";
 import {
@@ -157,6 +167,36 @@ export function createChatRouter() {
         res.json({ iceServers: getIceServers(req.user.id) });
     });
 
+    async function emitGroupUpdateToParticipants(
+        conversationId,
+        participantIds = [],
+        systemMessageRow = null
+    ) {
+        const uniqueIds = Array.from(new Set(participantIds.filter(Boolean)));
+        await Promise.all(
+            uniqueIds.map(async (uid) => {
+                const summary = await getConversationSummaryForUser(
+                    conversationId,
+                    uid
+                );
+                if (summary) {
+                    emitToUser(uid, {
+                        type: "group:updated",
+                        conversation: summary,
+                    });
+                }
+            })
+        );
+        if (systemMessageRow) {
+            emitMessageToParticipants({
+                row: systemMessageRow,
+                senderId: systemMessageRow.senderId,
+                participantIds: uniqueIds,
+                isGroup: true,
+            });
+        }
+    }
+
     router.get("/conversations", requireAuth, async (req, res) => {
         const conversations = await listUserConversations(req.user.id);
         res.json({ conversations });
@@ -174,6 +214,205 @@ export function createChatRouter() {
         }
         res.json({ conversation: result.conversation });
     });
+
+    router.post("/conversations/group", requireAuth, async (req, res) => {
+        const { title, description, avatar, memberIds } = req.body || {};
+        const result = await createGroupConversation({
+            creatorId: req.user.id,
+            title,
+            description,
+            avatar,
+            memberIds,
+        });
+        if (result.error) {
+            res.status(result.status || 400).json({ error: result.error });
+            return;
+        }
+        void emitGroupUpdateToParticipants(
+            result.conversation.id,
+            result.participantIds,
+            result.systemMessageRow
+        );
+        res.status(201).json({ conversation: result.conversation });
+    });
+
+    router.patch("/conversations/:id", requireAuth, async (req, res) => {
+        const { title, description, avatar } = req.body || {};
+        const result = await updateGroupMetadata({
+            conversationId: req.params.id,
+            userId: req.user.id,
+            title,
+            description,
+            avatar,
+        });
+        if (result.error) {
+            res.status(result.status || 400).json({ error: result.error });
+            return;
+        }
+        void emitGroupUpdateToParticipants(
+            req.params.id,
+            result.participantIds,
+            result.systemMessageRow
+        );
+        res.json({ conversation: result.conversation });
+    });
+
+    router.post("/conversations/:id/members", requireAuth, async (req, res) => {
+        const { memberIds } = req.body || {};
+        const result = await addGroupMembers({
+            conversationId: req.params.id,
+            actorId: req.user.id,
+            memberIds,
+        });
+        if (result.error) {
+            res.status(result.status || 400).json({ error: result.error });
+            return;
+        }
+        void emitGroupUpdateToParticipants(
+            req.params.id,
+            result.participantIds,
+            result.systemMessageRow
+        );
+        res.json({
+            conversation: result.conversation,
+            addedIds: result.addedIds,
+        });
+    });
+
+    router.patch(
+        "/conversations/:id/members/:userId",
+        requireAuth,
+        async (req, res) => {
+            const { role } = req.body || {};
+            const result = await updateGroupMemberRole({
+                conversationId: req.params.id,
+                actorId: req.user.id,
+                targetUserId: req.params.userId,
+                role,
+            });
+            if (result.error) {
+                res.status(result.status || 400).json({ error: result.error });
+                return;
+            }
+            void emitGroupUpdateToParticipants(
+                req.params.id,
+                result.participantIds
+            );
+            res.json({ conversation: result.conversation });
+        }
+    );
+
+    router.delete(
+        "/conversations/:id/members/:userId",
+        requireAuth,
+        async (req, res) => {
+            const result = await removeOrLeaveGroupMember({
+                conversationId: req.params.id,
+                actorId: req.user.id,
+                targetUserId: req.params.userId,
+            });
+            if (result.error) {
+                res.status(result.status || 400).json({ error: result.error });
+                return;
+            }
+            if (result.removedUserId) {
+                emitToUser(result.removedUserId, {
+                    type: "group:removed",
+                    conversationId: req.params.id,
+                });
+            }
+            if (!result.deleted && result.remainingIds?.length > 0) {
+                void emitGroupUpdateToParticipants(
+                    req.params.id,
+                    result.remainingIds,
+                    result.systemMessageRow
+                );
+            }
+            res.json({
+                ok: true,
+                deleted: result.deleted,
+                removedUserId: result.removedUserId,
+            });
+        }
+    );
+
+    router.post("/conversations/:id/leave", requireAuth, async (req, res) => {
+        const result = await removeOrLeaveGroupMember({
+            conversationId: req.params.id,
+            actorId: req.user.id,
+            targetUserId: req.user.id,
+        });
+        if (result.error) {
+            res.status(result.status || 400).json({ error: result.error });
+            return;
+        }
+        emitToUser(req.user.id, {
+            type: "group:removed",
+            conversationId: req.params.id,
+        });
+        if (!result.deleted && result.remainingIds?.length > 0) {
+            void emitGroupUpdateToParticipants(
+                req.params.id,
+                result.remainingIds,
+                result.systemMessageRow
+            );
+        }
+        res.json({ ok: true, deleted: result.deleted });
+    });
+
+    router.put(
+        "/conversations/:id/sender-keys",
+        requireAuth,
+        async (req, res) => {
+            const { senderSessionId, epoch, keyId, distributions } =
+                req.body || {};
+            const sessionId = senderSessionId || req.user.sessionId;
+            const result = await publishGroupSenderKeys({
+                conversationId: req.params.id,
+                senderUserId: req.user.id,
+                senderSessionId: sessionId,
+                epoch,
+                keyId,
+                distributions,
+            });
+            if (result.error) {
+                res.status(result.status || 400).json({ error: result.error });
+                return;
+            }
+            for (const uid of result.recipientUserIds || []) {
+                emitToUser(uid, {
+                    type: "group:sender-key",
+                    conversationId: req.params.id,
+                    senderUserId: req.user.id,
+                    senderSessionId: sessionId,
+                    epoch: Number(epoch),
+                    keyId,
+                });
+            }
+            res.json({ ok: true, stored: result.stored });
+        }
+    );
+
+    router.get(
+        "/conversations/:id/sender-keys",
+        requireAuth,
+        async (req, res) => {
+            const sessionId =
+                typeof req.query.sessionId === "string" && req.query.sessionId
+                    ? req.query.sessionId
+                    : req.user.sessionId;
+            const result = await fetchGroupSenderKeysForDevice({
+                conversationId: req.params.id,
+                userId: req.user.id,
+                sessionId,
+            });
+            if (result.error) {
+                res.status(result.status || 400).json({ error: result.error });
+                return;
+            }
+            res.json(result);
+        }
+    );
 
     router.get("/conversations/:id/messages", requireAuth, async (req, res) => {
         const before =
@@ -217,10 +456,16 @@ export function createChatRouter() {
             nonce,
             senderDeviceId,
             keyEnvelopes,
+            senderKeyId,
+            senderChainIter,
+            senderSignature,
             replyToId,
             attachmentMeta,
             clientMsgId,
         } = req.body || {};
+        const recipientOnline = access.isGroup
+            ? access.otherParticipantIds.some((uid) => isAuthUserOnline(uid))
+            : isAuthUserOnline(access.peerId);
         const result = await createMessage({
             conversationId: req.params.id,
             senderId: req.user.id,
@@ -229,10 +474,13 @@ export function createChatRouter() {
             nonce,
             senderDeviceId,
             keyEnvelopes,
+            senderKeyId,
+            senderChainIter,
+            senderSignature,
             replyToId,
             attachmentMeta,
             clientMsgId,
-            recipientOnline: isAuthUserOnline(access.peerId),
+            recipientOnline,
         });
         if (result.error) {
             res.status(result.status || 400).json({ error: result.error });
@@ -244,6 +492,9 @@ export function createChatRouter() {
                 row: result.row,
                 senderId: req.user.id,
                 peerId: result.peerId,
+                participantIds: result.participantIds,
+                isGroup: result.isGroup,
+                conversationTitle: result.conversationTitle,
             });
         }
 
@@ -262,6 +513,9 @@ export function createChatRouter() {
                 nonce,
                 senderDeviceId,
                 keyEnvelopes,
+                senderKeyId,
+                senderChainIter,
+                senderSignature,
             } = req.body || {};
             const result = await editMessage({
                 conversationId: req.params.id,
@@ -272,6 +526,9 @@ export function createChatRouter() {
                 nonce,
                 senderDeviceId,
                 keyEnvelopes,
+                senderKeyId,
+                senderChainIter,
+                senderSignature,
             });
             if (result.error) {
                 res.status(result.status || 400).json({ error: result.error });
@@ -281,6 +538,7 @@ export function createChatRouter() {
                 row: result.row,
                 senderId: req.user.id,
                 peerId: result.peerId,
+                participantIds: result.participantIds,
             });
             res.json({ message: mapMessageRow(result.row, req.user.id) });
         }
@@ -304,6 +562,7 @@ export function createChatRouter() {
                     row: result.row,
                     senderId: req.user.id,
                     peerId: result.peerId,
+                    participantIds: result.participantIds,
                 });
             }
             res.json({ message: mapMessageRow(result.row, req.user.id) });
@@ -331,6 +590,7 @@ export function createChatRouter() {
                 messageId: req.params.msgId,
                 actorId: req.user.id,
                 peerId: result.peerId,
+                participantIds: result.participantIds,
                 reactionsRaw: result.reactionsRaw,
             });
             res.json({
@@ -359,6 +619,7 @@ export function createChatRouter() {
                 conversationId: req.params.id,
                 readerId: req.user.id,
                 peerId: result.peerId,
+                participantIds: result.participantIds,
                 messageIds: result.updatedIds,
             });
         }

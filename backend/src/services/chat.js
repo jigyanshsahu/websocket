@@ -101,17 +101,27 @@ export function mapMessageRow(row, viewerUserId) {
     const clientMsgId = row.clientMsgId ?? row.client_msg_id;
     const createdAt = row.createdAt ?? row.created_at;
     const deleted = Boolean(row.deletedAt);
+    const senderUser = row.sender || null;
 
     return {
         id: row.id,
         conversationId,
         senderId,
+        senderName: senderUser?.name || undefined,
+        senderUsername: senderUser?.username
+            ? `@${senderUser.username}`
+            : undefined,
+        senderAvatar: senderUser?.avatar || undefined,
+        messageType: row.messageType || "chat",
         clientMsgId: clientMsgId || undefined,
         text: deleted ? "Message deleted" : row.body || "",
         ciphertext: deleted ? undefined : row.ciphertext || undefined,
         nonce: deleted ? undefined : row.nonce || undefined,
         senderDeviceId: deleted ? undefined : row.senderDeviceId || undefined,
         keyEnvelopes: deleted ? undefined : row.keyEnvelopes || undefined,
+        senderKeyId: deleted ? undefined : row.senderKeyId ?? undefined,
+        senderChainIter: deleted ? undefined : row.senderChainIter ?? undefined,
+        senderSignature: deleted ? undefined : row.senderSignature || undefined,
         replyToId: row.replyToId || undefined,
         replyTo: row.replyTo
             ? mapReplyPreview(row.replyTo, viewerUserId)
@@ -131,7 +141,10 @@ export function mapMessageRow(row, viewerUserId) {
     };
 }
 
-const MESSAGE_INCLUDE = {
+export const MESSAGE_INCLUDE = {
+    sender: {
+        select: { id: true, name: true, username: true, avatar: true },
+    },
     reactions: {
         select: { userId: true, emoji: true },
         orderBy: { createdAt: "asc" },
@@ -584,14 +597,28 @@ export async function cancelConnectionRequest(requestId, userId) {
 
 export async function getConversationPeerIds(conversationId, userId) {
     if (!isUuid(conversationId)) return null;
-    const rows = await prisma.conversationParticipant.findMany({
-        where: { conversationId },
-        select: { userId: true },
+    const conv = await prisma.conversation.findUnique({
+        where: { id: conversationId },
+        select: {
+            isGroup: true,
+            title: true,
+            senderKeyEpoch: true,
+            participants: { select: { userId: true, role: true } },
+        },
     });
-    const participantIds = rows.map((r) => r.userId);
+    if (!conv) return null;
+    const participantIds = conv.participants.map((r) => r.userId);
     if (!participantIds.includes(userId)) return null;
-    const peerId = participantIds.find((id) => id !== userId) || null;
-    return { participantIds, peerId };
+    const otherParticipantIds = participantIds.filter((id) => id !== userId);
+    const peerId = conv.isGroup ? null : otherParticipantIds[0] || null;
+    return {
+        isGroup: Boolean(conv.isGroup),
+        title: conv.title || "",
+        senderKeyEpoch: conv.senderKeyEpoch || 1,
+        participantIds,
+        otherParticipantIds,
+        peerId,
+    };
 }
 
 export async function listUserConversations(userId) {
@@ -601,7 +628,6 @@ export async function listUserConversations(userId) {
             conversation: {
                 include: {
                     participants: {
-                        where: { userId: { not: userId } },
                         include: {
                             user: {
                                 select: {
@@ -613,6 +639,7 @@ export async function listUserConversations(userId) {
                                 },
                             },
                         },
+                        orderBy: { joinedAt: "asc" },
                     },
                 },
             },
@@ -636,9 +663,12 @@ export async function listUserConversations(userId) {
 
     const summaries = await Promise.all(
         myParticipations.map(async (meCp) => {
-            const peerCp = meCp.conversation.participants[0];
-            if (!peerCp) return null;
-            const peer = peerCp.user;
+            const conv = meCp.conversation;
+            const otherParticipants = conv.participants.filter(
+                (p) => p.userId !== userId
+            );
+            const peerCp = otherParticipants[0];
+            if (!conv.isGroup && !peerCp) return null;
 
             const latest = await prisma.message.findFirst({
                 where: {
@@ -651,11 +681,15 @@ export async function listUserConversations(userId) {
                 select: {
                     id: true,
                     senderId: true,
+                    messageType: true,
                     body: true,
                     ciphertext: true,
                     nonce: true,
                     senderDeviceId: true,
                     keyEnvelopes: true,
+                    senderKeyId: true,
+                    senderChainIter: true,
+                    senderSignature: true,
                     deletedAt: true,
                     createdAt: true,
                 },
@@ -679,13 +713,12 @@ export async function listUserConversations(userId) {
                 },
             });
 
-            const online = isAuthUserOnline(peer.id);
-            const sortDate = latest
-                ? latest.createdAt
-                : meCp.conversation.updatedAt;
+            const sortDate = latest ? latest.createdAt : conv.updatedAt;
 
             let lastMessage = meCp.clearedAt
                 ? "No messages yet"
+                : conv.isGroup
+                ? "Group chat created"
                 : "Start a conversation";
             let latestEnvelope = undefined;
             if (latest) {
@@ -700,15 +733,66 @@ export async function listUserConversations(userId) {
                         nonce: latest.nonce,
                         senderDeviceId: latest.senderDeviceId,
                         keyEnvelopes: latest.keyEnvelopes,
+                        senderKeyId: latest.senderKeyId ?? undefined,
+                        senderChainIter: latest.senderChainIter ?? undefined,
+                        senderSignature: latest.senderSignature || undefined,
+                        isGroup: Boolean(conv.isGroup),
                     };
                 } else {
                     lastMessage = latest.body;
                 }
             }
 
+            if (conv.isGroup) {
+                const members = conv.participants.map((p) => {
+                    const mOnline =
+                        p.userId === userId || isAuthUserOnline(p.userId);
+                    return {
+                        id: p.userId,
+                        name: p.user.name,
+                        username: `@${p.user.username}`,
+                        avatar: p.user.avatar || "",
+                        role: p.role === "admin" ? "admin" : "member",
+                        online: mOnline,
+                    };
+                });
+                const onlineCount = members.filter((m) => m.online).length;
+                return {
+                    _sortMs: sortDate.getTime(),
+                    id: meCp.conversationId,
+                    isGroup: true,
+                    name: conv.title || "Group Crew",
+                    username: `${members.length} ${
+                        members.length === 1 ? "member" : "members"
+                    }`,
+                    description: conv.description || "",
+                    avatar: conv.avatar || "",
+                    memberCount: members.length,
+                    onlineCount,
+                    myRole: meCp.role === "admin" ? "admin" : "member",
+                    senderKeyEpoch: conv.senderKeyEpoch || 1,
+                    members,
+                    lastMessage,
+                    latestEnvelope,
+                    timestamp: formatListTimestamp(sortDate),
+                    unread: unreadCount > 0,
+                    unreadCount,
+                    unreadAccent: "secondary",
+                    online: onlineCount > 1,
+                    lastSeen: `${onlineCount} online`,
+                    isTyping: false,
+                    isBlockedByMe: false,
+                    isBlockedByPeer: false,
+                };
+            }
+
+            const peer = peerCp.user;
+            const online = isAuthUserOnline(peer.id);
+
             return {
                 _sortMs: sortDate.getTime(),
                 id: meCp.conversationId,
+                isGroup: false,
                 peerId: peer.id,
                 name: peer.name,
                 username: `@${peer.username}`,
@@ -971,6 +1055,9 @@ function validateEnvelopeInput({
     nonce,
     senderDeviceId,
     keyEnvelopes,
+    senderKeyId,
+    senderChainIter,
+    senderSignature,
     attachmentMeta,
 }) {
     const cleanText = typeof text === "string" ? text.trim() : "";
@@ -979,6 +1066,12 @@ function validateEnvelopeInput({
         ciphertext.trim().length > 0 &&
         typeof nonce === "string" &&
         nonce.trim().length > 0;
+    const isSenderKeyPayload =
+        hasCipher &&
+        Number.isInteger(Number(senderKeyId)) &&
+        Number.isInteger(Number(senderChainIter)) &&
+        typeof senderSignature === "string" &&
+        senderSignature.trim().length > 0;
 
     if (!cleanText && !hasCipher) {
         return { error: "Message text or encrypted payload is required" };
@@ -994,9 +1087,10 @@ function validateEnvelopeInput({
             return { error: "Invalid senderDeviceId" };
         }
         if (
-            !keyEnvelopes ||
-            typeof keyEnvelopes !== "object" ||
-            Array.isArray(keyEnvelopes)
+            !isSenderKeyPayload &&
+            (!keyEnvelopes ||
+                typeof keyEnvelopes !== "object" ||
+                Array.isArray(keyEnvelopes))
         ) {
             return { error: "keyEnvelopes object is required for E2EE messages" };
         }
@@ -1023,7 +1117,10 @@ function validateEnvelopeInput({
         ciphertext: hasCipher ? ciphertext.trim() : null,
         nonce: hasCipher ? nonce.trim() : null,
         senderDeviceId: hasCipher && senderDeviceId ? senderDeviceId : null,
-        keyEnvelopes: hasCipher ? keyEnvelopes : null,
+        keyEnvelopes: hasCipher ? keyEnvelopes || {} : null,
+        senderKeyId: isSenderKeyPayload ? Number(senderKeyId) : null,
+        senderChainIter: isSenderKeyPayload ? Number(senderChainIter) : null,
+        senderSignature: isSenderKeyPayload ? senderSignature.trim() : null,
         attachmentMeta: cleanAttachmentMeta,
     };
 }
@@ -1036,6 +1133,9 @@ export async function createMessage({
     nonce = null,
     senderDeviceId = null,
     keyEnvelopes = null,
+    senderKeyId = null,
+    senderChainIter = null,
+    senderSignature = null,
     replyToId = null,
     attachmentMeta = null,
     clientMsgId = null,
@@ -1051,6 +1151,9 @@ export async function createMessage({
         nonce,
         senderDeviceId,
         keyEnvelopes,
+        senderKeyId,
+        senderChainIter,
+        senderSignature,
         attachmentMeta,
     });
     if (validated.error) {
@@ -1062,14 +1165,16 @@ export async function createMessage({
         return { error: "Conversation not found", status: 404 };
     }
 
-    const blockStatus = await isBlockedBetween(senderId, access.peerId);
-    if (blockStatus.anyBlocked) {
-        return {
-            error: blockStatus.blockedByMe
-                ? "You blocked this user. Unblock them to send messages."
-                : "Message could not be delivered because this user is unavailable.",
-            status: 403,
-        };
+    if (!access.isGroup) {
+        const blockStatus = await isBlockedBetween(senderId, access.peerId);
+        if (blockStatus.anyBlocked) {
+            return {
+                error: blockStatus.blockedByMe
+                    ? "You blocked this user. Unblock them to send messages."
+                    : "Message could not be delivered because this user is unavailable.",
+                status: 403,
+            };
+        }
     }
 
     let validReplyToId = null;
@@ -1105,13 +1210,20 @@ export async function createMessage({
             return {
                 row: existing,
                 peerId: access.peerId,
+                participantIds: access.participantIds,
+                otherParticipantIds: access.otherParticipantIds,
+                isGroup: access.isGroup,
+                conversationTitle: access.title,
                 deduplicated: true,
             };
         }
     }
 
     const messageId = crypto.randomUUID();
-    const initialStatus = recipientOnline ? "delivered" : "sent";
+    const anyRecipientOnline = access.isGroup
+        ? access.otherParticipantIds.some((uid) => isAuthUserOnline(uid))
+        : recipientOnline;
+    const initialStatus = anyRecipientOnline ? "delivered" : "sent";
     const now = new Date();
 
     try {
@@ -1122,11 +1234,15 @@ export async function createMessage({
                     conversationId,
                     senderId,
                     clientMsgId: cleanClientMsgId,
+                    messageType: "chat",
                     body: validated.cleanText,
                     ciphertext: validated.ciphertext,
                     nonce: validated.nonce,
                     senderDeviceId: validated.senderDeviceId,
                     keyEnvelopes: validated.keyEnvelopes,
+                    senderKeyId: validated.senderKeyId,
+                    senderChainIter: validated.senderChainIter,
+                    senderSignature: validated.senderSignature,
                     replyToId: validReplyToId,
                     attachmentMeta: validated.attachmentMeta,
                     status: initialStatus,
@@ -1152,6 +1268,10 @@ export async function createMessage({
         return {
             row: inserted,
             peerId: access.peerId,
+            participantIds: access.participantIds,
+            otherParticipantIds: access.otherParticipantIds,
+            isGroup: access.isGroup,
+            conversationTitle: access.title,
             deduplicated: false,
         };
     } catch (err) {
@@ -1172,6 +1292,10 @@ export async function createMessage({
                 return {
                     row: existing,
                     peerId: access.peerId,
+                    participantIds: access.participantIds,
+                    otherParticipantIds: access.otherParticipantIds,
+                    isGroup: access.isGroup,
+                    conversationTitle: access.title,
                     deduplicated: true,
                 };
             }
@@ -1189,6 +1313,9 @@ export async function editMessage({
     nonce = null,
     senderDeviceId = null,
     keyEnvelopes = null,
+    senderKeyId = null,
+    senderChainIter = null,
+    senderSignature = null,
 }) {
     if (!isUuid(conversationId) || !isUuid(messageId)) {
         return { error: "Invalid conversation or message id", status: 400 };
@@ -1208,8 +1335,8 @@ export async function editMessage({
     if (existing.senderId !== userId) {
         return { error: "You can only edit your own messages", status: 403 };
     }
-    if (existing.deletedAt) {
-        return { error: "Cannot edit a deleted message", status: 400 };
+    if (existing.deletedAt || existing.messageType === "system") {
+        return { error: "Cannot edit this message", status: 400 };
     }
     if (Date.now() - existing.createdAt.getTime() > EDIT_WINDOW_MS) {
         return {
@@ -1224,6 +1351,9 @@ export async function editMessage({
         nonce,
         senderDeviceId,
         keyEnvelopes,
+        senderKeyId,
+        senderChainIter,
+        senderSignature,
         attachmentMeta: existing.attachmentMeta,
     });
     if (validated.error) {
@@ -1238,12 +1368,20 @@ export async function editMessage({
             nonce: validated.nonce,
             senderDeviceId: validated.senderDeviceId,
             keyEnvelopes: validated.keyEnvelopes,
+            senderKeyId: validated.senderKeyId,
+            senderChainIter: validated.senderChainIter,
+            senderSignature: validated.senderSignature,
             editedAt: new Date(),
         },
         include: MESSAGE_INCLUDE,
     });
 
-    return { row: updated, peerId: access.peerId };
+    return {
+        row: updated,
+        peerId: access.peerId,
+        participantIds: access.participantIds,
+        otherParticipantIds: access.otherParticipantIds,
+    };
 }
 
 export async function deleteMessage({ conversationId, messageId, userId }) {
@@ -1266,7 +1404,13 @@ export async function deleteMessage({ conversationId, messageId, userId }) {
         return { error: "You can only delete your own messages", status: 403 };
     }
     if (existing.deletedAt) {
-        return { row: existing, peerId: access.peerId, alreadyDeleted: true };
+        return {
+            row: existing,
+            peerId: access.peerId,
+            participantIds: access.participantIds,
+            otherParticipantIds: access.otherParticipantIds,
+            alreadyDeleted: true,
+        };
     }
 
     const updated = await prisma.message.update({
@@ -1277,13 +1421,22 @@ export async function deleteMessage({ conversationId, messageId, userId }) {
             nonce: null,
             senderDeviceId: null,
             keyEnvelopes: null,
+            senderKeyId: null,
+            senderChainIter: null,
+            senderSignature: null,
             attachmentMeta: null,
             deletedAt: new Date(),
         },
         include: MESSAGE_INCLUDE,
     });
 
-    return { row: updated, peerId: access.peerId, alreadyDeleted: false };
+    return {
+        row: updated,
+        peerId: access.peerId,
+        participantIds: access.participantIds,
+        otherParticipantIds: access.otherParticipantIds,
+        alreadyDeleted: false,
+    };
 }
 
 export async function toggleMessageReaction({
@@ -1307,9 +1460,11 @@ export async function toggleMessageReaction({
         return { error: "Conversation not found", status: 404 };
     }
 
-    const blockStatus = await isBlockedBetween(userId, access.peerId);
-    if (blockStatus.anyBlocked) {
-        return { error: "Reactions unavailable for blocked users", status: 403 };
+    if (!access.isGroup) {
+        const blockStatus = await isBlockedBetween(userId, access.peerId);
+        if (blockStatus.anyBlocked) {
+            return { error: "Reactions unavailable for blocked users", status: 403 };
+        }
     }
 
     const msg = await prisma.message.findFirst({
@@ -1376,6 +1531,8 @@ export async function toggleMessageReaction({
         reactionsRaw: allReactions,
         reactions: aggregateReactions(allReactions, userId),
         peerId: access.peerId,
+        participantIds: access.participantIds,
+        otherParticipantIds: access.otherParticipantIds,
     };
 }
 
@@ -1425,6 +1582,8 @@ export async function markConversationRead({
     return {
         ok: true,
         peerId: access.peerId,
+        participantIds: access.participantIds,
+        otherParticipantIds: access.otherParticipantIds,
         updatedIds,
     };
 }

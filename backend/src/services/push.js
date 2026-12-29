@@ -441,53 +441,77 @@ export function createPushDispatcher(deps = {}) {
 
 export const dispatchPushToUser = createPushDispatcher();
 
-export async function notifyNewMessagePush({ row, senderId, peerId }) {
+export async function notifyNewMessagePush({
+    row,
+    senderId,
+    peerId = null,
+    participantIds = null,
+    isGroup = false,
+    conversationTitle = "",
+}) {
     try {
-        if (!config.pushEnabled || !peerId || peerId === senderId) return;
-        if (hasForegroundSocket(peerId)) return;
+        if (!config.pushEnabled) return;
+        const targets =
+            Array.isArray(participantIds) && participantIds.length > 0
+                ? participantIds.filter((uid) => uid && uid !== senderId)
+                : peerId && peerId !== senderId
+                ? [peerId]
+                : [];
+        if (targets.length === 0) return;
 
-        const [sender, peer] = await Promise.all([
+        const offlineTargets = targets.filter((uid) => !hasForegroundSocket(uid));
+        if (offlineTargets.length === 0) return;
+
+        const [sender, peers] = await Promise.all([
             prisma.user.findUnique({
                 where: { id: senderId },
                 select: { name: true, username: true },
             }),
-            prisma.user.findUnique({
-                where: { id: peerId },
-                select: { messagePreviews: true },
+            prisma.user.findMany({
+                where: { id: { in: offlineTargets } },
+                select: { id: true, messagePreviews: true },
             }),
         ]);
-        if (!peer) return;
 
         const conversationId = row.conversationId ?? row.conversation_id;
-        const previewsEnabled = peer.messagePreviews !== false;
-        const title = previewsEnabled
-            ? sender?.name || "New message"
-            : "KRYPT";
 
-        let body = "You have a new message";
-        if (previewsEnabled) {
-            if (row.ciphertext) {
-                body = row.attachmentMeta
-                    ? "Sent an encrypted attachment"
-                    : "New encrypted message";
-            } else if (typeof row.body === "string" && row.body.trim()) {
-                body = row.body.trim().slice(0, 120);
-            }
-        }
+        await Promise.all(
+            peers.map(async (peer) => {
+                const previewsEnabled = peer.messagePreviews !== false;
+                const title = !previewsEnabled
+                    ? "KRYPT"
+                    : isGroup && conversationTitle
+                    ? `${conversationTitle}`
+                    : sender?.name || "New message";
 
-        await dispatchPushToUser({
-            userId: peerId,
-            title,
-            body,
-            data: {
-                type: "message",
-                conversationId,
-                messageId: row.id,
-            },
-            tag: `krypt-msg-${conversationId}`,
-            urgency: "normal",
-            category: "message",
-        });
+                let body = "You have a new message";
+                if (previewsEnabled) {
+                    const senderPrefix =
+                        isGroup && sender?.name ? `${sender.name}: ` : "";
+                    if (row.ciphertext) {
+                        body = row.attachmentMeta
+                            ? `${senderPrefix}Sent an encrypted attachment`
+                            : `${senderPrefix}New encrypted message`;
+                    } else if (typeof row.body === "string" && row.body.trim()) {
+                        body = `${senderPrefix}${row.body.trim()}`.slice(0, 120);
+                    }
+                }
+
+                await dispatchPushToUser({
+                    userId: peer.id,
+                    title,
+                    body,
+                    data: {
+                        type: "message",
+                        conversationId,
+                        messageId: row.id,
+                    },
+                    tag: `krypt-msg-${conversationId}`,
+                    urgency: "normal",
+                    category: "message",
+                });
+            })
+        );
     } catch (err) {
         logger.warn("notify_new_message_push_failed", {
             peerId,

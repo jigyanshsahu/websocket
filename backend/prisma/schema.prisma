@@ -156,13 +156,20 @@ model ConnectionRequest {
 }
 
 model Conversation {
-  id        String   @id @db.Uuid
-  directKey String   @unique @map("direct_key") @db.VarChar(100)
-  createdAt DateTime @default(now()) @map("created_at") @db.Timestamptz
-  updatedAt DateTime @default(now()) @map("updated_at") @db.Timestamptz
+  id             String   @id @db.Uuid
+  directKey      String?  @unique @map("direct_key") @db.VarChar(100)
+  isGroup        Boolean  @default(false) @map("is_group")
+  title          String   @default("") @db.VarChar(120)
+  description    String   @default("") @db.Text
+  avatar         String   @default("") @db.Text
+  createdById    String?  @map("created_by_id") @db.Uuid
+  senderKeyEpoch Int      @default(1) @map("sender_key_epoch")
+  createdAt      DateTime @default(now()) @map("created_at") @db.Timestamptz
+  updatedAt      DateTime @default(now()) @map("updated_at") @db.Timestamptz
 
-  participants ConversationParticipant[]
-  messages     Message[]
+  participants           ConversationParticipant[]
+  messages               Message[]
+  senderKeyDistributions GroupSenderKeyDistribution[]
 
   @@map("conversations")
 }
@@ -170,6 +177,8 @@ model Conversation {
 model ConversationParticipant {
   conversationId String    @map("conversation_id") @db.Uuid
   userId         String    @map("user_id") @db.Uuid
+  role           String    @default("member") @db.VarChar(16)
+  joinedAt       DateTime  @default(now()) @map("joined_at") @db.Timestamptz
   lastReadAt     DateTime? @map("last_read_at") @db.Timestamptz
   clearedAt      DateTime? @map("cleared_at") @db.Timestamptz
 
@@ -181,21 +190,25 @@ model ConversationParticipant {
 }
 
 model Message {
-  id             String    @id @db.Uuid
-  conversationId String    @map("conversation_id") @db.Uuid
-  senderId       String    @map("sender_id") @db.Uuid
-  clientMsgId    String?   @map("client_msg_id") @db.VarChar(128)
-  body           String    @default("") @db.Text
-  ciphertext     String?   @db.Text
-  nonce          String?   @db.Text
-  senderDeviceId String?   @map("sender_device_id") @db.Uuid
-  keyEnvelopes   Json?     @map("key_envelopes")
-  replyToId      String?   @map("reply_to_id") @db.Uuid
-  attachmentMeta Json?     @map("attachment_meta")
-  status         String    @default("sent") @db.VarChar(16)
-  editedAt       DateTime? @map("edited_at") @db.Timestamptz
-  deletedAt      DateTime? @map("deleted_at") @db.Timestamptz
-  createdAt      DateTime  @default(now()) @map("created_at") @db.Timestamptz
+  id              String    @id @db.Uuid
+  conversationId  String    @map("conversation_id") @db.Uuid
+  senderId        String    @map("sender_id") @db.Uuid
+  clientMsgId     String?   @map("client_msg_id") @db.VarChar(128)
+  messageType     String    @default("chat") @map("message_type") @db.VarChar(16)
+  body            String    @default("") @db.Text
+  ciphertext      String?   @db.Text
+  nonce           String?   @db.Text
+  senderDeviceId  String?   @map("sender_device_id") @db.Uuid
+  keyEnvelopes    Json?     @map("key_envelopes")
+  senderKeyId     Int?      @map("sender_key_id")
+  senderChainIter Int?      @map("sender_chain_iter")
+  senderSignature String?   @map("sender_signature") @db.Text
+  replyToId       String?   @map("reply_to_id") @db.Uuid
+  attachmentMeta  Json?     @map("attachment_meta")
+  status          String    @default("sent") @db.VarChar(16)
+  editedAt        DateTime? @map("edited_at") @db.Timestamptz
+  deletedAt       DateTime? @map("deleted_at") @db.Timestamptz
+  createdAt       DateTime  @default(now()) @map("created_at") @db.Timestamptz
 
   conversation Conversation      @relation(fields: [conversationId], references: [id], onDelete: Cascade)
   sender       User              @relation(fields: [senderId], references: [id], onDelete: Cascade)
@@ -205,6 +218,25 @@ model Message {
 
   @@index([conversationId, createdAt(sort: Desc), id(sort: Desc)], map: "idx_messages_conversation_created_id")
   @@map("messages")
+}
+
+model GroupSenderKeyDistribution {
+  id                 String   @id @db.Uuid
+  conversationId     String   @map("conversation_id") @db.Uuid
+  senderUserId       String   @map("sender_user_id") @db.Uuid
+  senderSessionId    String   @map("sender_session_id") @db.Uuid
+  recipientUserId    String   @map("recipient_user_id") @db.Uuid
+  recipientSessionId String   @map("recipient_session_id") @db.Uuid
+  epoch              Int      @default(1)
+  keyId              Int      @map("key_id")
+  envelopeJson       Json     @map("envelope_json")
+  createdAt          DateTime @default(now()) @map("created_at") @db.Timestamptz
+
+  conversation Conversation @relation(fields: [conversationId], references: [id], onDelete: Cascade)
+
+  @@unique([conversationId, senderSessionId, recipientSessionId, epoch, keyId], map: "uq_group_sk_dist_pair_epoch")
+  @@index([conversationId, recipientSessionId, epoch], map: "idx_group_sk_dist_recipient")
+  @@map("group_sender_key_distributions")
 }
 
 model MessageReaction {

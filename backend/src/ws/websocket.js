@@ -106,51 +106,84 @@ function broadcastPresence(payload) {
     });
 }
 
-export function emitMessageToParticipants({ row, senderId, peerId }) {
+function collectParticipantTargets(primaryUserId, peerId = null, participantIds = null) {
+    const targets = new Set();
+    if (primaryUserId) targets.add(primaryUserId);
+    if (Array.isArray(participantIds) && participantIds.length > 0) {
+        for (const uid of participantIds) {
+            if (uid) targets.add(uid);
+        }
+    } else if (peerId) {
+        targets.add(peerId);
+    }
+    return Array.from(targets);
+}
+
+export function emitMessageToParticipants({
+    row,
+    senderId,
+    peerId = null,
+    participantIds = null,
+    isGroup = false,
+    conversationTitle = "",
+}) {
     const conversationId = row.conversationId ?? row.conversation_id;
-    sendToUserSockets(senderId, {
-        type: "message",
-        conversationId,
-        message: mapMessageRow(row, senderId),
-    });
-    if (peerId && peerId !== senderId) {
-        sendToUserSockets(peerId, {
+    const targets = collectParticipantTargets(senderId, peerId, participantIds);
+    for (const targetId of targets) {
+        sendToUserSockets(targetId, {
             type: "message",
             conversationId,
-            message: mapMessageRow(row, peerId),
+            message: mapMessageRow(row, targetId),
         });
-        void notifyNewMessagePush({ row, senderId, peerId });
+    }
+    if (targets.some((uid) => uid !== senderId)) {
+        void notifyNewMessagePush({
+            row,
+            senderId,
+            peerId,
+            participantIds: targets,
+            isGroup,
+            conversationTitle,
+        });
     }
 }
 
-export function emitMessageEditToParticipants({ row, senderId, peerId }) {
+export function emitMessageEditToParticipants({
+    row,
+    senderId,
+    peerId = null,
+    participantIds = null,
+}) {
     const conversationId = row.conversationId ?? row.conversation_id;
-    sendToUserSockets(senderId, {
-        type: "message:edit",
-        conversationId,
-        message: mapMessageRow(row, senderId),
-    });
-    if (peerId && peerId !== senderId) {
-        sendToUserSockets(peerId, {
+    for (const targetId of collectParticipantTargets(
+        senderId,
+        peerId,
+        participantIds
+    )) {
+        sendToUserSockets(targetId, {
             type: "message:edit",
             conversationId,
-            message: mapMessageRow(row, peerId),
+            message: mapMessageRow(row, targetId),
         });
     }
 }
 
-export function emitMessageDeleteToParticipants({ row, senderId, peerId }) {
+export function emitMessageDeleteToParticipants({
+    row,
+    senderId,
+    peerId = null,
+    participantIds = null,
+}) {
     const conversationId = row.conversationId ?? row.conversation_id;
-    sendToUserSockets(senderId, {
-        type: "message:delete",
-        conversationId,
-        message: mapMessageRow(row, senderId),
-    });
-    if (peerId && peerId !== senderId) {
-        sendToUserSockets(peerId, {
+    for (const targetId of collectParticipantTargets(
+        senderId,
+        peerId,
+        participantIds
+    )) {
+        sendToUserSockets(targetId, {
             type: "message:delete",
             conversationId,
-            message: mapMessageRow(row, peerId),
+            message: mapMessageRow(row, targetId),
         });
     }
 }
@@ -174,21 +207,20 @@ export function emitMessageReactionToParticipants({
     conversationId,
     messageId,
     actorId,
-    peerId,
+    peerId = null,
+    participantIds = null,
     reactionsRaw = [],
 }) {
-    sendToUserSockets(actorId, {
-        type: "message:reaction",
-        conversationId,
-        messageId,
-        reactions: buildReactionsForViewer(reactionsRaw, actorId),
-    });
-    if (peerId && peerId !== actorId) {
-        sendToUserSockets(peerId, {
+    for (const targetId of collectParticipantTargets(
+        actorId,
+        peerId,
+        participantIds
+    )) {
+        sendToUserSockets(targetId, {
             type: "message:reaction",
             conversationId,
             messageId,
-            reactions: buildReactionsForViewer(reactionsRaw, peerId),
+            reactions: buildReactionsForViewer(reactionsRaw, targetId),
         });
     }
 }
@@ -196,7 +228,8 @@ export function emitMessageReactionToParticipants({
 export function emitReadReceiptToParticipants({
     conversationId,
     readerId,
-    peerId,
+    peerId = null,
+    participantIds = null,
     messageIds = [],
 }) {
     const payload = {
@@ -205,9 +238,12 @@ export function emitReadReceiptToParticipants({
         readerId,
         messageIds,
     };
-    sendToUserSockets(readerId, payload);
-    if (peerId && peerId !== readerId) {
-        sendToUserSockets(peerId, payload);
+    for (const targetId of collectParticipantTargets(
+        readerId,
+        peerId,
+        participantIds
+    )) {
+        sendToUserSockets(targetId, payload);
     }
 }
 
@@ -381,6 +417,11 @@ export function attachWebSocketServer(server) {
                     return;
                 }
 
+                const recipientOnline = access.isGroup
+                    ? access.otherParticipantIds.some((uid) =>
+                          isAuthUserOnline(uid)
+                      )
+                    : isAuthUserOnline(access.peerId);
                 const result = await createMessage({
                     conversationId: data.conversationId,
                     senderId: authUserId,
@@ -389,10 +430,13 @@ export function attachWebSocketServer(server) {
                     nonce: data.nonce,
                     senderDeviceId: data.senderDeviceId,
                     keyEnvelopes: data.keyEnvelopes,
+                    senderKeyId: data.senderKeyId,
+                    senderChainIter: data.senderChainIter,
+                    senderSignature: data.senderSignature,
                     replyToId: data.replyToId,
                     attachmentMeta: data.attachmentMeta,
                     clientMsgId: data.clientMsgId,
-                    recipientOnline: isAuthUserOnline(access.peerId),
+                    recipientOnline,
                 });
                 if (result.error) {
                     sendError(ws, result.error, {
@@ -413,6 +457,9 @@ export function attachWebSocketServer(server) {
                         row: result.row,
                         senderId: authUserId,
                         peerId: result.peerId,
+                        participantIds: result.participantIds,
+                        isGroup: result.isGroup,
+                        conversationTitle: result.conversationTitle,
                     });
                 }
                 return;
@@ -423,7 +470,20 @@ export function attachWebSocketServer(server) {
                     data.conversationId,
                     authUserId
                 );
-                if (!access || !access.peerId) return;
+                if (!access) return;
+                if (access.isGroup) {
+                    const typingPayload = {
+                        type: "typing",
+                        conversationId: data.conversationId,
+                        userId: authUserId,
+                        isTyping: Boolean(data.isTyping),
+                    };
+                    for (const uid of access.otherParticipantIds || []) {
+                        sendToUserSockets(uid, typingPayload);
+                    }
+                    return;
+                }
+                if (!access.peerId) return;
                 const blockStatus = await isBlockedBetween(
                     authUserId,
                     access.peerId
@@ -455,6 +515,7 @@ export function attachWebSocketServer(server) {
                         conversationId: data.conversationId,
                         readerId: authUserId,
                         peerId: res.peerId,
+                        participantIds: res.participantIds,
                         messageIds: res.updatedIds,
                     });
                 }
@@ -481,6 +542,9 @@ export function attachWebSocketServer(server) {
                     nonce: data.nonce,
                     senderDeviceId: data.senderDeviceId,
                     keyEnvelopes: data.keyEnvelopes,
+                    senderKeyId: data.senderKeyId,
+                    senderChainIter: data.senderChainIter,
+                    senderSignature: data.senderSignature,
                 });
                 if (res.error) {
                     sendError(ws, res.error, {
@@ -493,6 +557,7 @@ export function attachWebSocketServer(server) {
                     row: res.row,
                     senderId: authUserId,
                     peerId: res.peerId,
+                    participantIds: res.participantIds,
                 });
                 return;
             }
@@ -515,6 +580,7 @@ export function attachWebSocketServer(server) {
                         row: res.row,
                         senderId: authUserId,
                         peerId: res.peerId,
+                        participantIds: res.participantIds,
                     });
                 }
                 return;
@@ -540,6 +606,7 @@ export function attachWebSocketServer(server) {
                     messageId: data.messageId,
                     actorId: authUserId,
                     peerId: res.peerId,
+                    participantIds: res.participantIds,
                     reactionsRaw: res.reactionsRaw,
                 });
                 return;
@@ -550,13 +617,24 @@ export function attachWebSocketServer(server) {
                     data.conversationId,
                     authUserId
                 );
-                if (!access || !access.peerId) {
+                if (!access) {
                     send(ws, {
                         type: "rtc:error",
                         conversationId: data.conversationId,
                         callId: data.callId,
                         transferId: data.transferId,
                         message: "Conversation not found",
+                    });
+                    return;
+                }
+                if (access.isGroup || !access.peerId) {
+                    send(ws, {
+                        type: "rtc:error",
+                        conversationId: data.conversationId,
+                        callId: data.callId,
+                        transferId: data.transferId,
+                        message:
+                            "Calls and P2P transfers are only supported in 1-to-1 chats",
                     });
                     return;
                 }
