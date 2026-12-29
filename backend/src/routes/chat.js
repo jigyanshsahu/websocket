@@ -1,6 +1,8 @@
 import express from "express";
 import { getIceServers } from "../config.js";
+import { createRateLimiter } from "../middleware/rateLimit.js";
 import { requireAuth } from "../services/auth.js";
+import { fetchSafeLinkPreview } from "../services/links.js";
 import {
     blockUser,
     cancelConnectionRequest,
@@ -46,6 +48,26 @@ import {
 
 export function createChatRouter() {
     const router = express.Router();
+    const linkPreviewRateLimiter = createRateLimiter({
+        windowMs: 60_000,
+        max: 30,
+        keyGenerator: (req) => req.user?.id || req.ip || "unknown",
+    });
+
+    router.get(
+        "/links/preview",
+        requireAuth,
+        linkPreviewRateLimiter,
+        async (req, res) => {
+            const rawUrl = typeof req.query.url === "string" ? req.query.url : "";
+            const result = await fetchSafeLinkPreview(rawUrl);
+            if (result.error) {
+                res.status(result.status || 400).json({ error: result.error });
+                return;
+            }
+            res.json(result);
+        }
+    );
 
     router.get("/users/blocked", requireAuth, async (req, res) => {
         const blockedUsers = await listBlockedUsers(req.user.id);
