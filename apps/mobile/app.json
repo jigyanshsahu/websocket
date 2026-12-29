@@ -32,7 +32,8 @@
           "icon": "./assets/images/krypt-logo-light.png",
           "color": "#7c3aed"
         }
-      ]
+      ],
+      "expo-audio"
     ],
     "experiments": {
       "typedRoutes": true
