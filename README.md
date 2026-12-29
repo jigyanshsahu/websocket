@@ -142,7 +142,7 @@ flowchart LR
   - Responsive layout: Mobile bottom-tab navigation + pushed `/chat/[id]` route (`< 900px`), switching automatically to a persistent left sidebar + 3-pane split Conversations & Chat workspace (`>= 900px`).
   - Cursor-based message pagination (`Load earlier messages`), live typing indicators, online/last-seen presence, unread counts, and blocked-contact banners.
   - Message replies (`replyTo`), 15-minute message editing (`editedAt`), soft-delete (`deletedAt`), and multi-emoji message reactions (`message_reactions`).
-  - Encrypted image & file attachments with client-side encryption/decryption and inline image/document previews.
+  - Encrypted image, document, and **voice note** attachments (`voiceAudio.ts` with `MediaRecorder` / `expo-audio`, 32-peak waveform visualization inside E2EE payloads, scrubbable player, and `1x`/`1.5x`/`2x` playback speed).
   - In-chat E2EE key backup / PIN restore banner and modal.
 - **Discovery, Connections & Safety**:
   - Contact search by name, `@username`, or bio, plus invite link (`/?connect=@username`) generation.
@@ -299,17 +299,15 @@ cd apps/mobile && npx expo export --platform web
 
 ## Core Features Remaining (Roadmap)
 
-While core 1-to-1 & group E2EE messaging, X3DH + Double Ratchet + Sender Keys, background push notifications, offline caching, responsive mobile/desktop UI, media uploads, and browser WebRTC calls are implemented, the following core features remain on the roadmap:
+While core 1-to-1 & group E2EE messaging, X3DH + Double Ratchet + Sender Keys, encrypted voice notes, background push notifications, offline caching, responsive mobile/desktop UI, media uploads, and browser WebRTC calls are implemented, the following core features remain on the roadmap:
 
 1. **Horizontal Backend Scaling (Redis Pub/Sub & Distributed Rate Limiting)**:
    - `backend/src/ws/websocket.js`, `presence.js`, and `middleware/rateLimit.js` currently store active sockets, presence state, and rate-limit buckets in single-process memory. Multi-instance deployments will require a Redis Pub/Sub WS fan-out adapter and Redis-backed rate limits.
-2. **Voice Notes & Rich In-Chat Recording**:
-   - Text, images, and document attachments are supported, while in-app microphone recording, Opus/AAC encrypted audio upload, and inline waveform playback are not yet implemented.
-3. **Offline Full-Text Search (SQLite FTS5) & Safe Link Previews**:
+2. **Offline Full-Text Search (SQLite FTS5) & Safe Link Previews**:
    - Conversation search currently filters in-memory loaded threads. Adding SQLite FTS5 indexing over locally decrypted messages (keeping E2EE intact) and client-generated link preview cards is still missing.
-4. **Native iOS / Android WebRTC Parity**:
+3. **Native iOS / Android WebRTC Parity**:
    - `webrtcCall.ts` and `webrtcTransfer.ts` currently rely on browser `RTCPeerConnection` (`Platform.OS === "web"`). Native mobile calling and P2P transfers require integrating `react-native-webrtc` (custom dev client / EAS build).
-5. **Dedicated Desktop Packaging (`apps/desktop`)**:
+4. **Dedicated Desktop Packaging (`apps/desktop`)**:
    - `apps/desktop/package.json` is currently an empty workspace stub. Wrapping the desktop web build in Electron or Tauri (for native tray notifications, deep links, and auto-updates) remains unbuilt.
-6. **End-to-End Automated UI & Live Browser Tests**:
-   - Add Playwright E2E coverage for Auth, E2EE multi-client messaging, offline queue replay, group chats, and WebRTC signaling alongside the backend unit/integration suite.
+5. **End-to-End Automated UI & Live Browser Tests**:
+   - Add Playwright E2E coverage for Auth, E2EE multi-client messaging, offline queue replay, group chats, voice notes, and WebRTC signaling alongside the backend unit/integration suite.
