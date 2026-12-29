@@ -18,9 +18,11 @@ import { InkBadge } from "../../components/InkBadge";
 import { InkButton } from "../../components/InkButton";
 import { OfflineStatusBanner } from "../../components/OfflineStatusBanner";
 import { ProfileQrMatrix } from "../../components/ProfileQrMatrix";
+import { QrFriendModal } from "../../components/QrFriendModal";
 import { TopAppBar } from "../../components/TopAppBar";
 import { FontFamilies, InkGradients, inkShadow, Radii, webBlur, webGradient, webNoOutline } from "../../constants/theme";
 import { useResponsiveLayout } from "../../hooks/useResponsiveLayout";
+import { buildFriendInviteLink } from "../../services/links";
 import { useAppStore, useThemeColors } from "../../store/useAppStore";
 
 export default function ProfileScreen() {
@@ -44,6 +46,8 @@ export default function ProfileScreen() {
   );
 
   const [copied, setCopied] = useState(false);
+  const [qrModalOpen, setQrModalOpen] = useState(false);
+  const [qrModalTab, setQrModalTab] = useState<"scan" | "my-qr">("my-qr");
   const [editOpen, setEditOpen] = useState(false);
   const [saving, setSaving] = useState(false);
   const [saveError, setSaveError] = useState<string | null>(null);
@@ -348,9 +352,42 @@ export default function ProfileScreen() {
                     {copied ? "Copied to clipboard" : `Copy @${profile.username}`}
                   </Text>
                 </Pressable>
+
+                <Pressable
+                  accessibilityRole="button"
+                  onPress={() => {
+                    setQrModalTab("scan");
+                    setQrModalOpen(true);
+                  }}
+                  style={({ pressed }) => [
+                    styles.copyBtn,
+                    pressed && { opacity: 0.75 },
+                  ]}
+                >
+                  <MaterialIcons
+                    name="qr-code-scanner"
+                    size={16}
+                    color={colors.secondary}
+                  />
+                  <Text style={[styles.copyLabel, { color: colors.secondary }]}>
+                    Scan Friend QR
+                  </Text>
+                </Pressable>
               </View>
 
-              <ProfileQrMatrix />
+              <Pressable
+                accessibilityRole="button"
+                accessibilityLabel="Enlarge friend QR code"
+                onPress={() => {
+                  setQrModalTab("my-qr");
+                  setQrModalOpen(true);
+                }}
+              >
+                <ProfileQrMatrix
+                  value={buildFriendInviteLink(profile.username)}
+                  size={84}
+                />
+              </Pressable>
             </View>
 
             {/* Privacy & Security Section */}
@@ -432,6 +469,13 @@ export default function ProfileScreen() {
             </View>
           </View>
         </ScrollView>
+
+      <QrFriendModal
+        visible={qrModalOpen}
+        initialTab={qrModalTab}
+        onClose={() => setQrModalOpen(false)}
+        onOpenChat={(cid) => router.push(`/chat/${cid}`)}
+      />
 
       {/* Edit Profile Modal */}
       <Modal

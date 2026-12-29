@@ -1,48 +1,26 @@
 import React, { ComponentRef, useCallback, useEffect, useMemo, useRef, useState } from "react";
 import {
   FlatList,
-  Platform,
   Pressable,
   StyleSheet,
   Text,
   TextInput,
   View,
 } from "react-native";
-import * as Clipboard from "expo-clipboard";
 import { MaterialIcons } from "@expo/vector-icons";
 import { useFocusEffect, useRouter } from "expo-router";
 import { SafeAreaView } from "react-native-safe-area-context";
 import { CanvasBackground } from "../../components/CanvasBackground";
 import { ContactCard } from "../../components/ContactCard";
 import { InkBadge } from "../../components/InkBadge";
-import { InkButton } from "../../components/InkButton";
-import { InkModal } from "../../components/InkModal";
 import { OfflineStatusBanner } from "../../components/OfflineStatusBanner";
+import { QrFriendModal } from "../../components/QrFriendModal";
 import { TopAppBar } from "../../components/TopAppBar";
-import { FontFamilies, inkShadow, Radii, webNoOutline } from "../../constants/theme";
+import { FontFamilies, Radii, webNoOutline } from "../../constants/theme";
 import { useDebounce } from "../../hooks/useDebounce";
 import { useResponsiveLayout } from "../../hooks/useResponsiveLayout";
 import { useAppStore, useThemeColors } from "../../store/useAppStore";
 import { DiscoverContact } from "../../types";
-
-function extractConnectHandle(raw: string): string {
-  const trimmed = raw.trim();
-  if (!trimmed) return "";
-  try {
-    if (trimmed.includes("://") || trimmed.includes("?connect=")) {
-      const parsed = new URL(
-        trimmed.startsWith("http") ? trimmed : `https://krypt.local/${trimmed.replace(/^\/+/, "")}`
-      );
-      const param = parsed.searchParams.get("connect");
-      if (param) {
-        return param.trim().replace(/^@+/, "").toLowerCase();
-      }
-    }
-  } catch {
-    // Fall back to direct handle extraction
-  }
-  return trimmed.replace(/^@+/, "").toLowerCase();
-}
 
 export default function DiscoverScreen() {
   const router = useRouter();
@@ -50,13 +28,9 @@ export default function DiscoverScreen() {
   const { isDesktop, isWideDesktop } = useResponsiveLayout();
   const gridColumns = isWideDesktop ? 3 : isDesktop ? 2 : 1;
 
-  const profile = useAppStore((s) => s.profile);
   const contacts = useAppStore((s) => s.discoverContacts);
   const pendingConnections = useAppStore((s) => s.pendingConnections);
   const sendConnectionRequest = useAppStore((s) => s.sendConnectionRequest);
-  const sendConnectionRequestByUsername = useAppStore(
-    (s) => s.sendConnectionRequestByUsername
-  );
   const cancelConnectionRequest = useAppStore(
     (s) => s.cancelConnectionRequest
   );
@@ -82,14 +56,9 @@ export default function DiscoverScreen() {
   const [filterChip, setFilterChip] = useState<"all" | "connected" | "requests">(
     "all"
   );
-  const [inviteOpen, setInviteOpen] = useState(false);
-  const [inviteHandle, setInviteHandle] = useState("");
-  const [inviteStatus, setInviteStatus] = useState<{
-    type: "success" | "error";
-    text: string;
-  } | null>(null);
-  const [inviteSending, setInviteSending] = useState(false);
-  const [copiedInvite, setCopiedInvite] = useState(false);
+  const [qrOpen, setQrOpen] = useState(false);
+  const [qrTab, setQrTab] = useState<"scan" | "my-qr">("scan");
+  const [qrPrefill, setQrPrefill] = useState("");
   const [actionError, setActionError] = useState<string | null>(null);
   const debouncedQuery = useDebounce(query, 120);
   const inputRef = useRef<ComponentRef<typeof TextInput>>(null);
@@ -97,19 +66,11 @@ export default function DiscoverScreen() {
   useEffect(() => {
     if (!pendingConnectUsername) return;
     setQuery(pendingConnectUsername);
-    setInviteHandle(pendingConnectUsername);
-    setInviteStatus(null);
-    setInviteOpen(true);
+    setQrPrefill(pendingConnectUsername);
+    setQrTab("scan");
+    setQrOpen(true);
     setPendingConnectUsername(null);
   }, [pendingConnectUsername, setPendingConnectUsername]);
-
-  const inviteLink = useMemo(() => {
-    const origin =
-      Platform.OS === "web" && typeof window !== "undefined"
-        ? window.location.origin
-        : "https://krypt.app";
-    return `${origin}/?connect=${encodeURIComponent(profile.username)}`;
-  }, [profile.username]);
 
   const filtered = useMemo(() => {
     const q = debouncedQuery.trim().toLowerCase().replace(/^@/, "");
@@ -131,44 +92,6 @@ export default function DiscoverScreen() {
       );
     });
   }, [contacts, debouncedQuery, filterChip]);
-
-  const handleCopyInvite = async () => {
-    await Clipboard.setStringAsync(inviteLink);
-    setCopiedInvite(true);
-    setTimeout(() => setCopiedInvite(false), 2000);
-  };
-
-  const handleSendInviteByHandle = async () => {
-    const clean = extractConnectHandle(inviteHandle);
-    if (clean.length < 3) {
-      setInviteStatus({
-        type: "error",
-        text: "Enter a valid @username or invite link.",
-      });
-      return;
-    }
-    setInviteSending(true);
-    setInviteStatus(null);
-    const res = await sendConnectionRequestByUsername(clean);
-    setInviteSending(false);
-    if (!res.ok) {
-      setInviteStatus({
-        type: "error",
-        text: res.error || "Could not send connection request.",
-      });
-      return;
-    }
-    setInviteStatus({
-      type: "success",
-      text:
-        res.status === "connected"
-          ? `Connected with @${clean}!`
-          : res.status === "queued"
-          ? `Offline — request to @${clean} queued (pending).`
-          : `Connection request sent to @${clean}.`,
-    });
-    setInviteHandle("");
-  };
 
   const handleContactAction = async (contact: DiscoverContact) => {
     setActionError(null);
@@ -354,10 +277,42 @@ export default function DiscoverScreen() {
 
                   <Pressable
                     accessibilityRole="button"
-                    accessibilityLabel="Invite or connect by handle"
+                    accessibilityLabel="Scan friend QR code"
                     onPress={() => {
-                      setInviteStatus(null);
-                      setInviteOpen(true);
+                      setQrPrefill("");
+                      setQrTab("scan");
+                      setQrOpen(true);
+                    }}
+                    style={({ pressed }) => [
+                      styles.qrBtn,
+                      isDesktop && styles.desktopQrBtn,
+                      { backgroundColor: colors.primaryFixed },
+                      pressed && { transform: [{ scale: 0.96 }] },
+                    ]}
+                  >
+                    <MaterialIcons
+                      name="qr-code-scanner"
+                      size={20}
+                      color={colors.primary}
+                    />
+                    {isDesktop ? (
+                      <Text
+                        style={[
+                          styles.desktopQrText,
+                          { color: colors.primary },
+                        ]}
+                      >
+                        Scan QR
+                      </Text>
+                    ) : null}
+                  </Pressable>
+
+                  <Pressable
+                    accessibilityRole="button"
+                    accessibilityLabel="Show my friend QR code"
+                    onPress={() => {
+                      setQrTab("my-qr");
+                      setQrOpen(true);
                     }}
                     style={({ pressed }) => [
                       styles.qrBtn,
@@ -378,7 +333,7 @@ export default function DiscoverScreen() {
                           { color: colors.onSecondaryFixed },
                         ]}
                       >
-                        Invite / Handle
+                        My QR
                       </Text>
                     ) : null}
                   </Pressable>
@@ -501,90 +456,13 @@ export default function DiscoverScreen() {
         ) : null}
       </View>
 
-      <InkModal
-        visible={inviteOpen}
-        title="Invite & Connect"
-        badge="HANDLE / LINK"
-        onClose={() => setInviteOpen(false)}
-      >
-        <View style={styles.inviteBlock}>
-          <Text style={[styles.inviteLabel, { color: colors.primary }]}>
-            YOUR INVITE LINK
-          </Text>
-          <View
-            style={[
-              styles.inviteLinkBox,
-              { backgroundColor: colors.surfaceContainerLow },
-            ]}
-          >
-            <Text
-              style={[styles.inviteLinkText, { color: colors.onSurface }]}
-              numberOfLines={1}
-            >
-              {inviteLink}
-            </Text>
-          </View>
-          <InkButton
-            label={
-              copiedInvite
-                ? "Copied invite link!"
-                : `Copy link (@${profile.username})`
-            }
-            variant="softPurple"
-            size="md"
-            onPress={() => void handleCopyInvite()}
-            fullWidth
-          />
-        </View>
-
-        <View style={styles.inviteBlock}>
-          <Text style={[styles.inviteLabel, { color: colors.secondary }]}>
-            CONNECT BY @USERNAME OR LINK
-          </Text>
-          <TextInput
-            value={inviteHandle}
-            onChangeText={(val) => {
-              setInviteHandle(val);
-              setInviteStatus(null);
-            }}
-            placeholder="@username or paste invite link"
-            placeholderTextColor={colors.outline}
-            autoCapitalize="none"
-            autoCorrect={false}
-            style={[
-              styles.inviteInput,
-              {
-                backgroundColor: colors.surfaceContainerLow,
-                color: colors.onSurface,
-              },
-              inkShadow("sm", colors.ink),
-            ]}
-          />
-          {inviteStatus ? (
-            <Text
-              style={[
-                styles.inviteFeedback,
-                {
-                  color:
-                    inviteStatus.type === "error"
-                      ? colors.error
-                      : colors.primary,
-                },
-              ]}
-            >
-              {inviteStatus.text}
-            </Text>
-          ) : null}
-          <InkButton
-            label={inviteSending ? "Sending..." : "Send Connection Request"}
-            variant="primary"
-            size="md"
-            disabled={inviteSending}
-            onPress={() => void handleSendInviteByHandle()}
-            fullWidth
-          />
-        </View>
-      </InkModal>
+      <QrFriendModal
+        visible={qrOpen}
+        initialTab={qrTab}
+        initialHandle={qrPrefill}
+        onClose={() => setQrOpen(false)}
+        onOpenChat={(cid) => router.push(`/chat/${cid}`)}
+      />
       </SafeAreaView>
     </CanvasBackground>
   );

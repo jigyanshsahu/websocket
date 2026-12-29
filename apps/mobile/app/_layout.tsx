@@ -1,5 +1,6 @@
 import React, { useEffect } from "react";
 import { ActivityIndicator, AppState, Platform, View } from "react-native";
+import * as Linking from "expo-linking";
 import { Href, usePathname, useRouter, useSegments } from "expo-router";
 import { StatusBar } from "expo-status-bar";
 import { SafeAreaProvider } from "react-native-safe-area-context";
@@ -8,6 +9,7 @@ import { CallOverlay } from "../components/CallOverlay";
 import { CookieBanner } from "../components/CookieBanner";
 import { KryptLogo } from "../components/KryptLogo";
 import { useAppFonts } from "../hooks/useAppFonts";
+import { extractConnectUsernameFromQr } from "../services/links";
 import { subscribeNotificationNavigation } from "../services/notifications";
 import { socketService } from "../services/socket";
 import { useAppStore, useThemeColors } from "../store/useAppStore";
@@ -95,7 +97,23 @@ export default function RootLayout() {
       } catch {
         // Ignore malformed URL
       }
+      return;
     }
+
+    const handleDeepUrl = (rawUrl: string | null) => {
+      if (!rawUrl) return;
+      const handle = extractConnectUsernameFromQr(rawUrl);
+      if (handle && rawUrl.toLowerCase().includes("connect")) {
+        setPendingConnectUsername(handle);
+      }
+    };
+    void Linking.getInitialURL().then(handleDeepUrl).catch(() => {});
+    const linkSub = Linking.addEventListener("url", (ev) => {
+      handleDeepUrl(ev.url);
+    });
+    return () => {
+      linkSub.remove();
+    };
   }, [hydrateFromCookies, hydrateAuthSession, setPendingConnectUsername]);
 
   useEffect(() => {
