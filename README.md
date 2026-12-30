@@ -38,7 +38,10 @@
 │   │   │                        # links, media, voiceAudio, sqliteCache, offlineStorage, network,
 │   │   │                        # notifications, cookies, webrtcCall, webrtcTransfer, iceConfig
 │   │   └── store/               # Zustand global state + offline outbox sync engine (useAppStore.ts)
-│   └── desktop/                 # @my-chat-app/desktop (placeholder package scaffold)
+│   └── desktop/                 # @my-chat-app/desktop (Electron Desktop App: loopback proxy, tray, deep links)
+│       ├── electron/            # main.cjs, preload.cjs, server.mjs, deepLink.mjs, windowState.mjs, securityConfig.mjs
+│       ├── scripts/             # prepare-web.mjs (bundles Expo web dist + icon for packaging)
+│       └── test/                # Node unit tests (desktop.unit.test.mjs)
 ├── backend/                     # @my-chat-app/backend (Express 5 + ws + Prisma 7 + Postgres)
 │   ├── prisma/
 │   │   ├── schema.prisma        # PostgreSQL relational schema
@@ -72,6 +75,7 @@
 | **Audio & Media** | `expo-audio` (native recording/playback), Browser `MediaRecorder` + `AudioContext` (`AnalyserNode`), client-side `XChaCha20-Poly1305` blob encryption |
 | **QR & Verification** | ISO 18004 QR code generation (`qrcode`) & camera/image scanning (`jsqr`), 60-digit + QR Safety Numbers |
 | **Typography & UI** | `Bricolage Grotesque` + `Plus Jakarta Sans`, Stitch InkPop gradient responsive system (Mobile `< 900px` & Desktop `>= 900px`) |
+| **Desktop App** | Electron `35.x` + `electron-builder` (embedded loopback proxy, System Tray, `krypt://` protocol, saved bounds) |
 | **Backend Server** | Node.js ESM, Express `5.3.0`, `ws` `8.23.0`, `web-push` `4.0.0`, `@aws-sdk/client-s3`, `@aws-sdk/s3-request-presigner` |
 | **Backend Database** | PostgreSQL `16-alpine`, Prisma `7.10.1` (`@prisma/client` + `@prisma/adapter-pg` + `pg`) |
 | **Infra & Media** | MinIO (`pgsty/minio`), Coturn STUN/TURN (`coturn/coturn`), Nginx static web container |
@@ -167,6 +171,9 @@ flowchart LR
   - 1-to-1 WebRTC DataChannel peer-to-peer file transfers with accept/reject/cancel and live speed/progress telemetry.
 - **Background Push Notifications**:
   - Service Worker Web Push (VAPID) + native Expo Push subscription management (`/api/notifications/*`), foreground suppression (`appState`), and privacy-masked notification previews.
+- **Dedicated Desktop App (`apps/desktop`)**:
+  - Hardened Electron wrapper (`contextIsolation`, `sandbox`, strict origin navigation + `shell.openExternal`) serving the static Expo Web bundle via an embedded loopback HTTP/WS reverse-proxy (`127.0.0.1`).
+  - System Tray menu + minimize-to-tray, live unread badge sync (`kryptDesktop.setUnreadCount`), single-instance lock, persisted window bounds (`windowState.mjs`), and `krypt://connect` / `krypt://chat` deep-link launches.
 - **Backend Hardening & Containerization**:
   - Fail-fast production configuration (`config.js`), `/health` & `/ready` probes, strict CORS, HTTP security headers, sliding-window rate limiters, and multi-container `docker-compose.yml`.
 
@@ -263,6 +270,13 @@ docker compose up -d --build
    cd apps/mobile
    npm run web       # or npm run android / npm run ios
    ```
+6. **Run or package the Electron Desktop app**:
+   ```bash
+   npm --workspace=@my-chat-app/desktop run prepare:web
+   npm --workspace=@my-chat-app/desktop start
+   # Or build an unpacked / portable Windows distribution:
+   npm --workspace=@my-chat-app/desktop run build:win
+   ```
 
 ---
 
@@ -298,6 +312,9 @@ npm test
 # Validate Prisma schema
 npm --workspace=@my-chat-app/backend exec prisma validate
 
+# Desktop unit tests (deep links, window bounds, security config, loopback HTTP/WS proxy)
+npm --workspace=@my-chat-app/desktop test
+
 # Mobile/Web TypeScript check
 npm --workspace=@my-chat-app/mobile run typecheck
 
@@ -309,13 +326,11 @@ cd apps/mobile && npx expo export --platform web
 
 ## Core Features Remaining (Roadmap)
 
-While core 1-to-1 & group E2EE messaging, X3DH + Double Ratchet + Sender Keys, encrypted voice notes, offline search, safe link previews, background push notifications, offline caching, responsive mobile/desktop UI, media uploads, and browser WebRTC calls are implemented, the following engineering milestones remain on the roadmap:
+While core 1-to-1 & group E2EE messaging, X3DH + Double Ratchet + Sender Keys, encrypted voice notes, offline search, safe link previews, QR friend connect, background push notifications, dedicated Electron desktop packaging, offline caching, responsive mobile/desktop UI, media uploads, and browser WebRTC calls are implemented, the following engineering milestones remain on the roadmap:
 
 1. **Horizontal Backend Scaling (Redis Pub/Sub & Distributed Rate Limiting)**:
    - `backend/src/ws/websocket.js`, `presence.js`, and `middleware/rateLimit.js` currently store active sockets, presence state, and rate-limit buckets in single-process memory. Multi-instance deployments will require a Redis Pub/Sub WS fan-out adapter and Redis-backed rate limits.
 2. **Native iOS / Android WebRTC Parity**:
    - `webrtcCall.ts` and `webrtcTransfer.ts` currently rely on browser `RTCPeerConnection` (`Platform.OS === "web"`). Native mobile calling and P2P transfers require integrating `react-native-webrtc` (custom dev client / EAS build).
-3. **Dedicated Desktop Packaging (`apps/desktop`)**:
-   - `apps/desktop/package.json` is currently an empty workspace stub. Wrapping the desktop web build in Electron or Tauri (for native tray notifications, deep links, and auto-updates) remains unbuilt.
-4. **End-to-End Automated UI & Live Browser Tests**:
-   - Add Playwright E2E coverage for Auth, E2EE multi-client messaging, offline queue replay, group chats, voice notes, offline search, and WebRTC signaling alongside the backend unit/integration suite.
+3. **End-to-End Automated UI & Live Browser Tests**:
+   - Add Playwright E2E coverage for Auth, E2EE multi-client messaging, offline queue replay, group chats, voice notes, offline search, QR connect, and WebRTC signaling alongside the backend and desktop unit/integration suites.
