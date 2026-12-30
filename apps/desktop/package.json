@@ -1,1 +1,57 @@
-{"name":"@my-chat-app/desktop","version":"1.0.0","private":true}
+{
+  "name": "@my-chat-app/desktop",
+  "version": "1.0.0",
+  "description": "KRYPT Desktop Application (Electron wrapper for KRYPT)",
+  "private": true,
+  "main": "electron/main.cjs",
+  "scripts": {
+    "start": "node scripts/launch.mjs",
+    "dev": "node scripts/launch.mjs",
+    "test": "node --test test/*.test.mjs",
+    "prepare:web": "node scripts/prepare-web.mjs",
+    "pack": "npm run prepare:web && electron-builder --dir",
+    "build:win": "npm run prepare:web && electron-builder --win"
+  },
+  "build": {
+    "appId": "app.krypt.desktop",
+    "productName": "KRYPT",
+    "directories": {
+      "output": "dist-desktop"
+    },
+    "files": [
+      "electron/**/*",
+      "web-dist/**/*",
+      "assets/**/*",
+      "package.json"
+    ],
+    "protocols": [
+      {
+        "name": "KRYPT Link",
+        "schemes": [
+          "krypt"
+        ]
+      }
+    ],
+    "win": {
+      "target": [
+        "portable"
+      ],
+      "icon": "assets/icon.png"
+    },
+    "mac": {
+      "category": "public.app-category.social-networking",
+      "icon": "assets/icon.png"
+    },
+    "linux": {
+      "category": "Network;InstantMessaging",
+      "target": [
+        "AppImage"
+      ],
+      "icon": "assets/icon.png"
+    }
+  },
+  "devDependencies": {
+    "electron": "^35.1.2",
+    "electron-builder": "^26.0.12"
+  }
+}
