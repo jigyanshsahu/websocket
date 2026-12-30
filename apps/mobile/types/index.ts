@@ -384,3 +384,27 @@ export interface AppSettings {
   linkPreviews: boolean;
   appearance: AppearanceMode;
 }
+
+export type KryptDesktopDeepLink =
+  | { kind: "connect"; username: string }
+  | { kind: "chat"; conversationId: string }
+  | { kind: "discover" }
+  | { kind: "settings" };
+
+export interface KryptDesktopBridge {
+  isDesktop: true;
+  platform: string;
+  setUnreadCount: (count: number) => void;
+  focusWindow: () => void;
+  openExternal: (url: string) => Promise<boolean>;
+  consumePendingDeepLink: () => Promise<KryptDesktopDeepLink | null>;
+  onDeepLink: (
+    listener: (payload: KryptDesktopDeepLink) => void
+  ) => () => void;
+}
+
+declare global {
+  interface Window {
+    kryptDesktop?: KryptDesktopBridge;
+  }
+}
