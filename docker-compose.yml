@@ -110,19 +110,22 @@ services:
   client:
     build:
       context: .
-      dockerfile: apps/mobile/Dockerfile
+      dockerfile: apps/web/Dockerfile
     container_name: krypt-client
     ports:
-      - "8081:80"
+      - "8081:8081"
+    environment:
+      PORT: "8081"
+      BACKEND_URL: "http://server:3000"
     depends_on:
       server:
         condition: service_healthy
     healthcheck:
-      test: ["CMD", "wget", "-q", "-O", "/dev/null", "http://127.0.0.1/healthz"]
+      test: ["CMD", "node", "-e", "fetch('http://127.0.0.1:8081/healthz').then((r) => process.exit(r.ok ? 0 : 1)).catch(() => process.exit(1))"]
       interval: 15s
       timeout: 5s
       retries: 3
-      start_period: 5s
+      start_period: 10s
     restart: unless-stopped
 
 volumes:
