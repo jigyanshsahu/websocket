@@ -1,0 +1,21 @@
+{
+  "name": "KRYPT — Private Encrypted Messaging",
+  "short_name": "KRYPT",
+  "description": "End-to-end encrypted, offline-first 1-to-1 and group messaging.",
+  "start_url": "/",
+  "display": "standalone",
+  "background_color": "#fbf8fc",
+  "theme_color": "#630ed4",
+  "icons": [
+    {
+      "src": "/icon-light.png",
+      "sizes": "512x512",
+      "type": "image/png"
+    },
+    {
+      "src": "/icon-dark.png",
+      "sizes": "512x512",
+      "type": "image/png"
+    }
+  ]
+}
