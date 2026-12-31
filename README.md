@@ -1,6 +1,6 @@
 # KRYPT — Encrypted Offline-First Real-Time Messaging App
 
-**KRYPT** is a full-stack, end-to-end encrypted (E2EE), offline-first **1-to-1 and group messaging application** built around an **InkPop** gradient editorial design system for **Mobile (Expo / React Native)** and **Desktop Web (React Native Web)**. It pairs an **Express 5 + WebSocket (`ws`) + Prisma 7 + PostgreSQL 16** backend (with **MinIO/S3** encrypted media storage, **Coturn** STUN/TURN, **VAPID Web Push / Expo Push**, and an SSRF-hardened link preview proxy) with an **Expo SDK 58 + Zustand + Drizzle ORM (`expo-sqlite`)** client.
+**KRYPT** is a full-stack, end-to-end encrypted (E2EE), offline-first **1-to-1 and group messaging application** built around an **InkPop** gradient editorial design system across a **Next.js App Router Web & Mobile-Browser app (`apps/web`)**, **Mobile Native / Expo (`apps/mobile`)**, and **Electron Desktop (`apps/desktop`)**. It pairs an **Express 5 + WebSocket (`ws`) + Prisma 7 + PostgreSQL 16** backend (with **MinIO/S3** encrypted media storage, **Coturn** STUN/TURN, **VAPID Web Push / Expo Push**, and an SSRF-hardened link preview proxy) with browser IndexedDB (`idb`) / native SQLite offline caching and encrypted search.
 
 ---
 
@@ -24,6 +24,17 @@
 ```text
 .
 ├── apps/
+│   ├── web/                     # @my-chat-app/web (Next.js 16 App Router: Web + Mobile Browser UI)
+│   │   ├── public/              # Web Service Worker (sw.js), PWA manifest.webmanifest, icons
+│   │   ├── src/app/             # App Router routes: Landing (/), /login, /register, /chats, /chats/[id],
+│   │   │                        # /discover, /profile, /settings
+│   │   ├── src/components/      # InkPop Tailwind UI (AppShell, ConversationsListPane, ChatThreadPane,
+│   │   │                        # MessageBubble, QrFriendModal, CallOverlay, FileTransferCard, etc.)
+│   │   ├── src/services/        # Pure-Web E2EE, IndexedDB cache + search_tokens (idb), media, audio, WebRTC
+│   │   ├── src/store/           # Zustand global store + ordered offline outbox queue
+│   │   ├── test/                # Node unit tests for proxy & routing (web.unit.test.mjs)
+│   │   ├── server.mjs           # Next.js runtime + same-origin HTTP (/api/*) & WS (/ws) reverse proxy
+│   │   └── Dockerfile           # Multi-stage Node 22 container image serving :8081
 │   ├── mobile/                  # @my-chat-app/mobile (Expo Router 58: Mobile + Responsive Desktop Web)
 │   │   ├── app/                 # File-based routes: Landing (/), Auth (login, register-step-1/2),
 │   │   │                        # Tabs (index, discover, profile), chat/[id], settings
@@ -69,7 +80,8 @@
 
 | Layer | Technologies |
 | --- | --- |
-| **Client App** | Expo SDK `58.1.5`, Expo Router `58.1.2`, React `19.3.0`, React Native `0.88.2`, React Native Web `0.21.4`, Zustand `5.1.1` |
+| **Web & Mobile Browser App** | Next.js `16.x` App Router, React `19.3.0`, Tailwind CSS `v4`, Zustand `5.1.1`, `lucide-react`, `idb` (IndexedDB) |
+| **Native / Expo Client** | Expo SDK `58.1.5`, Expo Router `58.1.2`, React `19.3.0`, React Native `0.88.2`, React Native Web `0.21.4`, Zustand `5.1.1` |
 | **Client Offline DB & Search** | `expo-sqlite` (`wa-sqlite` WASM on web via `metro.config.js`), Drizzle ORM `0.45.4`, SQLite `FTS5` (native) + `message_search_tokens` index (web fallback) |
 | **Client Cryptography** | `@noble/curves` (`X25519` + `Ed25519`), `@noble/ciphers` (`XChaCha20-Poly1305`), `@noble/hashes` (`HKDF-SHA256`, `HMAC-SHA256`, `PBKDF2-SHA256`), `expo-secure-store` |
 | **Audio & Media** | `expo-audio` (native recording/playback), Browser `MediaRecorder` + `AudioContext` (`AnalyserNode`), client-side `XChaCha20-Poly1305` blob encryption |
@@ -232,7 +244,7 @@ Versioned migrations live in `backend/prisma/migrations/` (`init`, `e2ee_media_r
 
 ### Option 1: Full Stack with Docker Compose
 
-Starts PostgreSQL 16, MinIO (`krypt-media` bucket auto-initialized via `pgsty/mc`), Coturn TURN server, the Node.js backend (`:3000`), and the Nginx Expo Web client (`:8081`):
+Starts PostgreSQL 16, MinIO (`krypt-media` bucket auto-initialized via `pgsty/mc`), Coturn TURN server, the Node.js backend (`:3000`), and the Next.js Web & Mobile Browser client (`:8081`, proxying `/api/*` and `/ws` via `server.mjs`):
 
 ```bash
 docker compose up -d --build
@@ -265,12 +277,17 @@ docker compose up -d --build
    ```bash
    npm run dev
    ```
-5. **Run the Expo client** (in a second terminal):
+5. **Run the Next.js Web & Mobile Browser app** (in a second terminal):
+   ```bash
+   npm --workspace=@my-chat-app/web run dev
+   ```
+   *(Or `npm --workspace=@my-chat-app/web run build && npm --workspace=@my-chat-app/web start` for `:8081`)*
+6. **Run the Expo client** (in another terminal):
    ```bash
    cd apps/mobile
    npm run web       # or npm run android / npm run ios
    ```
-6. **Run or package the Electron Desktop app**:
+7. **Run or package the Electron Desktop app**:
    ```bash
    npm --workspace=@my-chat-app/desktop run prepare:web
    npm --workspace=@my-chat-app/desktop start
@@ -314,6 +331,11 @@ npm --workspace=@my-chat-app/backend exec prisma validate
 
 # Desktop unit tests (deep links, window bounds, security config, loopback HTTP/WS proxy)
 npm --workspace=@my-chat-app/desktop test
+
+# Next.js Web & Mobile Browser check, unit tests, and production build
+npm --workspace=@my-chat-app/web run typecheck
+npm --workspace=@my-chat-app/web test
+npm --workspace=@my-chat-app/web run build
 
 # Mobile/Web TypeScript check
 npm --workspace=@my-chat-app/mobile run typecheck
