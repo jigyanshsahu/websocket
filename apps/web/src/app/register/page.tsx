@@ -5,14 +5,26 @@ import Link from "next/link";
 import { useRouter } from "next/navigation";
 import {
   ArrowLeft,
+  ArrowRight,
   CheckCircle2,
+  Mail,
   Smartphone,
   UserPlus,
   XCircle,
 } from "lucide-react";
-import { InkButton, KryptLogo, OtpDigits } from "../../components/InkPrimitives";
+import {
+  InkBadge,
+  InkButton,
+  InkModal,
+  KryptLogo,
+  OtpDigits,
+} from "../../components/InkPrimitives";
 import { COUNTRY_CODES } from "../../constants/mockData";
 import { apiService } from "../../services/api";
+import {
+  resolvePostAuthDestination,
+  sanitizeInternalRedirect,
+} from "../../services/authRedirect";
 import { useAppStore } from "../../store/useAppStore";
 
 export default function RegisterPage() {
@@ -25,18 +37,23 @@ export default function RegisterPage() {
   const pendingConnectUsername = useAppStore(
     (s) => s.pendingConnectUsername
   );
+  const postAuthRedirect = useAppStore((s) => s.postAuthRedirect);
+  const setPostAuthRedirect = useAppStore((s) => s.setPostAuthRedirect);
 
+  const setAuthMethod = useAppStore((s) => s.setAuthMethod);
   const setAuthCountry = useAppStore((s) => s.setAuthCountry);
   const setAuthPhone = useAppStore((s) => s.setAuthPhone);
+  const setAuthEmail = useAppStore((s) => s.setAuthEmail);
   const setAuthOtp = useAppStore((s) => s.setAuthOtp);
   const clearAuthFeedback = useAppStore((s) => s.clearAuthFeedback);
   const requestOtp = useAppStore((s) => s.requestOtp);
   const verifyRegisterStep1 = useAppStore((s) => s.verifyRegisterStep1);
   const completeRegistration = useAppStore((s) => s.completeRegistration);
 
-  const [step, setStep] = useState<"phone" | "otp" | "profile">("phone");
+  const [step, setStep] = useState<"contact" | "otp" | "profile">("contact");
   const [fullName, setFullName] = useState("");
   const [username, setUsername] = useState("");
+  const [legalDoc, setLegalDoc] = useState<"terms" | "privacy" | null>(null);
   const [usernameStatus, setUsernameStatus] = useState<{
     checking: boolean;
     available?: boolean;
@@ -45,13 +62,32 @@ export default function RegisterPage() {
 
   useEffect(() => {
     clearAuthFeedback();
-  }, [clearAuthFeedback]);
+    if (typeof window !== "undefined") {
+      const nextParam = sanitizeInternalRedirect(
+        new URLSearchParams(window.location.search).get("next")
+      );
+      if (nextParam) {
+        setPostAuthRedirect(nextParam);
+      }
+    }
+  }, [clearAuthFeedback, setPostAuthRedirect]);
 
   useEffect(() => {
     if (isAuthenticated) {
-      router.replace(pendingConnectUsername ? "/discover" : "/chats");
+      const dest = resolvePostAuthDestination({
+        pendingConnectUsername,
+        postAuthRedirect,
+      });
+      if (postAuthRedirect) setPostAuthRedirect(null);
+      router.replace(dest);
     }
-  }, [isAuthenticated, pendingConnectUsername, router]);
+  }, [
+    isAuthenticated,
+    pendingConnectUsername,
+    postAuthRedirect,
+    setPostAuthRedirect,
+    router,
+  ]);
 
   useEffect(() => {
     const clean = username.trim().replace(/^@/, "");
@@ -83,6 +119,11 @@ export default function RegisterPage() {
     };
   }, [username]);
 
+  const isEmail = authDraft.authMethod === "email";
+  const targetDisplay = isEmail
+    ? authDraft.email.trim()
+    : `${authDraft.country.code} ${authDraft.phoneNumber}`;
+
   const handleRequestOtp = async (e: React.FormEvent) => {
     e.preventDefault();
     const ok = await requestOtp("register");
@@ -102,216 +143,409 @@ export default function RegisterPage() {
       username.trim().replace(/^@/, "")
     );
     if (ok) {
-      router.replace(pendingConnectUsername ? "/discover" : "/chats");
+      const dest = resolvePostAuthDestination({
+        pendingConnectUsername,
+        postAuthRedirect,
+      });
+      if (postAuthRedirect) setPostAuthRedirect(null);
+      router.replace(dest);
     }
   };
 
+  const badgeLabel = step === "profile" ? "STEP 2 OF 2" : "STEP 1 OF 2";
+
   return (
-    <div className="min-h-dvh flex items-center justify-center p-4">
-      <div
-        className="w-full max-w-md rounded-3xl ink-border ink-shadow-md p-6 sm:p-8 flex flex-col gap-6"
-        style={{ background: "var(--ink-surface-lowest)" }}
-      >
-        <div className="flex items-center justify-between">
-          <Link href="/">
-            <KryptLogo size="md" />
-          </Link>
-          <Link
-            href="/login"
-            className="text-xs font-bold text-[var(--ink-primary)] underline"
-          >
-            Sign in instead
-          </Link>
-        </div>
+    <div className="min-h-dvh flex flex-col justify-between px-4 sm:px-8 py-6 max-w-6xl mx-auto">
+      <div className="flex items-center justify-between gap-4">
+        <Link href="/">
+          <KryptLogo size="md" />
+        </Link>
+        <InkBadge tone="primary" inked>
+          ● {badgeLabel}
+        </InkBadge>
+      </div>
 
-        <div>
-          <h1 className="font-display text-2xl font-extrabold">
-            {step === "phone"
-              ? "Create your account"
-              : step === "otp"
-              ? "Verify phone number"
-              : "Claim your handle"}
-          </h1>
-          <p className="text-xs opacity-75 mt-1">
-            {step === "phone"
-              ? "Step 1 of 2 — verify your phone to generate device encryption keys."
-              : step === "otp"
-              ? `Sent OTP to ${authDraft.country.code} ${authDraft.phoneNumber}`
-              : "Step 2 of 2 — choose your display name and unique @username."}
+      <main className="my-8 grid grid-cols-1 min-[900px]:grid-cols-12 gap-8 items-center">
+        {/* Desktop Stitch Onboarding Left Column */}
+        <div className="hidden min-[900px]:flex min-[900px]:col-span-6 flex-col gap-5 pr-4">
+          <div>
+            <InkBadge tone="secondary" inked className="-rotate-1">
+              ✨ Zero-Knowledge Onboarding
+            </InkBadge>
+          </div>
+          <h2 className="font-display text-5xl font-black tracking-tight leading-[1.06]">
+            Create your{" "}
+            <span
+              className="bg-clip-text text-transparent"
+              style={{ backgroundImage: "var(--grad-brand)" }}
+            >
+              private
+            </span>
+            <br />
+            identity.
+          </h2>
+          <p className="text-sm opacity-80 leading-relaxed max-w-md">
+            Your X25519 + Ed25519 device keys are generated right inside your
+            browser once your email or phone OTP is verified.
           </p>
+
+          <div
+            className="rounded-3xl ink-border ink-shadow-md p-5 flex flex-col gap-4 max-w-md"
+            style={{ background: "var(--ink-surface-lowest)" }}
+          >
+            <div className="flex flex-wrap items-center gap-2.5">
+              <InkBadge tone="secondary" inked className="-rotate-2">
+                STEP 1: VERIFY OTP ✉️
+              </InkBadge>
+              <InkBadge tone="primary" inked className="rotate-1">
+                STEP 2: @HANDLE ⚡
+              </InkBadge>
+            </div>
+            <div className="flex items-center justify-between pt-2 border-t border-[var(--ink-outline-variant)] text-xs font-bold opacity-80">
+              <span>End-to-end encrypted by default</span>
+              <span>QR Ready</span>
+            </div>
+          </div>
         </div>
 
-        {step === "phone" ? (
-          <form onSubmit={handleRequestOtp} className="flex flex-col gap-4">
-            <div>
-              <label className="block text-xs font-bold mb-1.5">
-                Phone Number
-              </label>
-              <div className="flex gap-2">
-                <select
-                  value={`${authDraft.country.code}|${authDraft.country.country}`}
-                  onChange={(e) => {
-                    const [code, country] = e.target.value.split("|");
-                    const match = COUNTRY_CODES.find(
-                      (c) => c.code === code && c.country === country
-                    );
-                    if (match) setAuthCountry(match);
-                  }}
-                  className="rounded-xl ink-border px-2.5 py-2.5 text-sm font-bold bg-[var(--ink-surface-low)]"
-                >
-                  {COUNTRY_CODES.map((c) => (
-                    <option key={`${c.code}-${c.country}`} value={`${c.code}|${c.country}`}>
-                      {c.label}
-                    </option>
-                  ))}
-                </select>
-                <input
-                  type="tel"
-                  value={authDraft.phoneNumber}
-                  onChange={(e) => setAuthPhone(e.target.value)}
-                  placeholder="Phone number"
-                  autoFocus
-                  className="flex-1 rounded-xl ink-border px-3.5 py-2.5 text-sm outline-none focus:ring-2 focus:ring-[var(--ink-primary)]"
-                  style={{ background: "var(--ink-surface-low)" }}
-                />
-              </div>
-            </div>
-
-            {authError ? (
-              <p className="text-xs font-bold text-[var(--ink-error)]">
-                {authError}
-              </p>
-            ) : null}
-
-            <InkButton
-              type="submit"
-              variant="primary"
-              size="lg"
-              loading={authLoading}
-              disabled={!authDraft.phoneNumber.trim()}
-              className="w-full"
-            >
-              <Smartphone className="h-4 w-4" />
-              Continue
-            </InkButton>
-          </form>
-        ) : step === "otp" ? (
-          <form onSubmit={handleVerifyOtp} className="flex flex-col gap-4">
-            {demoOtpHint ? (
-              <div
-                className="rounded-xl ink-border px-3 py-2 text-xs font-bold text-center"
-                style={{
-                  background: "var(--ink-primary-fixed)",
-                  color: "var(--ink-on-primary-fixed)",
-                }}
+        {/* Form Card */}
+        <div className="min-[900px]:col-span-6 max-w-md w-full mx-auto">
+          <div className="w-full rounded-3xl ink-border ink-shadow-md ink-glass p-6 sm:p-8 flex flex-col gap-6">
+            <div className="flex items-center justify-between gap-2">
+              <InkBadge tone="primary" inked className="-rotate-2">
+                {badgeLabel}
+              </InkBadge>
+              <Link
+                href="/login"
+                className="text-xs font-extrabold text-[var(--ink-primary)] underline"
               >
-                {demoOtpHint}
-              </div>
-            ) : null}
-
-            <OtpDigits
-              value={authDraft.otp}
-              onChange={setAuthOtp}
-              disabled={authLoading}
-            />
-
-            {authError ? (
-              <p className="text-xs font-bold text-[var(--ink-error)] text-center">
-                {authError}
-              </p>
-            ) : null}
-
-            <InkButton
-              type="submit"
-              variant="primary"
-              size="lg"
-              loading={authLoading}
-              disabled={authDraft.otp.join("").length !== 6}
-              className="w-full"
-            >
-              Verify Code
-            </InkButton>
-
-            <button
-              type="button"
-              onClick={() => {
-                clearAuthFeedback();
-                setStep("phone");
-              }}
-              className="inline-flex items-center justify-center gap-1 text-xs font-bold opacity-75 hover:opacity-100 cursor-pointer"
-            >
-              <ArrowLeft className="h-3.5 w-3.5" />
-              Change phone number
-            </button>
-          </form>
-        ) : (
-          <form onSubmit={handleFinish} className="flex flex-col gap-4">
-            <div>
-              <label className="block text-xs font-bold mb-1">Full Name</label>
-              <input
-                type="text"
-                value={fullName}
-                onChange={(e) => setFullName(e.target.value)}
-                placeholder="Alex Rivera"
-                autoFocus
-                className="w-full rounded-xl ink-border px-3.5 py-2.5 text-sm outline-none focus:ring-2 focus:ring-[var(--ink-primary)]"
-                style={{ background: "var(--ink-surface-low)" }}
-              />
+                Sign in instead
+              </Link>
             </div>
 
             <div>
-              <label className="block text-xs font-bold mb-1">@username</label>
-              <input
-                type="text"
-                value={username}
-                onChange={(e) => setUsername(e.target.value)}
-                placeholder="alex_r"
-                className="w-full rounded-xl ink-border px-3.5 py-2.5 text-sm outline-none focus:ring-2 focus:ring-[var(--ink-primary)]"
-                style={{ background: "var(--ink-surface-low)" }}
-              />
-              {username.trim().length >= 3 ? (
-                <div className="mt-1 flex items-center gap-1 text-xs font-bold">
-                  {usernameStatus.checking ? (
-                    <span className="opacity-70">Checking availability...</span>
-                  ) : usernameStatus.available ? (
-                    <span className="text-green-700 dark:text-green-400 flex items-center gap-1">
-                      <CheckCircle2 className="h-3.5 w-3.5" />
-                      Username available
-                    </span>
-                  ) : usernameStatus.available === false ? (
-                    <span className="text-[var(--ink-error)] flex items-center gap-1">
-                      <XCircle className="h-3.5 w-3.5" />
-                      {usernameStatus.reason || "Already taken"}
-                    </span>
+              <h1 className="font-display text-2xl sm:text-3xl font-black tracking-tight">
+                {step === "contact"
+                  ? "Create your account"
+                  : step === "otp"
+                  ? isEmail
+                    ? "Verify email code"
+                    : "Verify phone number"
+                  : "Claim your handle"}
+              </h1>
+              <p className="text-xs font-medium opacity-75 mt-1">
+                {step === "contact"
+                  ? "Verify via Email or Phone to generate your encrypted keys."
+                  : step === "otp"
+                  ? `Sent 6-digit OTP to ${targetDisplay}`
+                  : "Choose your display name and unique @username."}
+              </p>
+            </div>
+
+            {step === "contact" ? (
+              <form onSubmit={handleRequestOtp} className="flex flex-col gap-4">
+                <div
+                  className="grid grid-cols-2 gap-1.5 p-1 rounded-2xl ink-border"
+                  style={{ background: "var(--ink-surface-low)" }}
+                >
+                  <button
+                    type="button"
+                    onClick={() => {
+                      clearAuthFeedback();
+                      setAuthMethod("email");
+                    }}
+                    className="flex items-center justify-center gap-1.5 py-2 rounded-xl text-xs font-extrabold cursor-pointer transition-all"
+                    style={
+                      isEmail
+                        ? { background: "var(--grad-primary)", color: "#ffffff" }
+                        : undefined
+                    }
+                  >
+                    <Mail className="h-3.5 w-3.5" />
+                    Email OTP
+                  </button>
+                  <button
+                    type="button"
+                    onClick={() => {
+                      clearAuthFeedback();
+                      setAuthMethod("phone");
+                    }}
+                    className="flex items-center justify-center gap-1.5 py-2 rounded-xl text-xs font-extrabold cursor-pointer transition-all"
+                    style={
+                      !isEmail
+                        ? { background: "var(--grad-primary)", color: "#ffffff" }
+                        : undefined
+                    }
+                  >
+                    <Smartphone className="h-3.5 w-3.5" />
+                    Phone OTP
+                  </button>
+                </div>
+
+                {isEmail ? (
+                  <div>
+                    <label className="block text-[11px] font-extrabold tracking-wider uppercase text-[var(--ink-primary)] mb-1.5">
+                      Email Address
+                    </label>
+                    <input
+                      type="email"
+                      value={authDraft.email}
+                      onChange={(e) => setAuthEmail(e.target.value)}
+                      placeholder="you@example.com"
+                      autoFocus
+                      className="w-full rounded-xl ink-border ink-shadow-sm px-3.5 py-2.5 text-sm outline-none focus:ring-2 focus:ring-[var(--ink-primary)]"
+                      style={{ background: "var(--ink-surface-lowest)" }}
+                    />
+                  </div>
+                ) : (
+                  <div>
+                    <label className="block text-[11px] font-extrabold tracking-wider uppercase text-[var(--ink-primary)] mb-1.5">
+                      Phone Number
+                    </label>
+                    <div className="flex gap-2">
+                      <select
+                        value={`${authDraft.country.code}|${authDraft.country.country}`}
+                        onChange={(e) => {
+                          const [code, country] = e.target.value.split("|");
+                          const match = COUNTRY_CODES.find(
+                            (c) => c.code === code && c.country === country
+                          );
+                          if (match) setAuthCountry(match);
+                        }}
+                        className="rounded-xl ink-border ink-shadow-sm px-2.5 py-2.5 text-sm font-bold bg-[var(--ink-surface-lowest)]"
+                      >
+                        {COUNTRY_CODES.map((c) => (
+                          <option
+                            key={`${c.code}-${c.country}`}
+                            value={`${c.code}|${c.country}`}
+                          >
+                            {c.label}
+                          </option>
+                        ))}
+                      </select>
+                      <input
+                        type="tel"
+                        value={authDraft.phoneNumber}
+                        onChange={(e) => setAuthPhone(e.target.value)}
+                        placeholder="Phone number"
+                        autoFocus
+                        className="flex-1 rounded-xl ink-border ink-shadow-sm px-3.5 py-2.5 text-sm outline-none focus:ring-2 focus:ring-[var(--ink-primary)]"
+                        style={{ background: "var(--ink-surface-lowest)" }}
+                      />
+                    </div>
+                  </div>
+                )}
+
+                {authError ? (
+                  <p className="text-xs font-bold text-[var(--ink-error)]">
+                    {authError}
+                  </p>
+                ) : null}
+
+                <InkButton
+                  type="submit"
+                  variant="primary"
+                  size="lg"
+                  loading={authLoading}
+                  disabled={
+                    isEmail
+                      ? !authDraft.email.trim().includes("@")
+                      : !authDraft.phoneNumber.trim()
+                  }
+                  className="w-full"
+                >
+                  Send Verification Code
+                  <ArrowRight className="h-4 w-4" />
+                </InkButton>
+              </form>
+            ) : step === "otp" ? (
+              <form onSubmit={handleVerifyOtp} className="flex flex-col gap-4">
+                {demoOtpHint ? (
+                  <button
+                    type="button"
+                    onClick={() =>
+                      setAuthOtp(demoOtpHint.replace(/\D/g, "").slice(0, 6).split(""))
+                    }
+                    className="rounded-xl ink-border px-3 py-2 text-xs font-extrabold text-center cursor-pointer"
+                    style={{
+                      background: "var(--ink-primary-fixed)",
+                      color: "var(--ink-on-primary-fixed)",
+                    }}
+                  >
+                    Demo OTP: {demoOtpHint} (Click to fill)
+                  </button>
+                ) : null}
+
+                <OtpDigits
+                  value={authDraft.otp}
+                  onChange={setAuthOtp}
+                  disabled={authLoading}
+                />
+
+                {authError ? (
+                  <p className="text-xs font-bold text-[var(--ink-error)] text-center">
+                    {authError}
+                  </p>
+                ) : null}
+
+                <InkButton
+                  type="submit"
+                  variant="primary"
+                  size="lg"
+                  loading={authLoading}
+                  disabled={authDraft.otp.join("").length !== 6}
+                  className="w-full"
+                >
+                  Verify Code
+                  <ArrowRight className="h-4 w-4" />
+                </InkButton>
+
+                <button
+                  type="button"
+                  onClick={() => {
+                    clearAuthFeedback();
+                    setStep("contact");
+                  }}
+                  className="inline-flex items-center justify-center gap-1 text-xs font-bold opacity-75 hover:opacity-100 cursor-pointer"
+                >
+                  <ArrowLeft className="h-3.5 w-3.5" />
+                  Change {isEmail ? "email address" : "phone number"}
+                </button>
+              </form>
+            ) : (
+              <form onSubmit={handleFinish} className="flex flex-col gap-4">
+                <div>
+                  <label className="block text-[11px] font-extrabold tracking-wider uppercase text-[var(--ink-primary)] mb-1">
+                    Full Name
+                  </label>
+                  <input
+                    type="text"
+                    value={fullName}
+                    onChange={(e) => setFullName(e.target.value)}
+                    placeholder="Alex Rivera"
+                    autoFocus
+                    className="w-full rounded-xl ink-border ink-shadow-sm px-3.5 py-2.5 text-sm outline-none focus:ring-2 focus:ring-[var(--ink-primary)]"
+                    style={{ background: "var(--ink-surface-lowest)" }}
+                  />
+                </div>
+
+                <div>
+                  <label className="block text-[11px] font-extrabold tracking-wider uppercase text-[var(--ink-primary)] mb-1">
+                    @username
+                  </label>
+                  <input
+                    type="text"
+                    value={username}
+                    onChange={(e) => setUsername(e.target.value)}
+                    placeholder="alex_r"
+                    className="w-full rounded-xl ink-border ink-shadow-sm px-3.5 py-2.5 text-sm outline-none focus:ring-2 focus:ring-[var(--ink-primary)]"
+                    style={{ background: "var(--ink-surface-lowest)" }}
+                  />
+                  {username.trim().length >= 3 ? (
+                    <div className="mt-1 flex items-center gap-1 text-xs font-bold">
+                      {usernameStatus.checking ? (
+                        <span className="opacity-70">Checking availability...</span>
+                      ) : usernameStatus.available ? (
+                        <span className="text-green-700 dark:text-green-400 flex items-center gap-1">
+                          <CheckCircle2 className="h-3.5 w-3.5" />
+                          Username available
+                        </span>
+                      ) : usernameStatus.available === false ? (
+                        <span className="text-[var(--ink-error)] flex items-center gap-1">
+                          <XCircle className="h-3.5 w-3.5" />
+                          {usernameStatus.reason || "Already taken"}
+                        </span>
+                      ) : null}
+                    </div>
                   ) : null}
                 </div>
-              ) : null}
-            </div>
 
-            {authError ? (
-              <p className="text-xs font-bold text-[var(--ink-error)]">
-                {authError}
-              </p>
-            ) : null}
+                {authError ? (
+                  <p className="text-xs font-bold text-[var(--ink-error)]">
+                    {authError}
+                  </p>
+                ) : null}
 
-            <InkButton
-              type="submit"
-              variant="primary"
-              size="lg"
-              loading={authLoading}
-              disabled={
-                fullName.trim().length < 2 ||
-                username.trim().replace(/^@/, "").length < 3 ||
-                usernameStatus.available === false
-              }
-              className="w-full"
-            >
-              <UserPlus className="h-4 w-4" />
-              Complete Registration
-            </InkButton>
-          </form>
-        )}
+                <InkButton
+                  type="submit"
+                  variant="primary"
+                  size="lg"
+                  loading={authLoading}
+                  disabled={
+                    fullName.trim().length < 2 ||
+                    username.trim().replace(/^@/, "").length < 3 ||
+                    usernameStatus.available === false
+                  }
+                  className="w-full"
+                >
+                  <UserPlus className="h-4 w-4" />
+                  Complete Registration
+                </InkButton>
+              </form>
+            )}
+
+            <p className="text-[11px] text-center opacity-70">
+              By creating an account, you agree to our{" "}
+              <button
+                type="button"
+                onClick={() => setLegalDoc("terms")}
+                className="font-bold text-[var(--ink-primary)] underline cursor-pointer"
+              >
+                Terms
+              </button>{" "}
+              and{" "}
+              <button
+                type="button"
+                onClick={() => setLegalDoc("privacy")}
+                className="font-bold text-[var(--ink-primary)] underline cursor-pointer"
+              >
+                Privacy Policy
+              </button>
+              .
+            </p>
+          </div>
+        </div>
+      </main>
+
+      <div className="text-center text-[11px] font-semibold opacity-60">
+        KRYPT Zero-Knowledge Chat • End-to-End Encrypted
       </div>
+
+      <InkModal
+        open={Boolean(legalDoc)}
+        onClose={() => setLegalDoc(null)}
+        title={legalDoc === "terms" ? "KRYPT Terms of Use" : "KRYPT Privacy Policy"}
+        subtitle="Zero-knowledge architecture & local device encryption"
+        maxWidth="max-w-md"
+      >
+        <div className="text-xs leading-relaxed space-y-2.5 opacity-85">
+          {legalDoc === "terms" ? (
+            <>
+              <p>
+                KRYPT provides end-to-end encrypted messaging using client-side
+                X25519, Ed25519, and XChaCha20-Poly1305 keys. You are solely
+                responsible for safeguarding your Recovery PIN.
+              </p>
+              <p>
+                Automated spam, abuse, or unauthorized harassment violates
+                service terms and may result in session termination.
+              </p>
+            </>
+          ) : (
+            <>
+              <p>
+                Your private keys never leave your browser in plaintext.
+                Optional multi-device Key Backups are encrypted locally with
+                PBKDF2-SHA256 before upload.
+              </p>
+              <p>
+                Offline history is stored locally inside your browser&apos;s
+                IndexedDB and cleared cleanly upon sign out.
+              </p>
+            </>
+          )}
+        </div>
+      </InkModal>
     </div>
   );
 }

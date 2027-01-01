@@ -1,6 +1,5 @@
 "use client";
 
-import React from "react";
 import { Lock, Users } from "lucide-react";
 import { Conversation } from "../types";
 import { InkAvatar } from "./InkPrimitives";
@@ -34,7 +33,7 @@ export function ConversationRow({
       className={`w-full text-left px-3 py-2.5 rounded-2xl flex items-center gap-3 transition-all cursor-pointer ${
         active
           ? "ink-border ink-shadow-sm"
-          : "border border-transparent hover:bg-black/5 dark:hover:bg-white/5"
+          : "border-2 border-transparent hover:bg-black/5 dark:hover:bg-white/5"
       }`}
       style={
         active

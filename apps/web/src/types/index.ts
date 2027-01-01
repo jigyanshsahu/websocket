@@ -314,6 +314,7 @@ export interface UserSettingsPayload {
 export interface UserProfile {
   id: string;
   phone?: string;
+  email?: string;
   name: string;
   username: string;
   bio: string;
@@ -348,7 +349,9 @@ export interface MessagesPageResponse {
 
 export interface RequestOtpResponse {
   sent: boolean;
-  phone: string;
+  channel?: "email" | "phone";
+  phone?: string;
+  email?: string;
   expiresInSeconds: number;
   demoCode?: string;
 }
@@ -360,7 +363,9 @@ export interface AuthResponse {
 
 export interface VerifyRegisterOtpResponse {
   verified: boolean;
-  phone: string;
+  channel?: "email" | "phone";
+  phone?: string;
+  email?: string;
   registrationToken: string;
 }
 
@@ -383,28 +388,4 @@ export interface AppSettings {
   messagePreviews: boolean;
   linkPreviews: boolean;
   appearance: AppearanceMode;
-}
-
-export type KryptDesktopDeepLink =
-  | { kind: "connect"; username: string }
-  | { kind: "chat"; conversationId: string }
-  | { kind: "discover" }
-  | { kind: "settings" };
-
-export interface KryptDesktopBridge {
-  isDesktop: true;
-  platform: string;
-  setUnreadCount: (count: number) => void;
-  focusWindow: () => void;
-  openExternal: (url: string) => Promise<boolean>;
-  consumePendingDeepLink: () => Promise<KryptDesktopDeepLink | null>;
-  onDeepLink: (
-    listener: (payload: KryptDesktopDeepLink) => void
-  ) => () => void;
-}
-
-declare global {
-  interface Window {
-    kryptDesktop?: KryptDesktopBridge;
-  }
 }

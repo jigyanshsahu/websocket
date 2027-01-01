@@ -30,16 +30,22 @@ export const cookies = {
       path = "/",
       sameSite = "Lax",
     } = options;
+    const isSecure =
+      typeof window !== "undefined" && window.location?.protocol === "https:";
     document.cookie = `${encodeURIComponent(name)}=${encodeURIComponent(
       value
-    )}; Max-Age=${maxAgeSeconds}; Path=${path}; SameSite=${sameSite}`;
+    )}; Max-Age=${maxAgeSeconds}; Path=${path}; SameSite=${sameSite}${
+      isSecure ? "; Secure" : ""
+    }`;
   },
 
   remove(name: string, path = "/"): void {
     if (!isDom()) return;
+    const isSecure =
+      typeof window !== "undefined" && window.location?.protocol === "https:";
     document.cookie = `${encodeURIComponent(
       name
-    )}=; Max-Age=0; Path=${path}; SameSite=Lax`;
+    )}=; Max-Age=0; Path=${path}; SameSite=Lax${isSecure ? "; Secure" : ""}`;
   },
 };
 

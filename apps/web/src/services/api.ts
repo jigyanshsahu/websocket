@@ -147,8 +147,9 @@ async function apiFetch<T>(
 
 export const apiService = {
   requestOtp(payload: {
-    countryCode: string;
-    phone: string;
+    countryCode?: string;
+    phone?: string;
+    email?: string;
     mode: "login" | "register";
   }) {
     return apiFetch<RequestOtpResponse>("/api/auth/request-otp", {
@@ -158,8 +159,9 @@ export const apiService = {
   },
 
   loginWithOtp(payload: {
-    countryCode: string;
-    phone: string;
+    countryCode?: string;
+    phone?: string;
+    email?: string;
     code: string;
   }) {
     return apiFetch<AuthResponse>("/api/auth/login", {
@@ -169,8 +171,9 @@ export const apiService = {
   },
 
   verifyRegisterOtp(payload: {
-    countryCode: string;
-    phone: string;
+    countryCode?: string;
+    phone?: string;
+    email?: string;
     code: string;
   }) {
     return apiFetch<VerifyRegisterOtpResponse>("/api/auth/register/verify-otp", {

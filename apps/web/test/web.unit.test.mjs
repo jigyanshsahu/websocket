@@ -1,7 +1,19 @@
 import assert from "node:assert/strict";
 import http from "node:http";
 import test from "node:test";
-import { forwardHttpRequest, isProxiedPath } from "../server.mjs";
+import {
+  applyWebSecurityHeaders,
+  buildContentSecurityPolicy,
+  forwardHttpRequest,
+  isProxiedPath,
+} from "../server.mjs";
+import {
+  hasPlausibleSessionCookies,
+  hasUnexpiredJwtShape,
+  isProtectedAppRoute,
+  resolvePostAuthDestination,
+  sanitizeInternalRedirect,
+} from "../src/services/authRedirect.ts";
 
 test("isProxiedPath routes API, health, ready, and WS paths to backend", () => {
   assert.equal(isProxiedPath("/api"), true);
@@ -73,4 +85,84 @@ test("forwardHttpRequest returns 502 JSON gracefully when backend is unreachable
   } finally {
     proxyServer.close();
   }
+});
+
+test("applyWebSecurityHeaders sets framing, MIME, referrer, CSP, and prod HSTS headers", () => {
+  const headers = {};
+  applyWebSecurityHeaders(
+    {
+      setHeader(k, v) {
+        headers[k] = v;
+      },
+    },
+    { NODE_ENV: "production", S3_PUBLIC_ENDPOINT: "https://media.krypt.app/bucket" }
+  );
+  assert.equal(headers["X-Content-Type-Options"], "nosniff");
+  assert.equal(headers["X-Frame-Options"], "SAMEORIGIN");
+  assert.equal(headers["Referrer-Policy"], "strict-origin-when-cross-origin");
+  assert.match(headers["Permissions-Policy"], /camera=\(self\)/);
+  assert.match(headers["Content-Security-Policy"], /default-src 'self'/);
+  assert.match(headers["Content-Security-Policy"], /https:\/\/media\.krypt\.app/);
+  assert.match(headers["Strict-Transport-Security"], /max-age=31536000/);
+
+  const devCsp = buildContentSecurityPolicy({});
+  assert.match(devCsp, /wss:/);
+});
+
+test("sanitizeInternalRedirect & resolvePostAuthDestination prevent open redirects", () => {
+  assert.equal(sanitizeInternalRedirect("/chats/abc-123?foo=1"), "/chats/abc-123?foo=1");
+  assert.equal(sanitizeInternalRedirect("https://evil.example/phish"), null);
+  assert.equal(sanitizeInternalRedirect("//evil.example"), null);
+  assert.equal(sanitizeInternalRedirect("/login"), null);
+  assert.equal(sanitizeInternalRedirect("/register?step=1"), null);
+
+  assert.equal(
+    resolvePostAuthDestination({
+      pendingConnectUsername: "maya_c",
+      postAuthRedirect: "/settings",
+    }),
+    "/discover"
+  );
+  assert.equal(
+    resolvePostAuthDestination({
+      pendingConnectUsername: null,
+      postAuthRedirect: "/chats/room-1",
+    }),
+    "/chats/room-1"
+  );
+  assert.equal(
+    resolvePostAuthDestination({
+      pendingConnectUsername: null,
+      postAuthRedirect: "//evil.com",
+    }),
+    "/chats"
+  );
+});
+
+test("isProtectedAppRoute & hasPlausibleSessionCookies enforce server route protection", () => {
+  assert.equal(isProtectedAppRoute("/chats"), true);
+  assert.equal(isProtectedAppRoute("/chats/abc-123"), true);
+  assert.equal(isProtectedAppRoute("/discover"), true);
+  assert.equal(isProtectedAppRoute("/profile"), true);
+  assert.equal(isProtectedAppRoute("/settings"), true);
+
+  assert.equal(isProtectedAppRoute("/"), false);
+  assert.equal(isProtectedAppRoute("/login"), false);
+  assert.equal(isProtectedAppRoute("/register"), false);
+
+  const b64 = (obj) =>
+    Buffer.from(JSON.stringify(obj))
+      .toString("base64")
+      .replace(/=/g, "")
+      .replace(/\+/g, "-")
+      .replace(/\//g, "_");
+  const futureToken = `${b64({ alg: "HS256" })}.${b64({ sub: "user-1", exp: Date.now() + 60_000 })}.sig`;
+  const expiredToken = `${b64({ alg: "HS256" })}.${b64({ sub: "user-1", exp: Date.now() - 10_000 })}.sig`;
+
+  assert.equal(hasUnexpiredJwtShape(futureToken), true);
+  assert.equal(hasUnexpiredJwtShape(expiredToken), false);
+  assert.equal(hasUnexpiredJwtShape("not-a-jwt"), false);
+  assert.equal(hasPlausibleSessionCookies(undefined, undefined), false);
+  assert.equal(hasPlausibleSessionCookies(expiredToken, ""), false);
+  assert.equal(hasPlausibleSessionCookies(futureToken, undefined), true);
 });

@@ -105,6 +105,56 @@ export function forwardWsUpgrade(req, clientSocket, head, targetBaseUrl) {
   proxyReq.end();
 }
 
+function resolveExtraConnectOrigin(rawUrl) {
+  if (!rawUrl) return "";
+  try {
+    return new URL(rawUrl).origin;
+  } catch {
+    return "";
+  }
+}
+
+export function buildContentSecurityPolicy(env = process.env) {
+  const s3Origin = resolveExtraConnectOrigin(env.S3_PUBLIC_ENDPOINT);
+  const connectSources = ["'self'", "ws:", "wss:", "https:"];
+  if (s3Origin && !connectSources.includes(s3Origin)) {
+    connectSources.push(s3Origin);
+  }
+  const mediaSources = ["'self'", "blob:", "data:"];
+  if (s3Origin) mediaSources.push(s3Origin);
+
+  return [
+    "default-src 'self'",
+    "script-src 'self' 'unsafe-inline' 'unsafe-eval'",
+    "style-src 'self' 'unsafe-inline'",
+    "img-src 'self' data: blob: https:",
+    `media-src ${mediaSources.join(" ")}`,
+    "font-src 'self' data:",
+    `connect-src ${connectSources.join(" ")}`,
+    "worker-src 'self' blob:",
+    "frame-ancestors 'self'",
+    "base-uri 'self'",
+    "form-action 'self'",
+  ].join("; ");
+}
+
+export function applyWebSecurityHeaders(res, env = process.env) {
+  res.setHeader("X-Content-Type-Options", "nosniff");
+  res.setHeader("X-Frame-Options", "SAMEORIGIN");
+  res.setHeader("Referrer-Policy", "strict-origin-when-cross-origin");
+  res.setHeader(
+    "Permissions-Policy",
+    "camera=(self), microphone=(self), display-capture=(self)"
+  );
+  res.setHeader("Content-Security-Policy", buildContentSecurityPolicy(env));
+  if (env.NODE_ENV === "production") {
+    res.setHeader(
+      "Strict-Transport-Security",
+      "max-age=31536000; includeSubDomains"
+    );
+  }
+}
+
 async function main() {
   const app = next({ dev: IS_DEV, hostname: HOST, port: PORT });
   const handle = app.getRequestHandler();
@@ -125,6 +175,7 @@ async function main() {
       return;
     }
 
+    applyWebSecurityHeaders(res);
     void handle(req, res);
   });
 

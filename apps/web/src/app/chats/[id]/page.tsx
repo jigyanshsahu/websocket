@@ -1,6 +1,6 @@
 "use client";
 
-import React, { use, useEffect } from "react";
+import { use, useEffect } from "react";
 import { useRouter } from "next/navigation";
 import { AppShell } from "../../../components/AppShell";
 import { ChatThreadPane } from "../../../components/ChatThreadPane";

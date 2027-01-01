@@ -91,10 +91,7 @@ export default function SettingsPage() {
           </div>
 
           {/* Appearance & Notifications */}
-          <section
-            className="rounded-3xl ink-border ink-shadow-sm p-5 flex flex-col gap-4"
-            style={{ background: "var(--ink-surface-lowest)" }}
-          >
+          <section className="rounded-3xl ink-border ink-shadow-sm ink-glass p-5 flex flex-col gap-4">
             <h2 className="font-display text-base font-extrabold flex items-center gap-2">
               <Moon className="h-4 w-4 text-[var(--ink-primary)]" />
               Appearance & Alerts
@@ -137,10 +134,7 @@ export default function SettingsPage() {
           </section>
 
           {/* Privacy Controls */}
-          <section
-            className="rounded-3xl ink-border ink-shadow-sm p-5 flex flex-col gap-4"
-            style={{ background: "var(--ink-surface-lowest)" }}
-          >
+          <section className="rounded-3xl ink-border ink-shadow-sm ink-glass p-5 flex flex-col gap-4">
             <h2 className="font-display text-base font-extrabold flex items-center gap-2">
               <ShieldCheck className="h-4 w-4 text-[var(--ink-primary)]" />
               Privacy Controls
@@ -190,10 +184,7 @@ export default function SettingsPage() {
           </section>
 
           {/* Key Backup Vault */}
-          <section
-            className="rounded-3xl ink-border ink-shadow-sm p-5 flex flex-col gap-3"
-            style={{ background: "var(--ink-surface-lowest)" }}
-          >
+          <section className="rounded-3xl ink-border ink-shadow-sm ink-glass p-5 flex flex-col gap-3">
             <div className="flex items-center justify-between gap-2">
               <h2 className="font-display text-base font-extrabold flex items-center gap-2">
                 <KeyRound className="h-4 w-4 text-[var(--ink-secondary)]" />
@@ -245,10 +236,7 @@ export default function SettingsPage() {
           </section>
 
           {/* Linked Sessions */}
-          <section
-            className="rounded-3xl ink-border ink-shadow-sm p-5 flex flex-col gap-3"
-            style={{ background: "var(--ink-surface-lowest)" }}
-          >
+          <section className="rounded-3xl ink-border ink-shadow-sm ink-glass p-5 flex flex-col gap-3">
             <div className="flex items-center justify-between gap-2 flex-wrap">
               <h2 className="font-display text-base font-extrabold flex items-center gap-2">
                 <Laptop className="h-4 w-4 text-[var(--ink-primary)]" />
@@ -310,10 +298,7 @@ export default function SettingsPage() {
 
           {/* Blocked Users */}
           {blockedUsers.length > 0 ? (
-            <section
-              className="rounded-3xl ink-border ink-shadow-sm p-5 flex flex-col gap-3"
-              style={{ background: "var(--ink-surface-lowest)" }}
-            >
+            <section className="rounded-3xl ink-border ink-shadow-sm ink-glass p-5 flex flex-col gap-3">
               <h2 className="font-display text-base font-extrabold flex items-center gap-2">
                 <Ban className="h-4 w-4 text-[var(--ink-error)]" />
                 Blocked Users ({blockedUsers.length})
@@ -343,10 +328,7 @@ export default function SettingsPage() {
           ) : null}
 
           {/* Danger / Account Actions */}
-          <section
-            className="rounded-3xl ink-border ink-shadow-sm p-5 flex flex-wrap items-center justify-between gap-3"
-            style={{ background: "var(--ink-surface-lowest)" }}
-          >
+          <section className="rounded-3xl ink-border ink-shadow-sm ink-glass p-5 flex flex-wrap items-center justify-between gap-3">
             <div>
               <div className="font-display font-extrabold text-sm">
                 Session & Local Data

@@ -1,6 +1,5 @@
 "use client";
 
-import React from "react";
 import { Check, Clock, MessageSquare, UserPlus, X } from "lucide-react";
 import { DiscoverContact } from "../types";
 import { InkAvatar, InkBadge, InkButton } from "./InkPrimitives";
@@ -23,10 +22,7 @@ export function ContactCard({
   const status = contact.connectionStatus || "none";
 
   return (
-    <div
-      className="rounded-2xl ink-border ink-shadow-sm p-4 flex flex-col sm:flex-row sm:items-center justify-between gap-3 transition-transform hover:-translate-y-0.5"
-      style={{ background: "var(--ink-surface-lowest)" }}
-    >
+    <div className="rounded-2xl ink-border ink-shadow-sm ink-glass p-4 flex flex-col sm:flex-row sm:items-center justify-between gap-3 transition-transform hover:-translate-y-0.5">
       <div className="flex items-center gap-3 min-w-0">
         <InkAvatar
           name={contact.name}

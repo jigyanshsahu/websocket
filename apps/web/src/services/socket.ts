@@ -188,6 +188,10 @@ export type SocketEvent =
       message: string;
       conversationId?: string;
       clientMsgId?: string;
+    }
+  | {
+      type: "authError";
+      message: string;
     };
 
 type SocketListener = (event: SocketEvent) => void;
@@ -281,12 +285,22 @@ class SocketService {
         // Close handler manages state and reconnect
       };
 
-      socket.onclose = () => {
+      socket.onclose = (closeEvt) => {
         if (this.ws !== socket) return;
         this.ws = null;
         if (this.connected) {
           this.connected = false;
           this.emit({ type: "connectionChange", connected: false });
+        }
+        if (closeEvt?.code === 4001) {
+          this.shouldReconnect = false;
+          this.reconnectAttempts = 0;
+          this.clearReconnectTimer();
+          this.emit({
+            type: "authError",
+            message: closeEvt.reason || "Session expired or revoked",
+          });
+          return;
         }
         if (this.shouldReconnect) {
           const delay = Math.min(1000 * 2 ** this.reconnectAttempts, 10000);

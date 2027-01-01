@@ -119,10 +119,7 @@ export function ConversationsListPane({
   };
 
   return (
-    <div
-      className="h-full flex flex-col border-r-2 border-[var(--ink-border)]"
-      style={{ background: "var(--ink-surface-low)" }}
-    >
+    <div className="h-full flex flex-col border-r-2 border-[var(--ink-border)] ink-glass">
       {/* Header */}
       <div className="px-4 pt-4 pb-3 flex items-center justify-between gap-2">
         <div>

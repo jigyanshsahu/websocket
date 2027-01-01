@@ -6,16 +6,18 @@ import { Loader2, RefreshCw, WifiOff, X } from "lucide-react";
 export function KryptLogo({
   size = "md",
   showWordmark = true,
+  inked = true,
 }: {
   size?: "sm" | "md" | "lg";
   showWordmark?: boolean;
+  inked?: boolean;
 }) {
   const iconBox =
     size === "lg"
-      ? "h-12 w-12 rounded-2xl text-xl"
+      ? "h-12 w-12 rounded-2xl"
       : size === "sm"
-      ? "h-8 w-8 rounded-xl text-sm"
-      : "h-10 w-10 rounded-xl text-base";
+      ? "h-8 w-8 rounded-xl"
+      : "h-10 w-10 rounded-xl";
 
   const wordSize =
     size === "lg" ? "text-2xl" : size === "sm" ? "text-base" : "text-xl";
@@ -23,20 +25,34 @@ export function KryptLogo({
   return (
     <div className="inline-flex items-center gap-2.5 select-none">
       <div
-        className={`${iconBox} ink-border ink-shadow-sm flex items-center justify-center font-display font-extrabold text-white`}
-        style={{ background: "var(--grad-primary)" }}
+        className={`${iconBox} relative overflow-hidden flex items-center justify-center shrink-0 ${
+          inked ? "ink-border ink-shadow-sm" : ""
+        }`}
+        style={{ background: "var(--ink-surface-lowest)" }}
       >
-        K
+        {/* eslint-disable-next-line @next/next/no-img-element */}
+        <img
+          src="/krypt-logo-light.png"
+          alt="KRYPT logo"
+          className="h-full w-full object-cover scale-[1.16] dark:hidden [.dark_&]:hidden [html[data-theme='dark']_&]:hidden"
+        />
+        {/* eslint-disable-next-line @next/next/no-img-element */}
+        <img
+          src="/krypt-logo-dark.png"
+          alt="KRYPT logo"
+          className="h-full w-full object-cover scale-[1.16] hidden [html[data-theme='dark']_&]:block"
+        />
       </div>
       {showWordmark ? (
         <div className="flex flex-col leading-none">
           <span
-            className={`${wordSize} font-display font-extrabold tracking-tight`}
+            className={`${wordSize} font-display font-black tracking-tight`}
+            style={{ color: "var(--ink-primary)" }}
           >
             KRYPT
           </span>
           {size === "lg" ? (
-            <span className="text-[11px] font-semibold tracking-widest uppercase opacity-65">
+            <span className="text-[11px] font-bold tracking-widest uppercase opacity-65">
               Zero-Knowledge Chat
             </span>
           ) : null}
@@ -105,10 +121,12 @@ export function InkButton({
 export function InkBadge({
   children,
   tone = "primary",
+  inked = false,
   className = "",
 }: {
   children: React.ReactNode;
   tone?: "primary" | "secondary" | "neutral" | "success" | "warning" | "danger";
+  inked?: boolean;
   className?: string;
 }) {
   const toneStyle: Record<string, React.CSSProperties> = {
@@ -140,7 +158,11 @@ export function InkBadge({
 
   return (
     <span
-      className={`inline-flex items-center gap-1 px-2.5 py-0.5 rounded-full text-[11px] font-bold tracking-wide border border-[var(--ink-border)]/30 ${className}`}
+      className={`inline-flex items-center gap-1 px-3 py-1 rounded-full text-[11px] font-extrabold tracking-wide ${
+        inked
+          ? "ink-border ink-shadow-sm"
+          : "border border-[var(--ink-border)]/35"
+      } ${className}`}
       style={toneStyle[tone]}
     >
       {children}

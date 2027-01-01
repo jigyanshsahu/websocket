@@ -2,7 +2,10 @@
 
 import React, { useEffect } from "react";
 import { useRouter } from "next/navigation";
-import { subscribeNotificationNavigation } from "../services/notifications";
+import {
+  registerAppServiceWorker,
+  subscribeNotificationNavigation,
+} from "../services/notifications";
 import { socketService } from "../services/socket";
 import { useAppStore } from "../store/useAppStore";
 
@@ -29,6 +32,7 @@ export function ClientBootProvider({
   useEffect(() => {
     hydrateFromCookies();
     void hydrateAuthSession();
+    void registerAppServiceWorker();
   }, [hydrateFromCookies, hydrateAuthSession]);
 
   useEffect(() => {

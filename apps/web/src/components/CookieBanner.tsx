@@ -1,6 +1,5 @@
 "use client";
 
-import React from "react";
 import { Cookie } from "lucide-react";
 import { useAppStore } from "../store/useAppStore";
 import { InkButton } from "./InkPrimitives";

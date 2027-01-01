@@ -31,7 +31,6 @@ import { apiService } from "../services/api";
 import {
   extractFirstHttpUrl,
   formatLinkDomain,
-  isSafeExternalHttpUrl,
 } from "../services/links";
 import {
   MAX_PERSISTENT_ATTACHMENT_BYTES,
@@ -110,6 +109,8 @@ export function ChatThreadPane({
   const removeGroupMember = useAppStore((s) => s.removeGroupMember);
   const leaveGroup = useAppStore((s) => s.leaveGroup);
   const blockUser = useAppStore((s) => s.blockUser);
+  const unblockUser = useAppStore((s) => s.unblockUser);
+  const blockedUsers = useAppStore((s) => s.blockedUsers);
   const setHighlightedMessageId = useAppStore((s) => s.setHighlightedMessageId);
 
   const conversation = useMemo(
@@ -119,6 +120,9 @@ export function ChatThreadPane({
 
   const isGroup = Boolean(conversation?.isGroup);
   const peerId = conversation?.peerId || "";
+  const isPeerBlocked = Boolean(
+    !isGroup && peerId && blockedUsers.some((u) => u.id === peerId)
+  );
   const safetyStatus = peerId ? peerSafetyByUser[peerId] : undefined;
 
   const [draft, setDraft] = useState("");
@@ -452,8 +456,7 @@ export function ChatThreadPane({
       <div className="flex-1 min-w-0 flex flex-col h-full overflow-hidden">
         {/* Header */}
         <header
-          className="shrink-0 px-3 sm:px-5 py-3 border-b-2 border-[var(--ink-border)] flex items-center justify-between gap-2"
-          style={{ background: "var(--ink-surface-lowest)" }}
+          className="shrink-0 px-3 sm:px-5 py-3 border-b-2 border-[var(--ink-border)] flex items-center justify-between gap-2 ink-glass"
         >
           <div className="flex items-center gap-2.5 min-w-0">
             {showMobileBack && onBackMobile ? (
@@ -544,7 +547,7 @@ export function ChatThreadPane({
               <Search className="h-4 w-4" />
             </button>
 
-            {!isGroup ? (
+            {!isGroup && !isPeerBlocked ? (
               <>
                 <button
                   type="button"
@@ -734,10 +737,32 @@ export function ChatThreadPane({
         </div>
 
         {/* Composer Banners (Reply / Edit / Link Preview / Error) */}
-        <div
-          className="shrink-0 border-t-2 border-[var(--ink-border)] px-3 sm:px-5 py-2.5 flex flex-col gap-2"
-          style={{ background: "var(--ink-surface-lowest)" }}
-        >
+        <div className="shrink-0 border-t-2 border-[var(--ink-border)] px-3 sm:px-5 py-2.5 flex flex-col gap-2 ink-glass">
+          {isPeerBlocked ? (
+            <div
+              className="rounded-2xl ink-border px-4 py-3 flex flex-wrap items-center justify-between gap-2 text-xs"
+              style={{
+                background: "var(--ink-error-container)",
+                color: "var(--ink-on-error-container)",
+              }}
+            >
+              <div className="flex items-center gap-2 font-bold">
+                <Ban className="h-4 w-4 shrink-0" />
+                <span>
+                  You blocked @{conversation.username}. Unblock to resume
+                  encrypted messaging and calls.
+                </span>
+              </div>
+              <InkButton
+                size="sm"
+                variant="outline"
+                onClick={() => void unblockUser(peerId)}
+              >
+                Unblock @{conversation.username}
+              </InkButton>
+            </div>
+          ) : (
+            <>
           {replyingTo ? (
             <div
               className="rounded-xl px-3 py-1.5 border-l-4 border-[var(--ink-primary)] flex items-center justify-between gap-2 text-xs"
@@ -946,6 +971,8 @@ export function ChatThreadPane({
               )}
             </form>
           )}
+            </>
+          )}
         </div>
       </div>
 
@@ -1021,18 +1048,38 @@ export function ChatThreadPane({
                   Clear Local & Server Chat
                 </InkButton>
                 {peerId ? (
-                  <InkButton
-                    variant="danger"
-                    size="sm"
-                    onClick={() => void blockUser(peerId)}
-                  >
-                    <Ban className="h-4 w-4" />
-                    Block @{conversation.username}
-                  </InkButton>
+                  isPeerBlocked ? (
+                    <InkButton
+                      variant="primary"
+                      size="sm"
+                      onClick={() => void unblockUser(peerId)}
+                    >
+                      <Ban className="h-4 w-4" />
+                      Unblock @{conversation.username}
+                    </InkButton>
+                  ) : (
+                    <InkButton
+                      variant="danger"
+                      size="sm"
+                      onClick={() => void blockUser(peerId)}
+                    >
+                      <Ban className="h-4 w-4" />
+                      Block @{conversation.username}
+                    </InkButton>
+                  )
                 ) : null}
               </div>
             ) : (
               <div className="flex flex-col gap-4">
+                {!isAdmin ? (
+                  <div
+                    className="rounded-2xl ink-border px-3 py-2 text-[11px] font-bold opacity-85"
+                    style={{ background: "var(--ink-surface-lowest)" }}
+                  >
+                    Member access — only group admins can edit group details,
+                    invite contacts, or manage roles.
+                  </div>
+                ) : null}
                 {isAdmin ? (
                   <form
                     onSubmit={(e) => {
@@ -1100,9 +1147,14 @@ export function ChatThreadPane({
                             size="xs"
                           />
                           <div className="min-w-0">
-                            <div className="font-bold truncate">{m.name}</div>
+                            <div className="font-bold truncate flex items-center gap-1.5">
+                              <span>{m.name}</span>
+                              {m.role === "admin" ? (
+                                <InkBadge tone="primary">Admin</InkBadge>
+                              ) : null}
+                            </div>
                             <div className="text-[10px] opacity-70 truncate">
-                              @{m.username} • {m.role}
+                              @{m.username}
                             </div>
                           </div>
                         </div>

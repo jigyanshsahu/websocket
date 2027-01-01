@@ -216,3 +216,39 @@ export function showBrowserNotification(opts: {
     return null;
   }
 }
+
+
+export async function registerAppServiceWorker(): Promise<void> {
+  if (
+    typeof window === "undefined" ||
+    typeof navigator === "undefined" ||
+    !("serviceWorker" in navigator)
+  ) {
+    return;
+  }
+  try {
+    await navigator.serviceWorker.register("/sw.js", { scope: "/" });
+  } catch {
+    // Ignore SW registration failures on unsupported origins
+  }
+}
+
+export async function clearOfflineShellCache(): Promise<void> {
+  if (typeof window === "undefined") return;
+  try {
+    if ("serviceWorker" in navigator) {
+      const reg = await navigator.serviceWorker.getRegistration("/");
+      reg?.active?.postMessage({ type: "krypt:clear-shell-cache" });
+    }
+    if ("caches" in window) {
+      const keys = await window.caches.keys();
+      await Promise.all(
+        keys
+          .filter((k) => k.startsWith("krypt-shell-"))
+          .map((k) => window.caches.delete(k))
+      );
+    }
+  } catch {
+    // Ignore cache cleanup errors
+  }
+}

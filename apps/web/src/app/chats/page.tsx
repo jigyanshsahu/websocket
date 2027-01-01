@@ -1,6 +1,6 @@
 "use client";
 
-import React, { useEffect } from "react";
+import { useEffect } from "react";
 import { useRouter } from "next/navigation";
 import { Lock, MessageSquare } from "lucide-react";
 import { AppShell } from "../../components/AppShell";
@@ -50,22 +50,24 @@ export default function ChatsPage() {
             <ChatThreadPane chatId={activeChatId} />
           ) : (
             <div className="flex-1 flex flex-col items-center justify-center p-8 text-center">
-              <div
-                className="h-16 w-16 rounded-3xl ink-border ink-shadow-sm flex items-center justify-center text-white mb-4"
-                style={{ background: "var(--grad-primary)" }}
-              >
-                <MessageSquare className="h-7 w-7" />
-              </div>
-              <h2 className="font-display text-2xl font-extrabold">
-                KRYPT Workspace
-              </h2>
-              <p className="text-sm opacity-75 mt-1 max-w-sm">
-                Select a conversation on the left or create an encrypted group
-                to begin messaging with forward secrecy.
-              </p>
-              <div className="mt-4 inline-flex items-center gap-1.5 text-xs font-bold opacity-65">
-                <Lock className="h-3.5 w-3.5" />
-                <span>X3DH • Double Ratchet • Sender Keys</span>
+              <div className="rounded-3xl ink-border ink-shadow-md ink-glass p-8 max-w-md flex flex-col items-center">
+                <div
+                  className="h-16 w-16 rounded-3xl ink-border ink-shadow-sm flex items-center justify-center text-white mb-4"
+                  style={{ background: "var(--grad-primary)" }}
+                >
+                  <MessageSquare className="h-7 w-7" />
+                </div>
+                <h2 className="font-display text-2xl font-black">
+                  KRYPT Workspace
+                </h2>
+                <p className="text-sm opacity-75 mt-1.5 max-w-sm">
+                  Select a conversation on the left or create an encrypted group
+                  to begin messaging with forward secrecy.
+                </p>
+                <div className="mt-4 inline-flex items-center gap-1.5 text-xs font-bold opacity-70">
+                  <Lock className="h-3.5 w-3.5" />
+                  <span>X3DH • Double Ratchet • Sender Keys</span>
+                </div>
               </div>
             </div>
           )}

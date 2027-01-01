@@ -11,6 +11,7 @@ import {
   isTransientOfflineError,
   setUnauthorizedHandler,
 } from "../services/api";
+import { sanitizeInternalRedirect } from "../services/authRedirect";
 import { COOKIE_KEYS, cookies } from "../services/cookies";
 import {
   clearKeyVault,
@@ -49,6 +50,7 @@ import {
   offlineStorage,
 } from "../services/offlineStorage";
 import {
+  clearOfflineShellCache,
   getNotificationPermission,
   getNotificationPermissionAsync,
   hasActiveBackgroundPush,
@@ -86,8 +88,10 @@ import {
 export type CookieConsent = "accepted" | "essential" | null;
 
 interface AuthDraft {
+  authMethod: "email" | "phone";
   country: CountryCode;
   phoneNumber: string;
+  email: string;
   otp: string[];
   fullName: string;
   username: string;
@@ -110,8 +114,10 @@ interface AppState {
   setOnboardingSlide: (slide: number) => void;
 
   authDraft: AuthDraft;
+  setAuthMethod: (method: "email" | "phone") => void;
   setAuthCountry: (country: CountryCode) => void;
   setAuthPhone: (phone: string) => void;
+  setAuthEmail: (email: string) => void;
   setAuthOtp: (otp: string[]) => void;
   setRegisterProfile: (fullName: string, username: string) => void;
 
@@ -797,16 +803,22 @@ export const useAppStore = create<AppState>((set, get) => ({
   },
 
   authDraft: {
+    authMethod: "email",
     country: COUNTRY_CODES[0],
     phoneNumber: "",
+    email: "",
     otp: ["", "", "", "", "", ""],
     fullName: "",
     username: "",
   },
+  setAuthMethod: (authMethod) =>
+    set((state) => ({ authDraft: { ...state.authDraft, authMethod } })),
   setAuthCountry: (country) =>
     set((state) => ({ authDraft: { ...state.authDraft, country } })),
   setAuthPhone: (phoneNumber) =>
     set((state) => ({ authDraft: { ...state.authDraft, phoneNumber } })),
+  setAuthEmail: (email) =>
+    set((state) => ({ authDraft: { ...state.authDraft, email } })),
   setAuthOtp: (otp) =>
     set((state) => ({ authDraft: { ...state.authDraft, otp } })),
   setRegisterProfile: (fullName, username) =>
@@ -955,16 +967,19 @@ export const useAppStore = create<AppState>((set, get) => ({
     }
   },
 
-  requestOtp: async (mode, phoneOverride) => {
+  requestOtp: async (mode, targetOverride) => {
     const { authDraft } = get();
-    const phone = phoneOverride ?? authDraft.phoneNumber;
+    const isEmail = authDraft.authMethod === "email";
+    const payload = isEmail
+      ? { email: targetOverride ?? authDraft.email, mode }
+      : {
+          countryCode: authDraft.country.code,
+          phone: targetOverride ?? authDraft.phoneNumber,
+          mode,
+        };
     set({ authLoading: true, authError: null });
     try {
-      const res = await apiService.requestOtp({
-        countryCode: authDraft.country.code,
-        phone,
-        mode,
-      });
+      const res = await apiService.requestOtp(payload);
       set({
         authLoading: false,
         demoOtpHint: res.demoCode ?? null,
@@ -982,17 +997,20 @@ export const useAppStore = create<AppState>((set, get) => ({
     }
   },
 
-  loginWithOtp: async (phoneOverride, otpOverride) => {
+  loginWithOtp: async (targetOverride, otpOverride) => {
     const { authDraft } = get();
-    const phone = phoneOverride ?? authDraft.phoneNumber;
+    const isEmail = authDraft.authMethod === "email";
     const code = (otpOverride ?? authDraft.otp).join("");
+    const payload = isEmail
+      ? { email: targetOverride ?? authDraft.email, code }
+      : {
+          countryCode: authDraft.country.code,
+          phone: targetOverride ?? authDraft.phoneNumber,
+          code,
+        };
     set({ authLoading: true, authError: null });
     try {
-      const { user, token } = await apiService.loginWithOtp({
-        countryCode: authDraft.country.code,
-        phone,
-        code,
-      });
+      const { user, token } = await apiService.loginWithOtp(payload);
       cookies.set(COOKIE_KEYS.authToken, token);
       offlineStorage.setAuthToken(token);
       cookies.set(COOKIE_KEYS.displayName, user.name);
@@ -1024,17 +1042,20 @@ export const useAppStore = create<AppState>((set, get) => ({
     }
   },
 
-  verifyRegisterStep1: async (phoneOverride, otpOverride) => {
+  verifyRegisterStep1: async (targetOverride, otpOverride) => {
     const { authDraft } = get();
-    const phone = phoneOverride ?? authDraft.phoneNumber;
+    const isEmail = authDraft.authMethod === "email";
     const code = (otpOverride ?? authDraft.otp).join("");
+    const payload = isEmail
+      ? { email: targetOverride ?? authDraft.email, code }
+      : {
+          countryCode: authDraft.country.code,
+          phone: targetOverride ?? authDraft.phoneNumber,
+          code,
+        };
     set({ authLoading: true, authError: null });
     try {
-      const res = await apiService.verifyRegisterOtp({
-        countryCode: authDraft.country.code,
-        phone,
-        code,
-      });
+      const res = await apiService.verifyRegisterOtp(payload);
       set({
         authLoading: false,
         registrationToken: res.registrationToken,
@@ -1109,6 +1130,7 @@ export const useAppStore = create<AppState>((set, get) => ({
     socketService.disconnect();
     cookies.remove(COOKIE_KEYS.authToken);
     offlineStorage.clearAll();
+    void clearOfflineShellCache();
     if (prevUserId && prevUserId !== "me") {
       void clearKeyVault(prevUserId);
     }
@@ -2033,7 +2055,8 @@ export const useAppStore = create<AppState>((set, get) => ({
   setPendingConnectUsername: (pendingConnectUsername) =>
     set({ pendingConnectUsername }),
   postAuthRedirect: null,
-  setPostAuthRedirect: (postAuthRedirect) => set({ postAuthRedirect }),
+  setPostAuthRedirect: (postAuthRedirect) =>
+    set({ postAuthRedirect: sanitizeInternalRedirect(postAuthRedirect) }),
 
   loadChatData: async () => {
     if (!get().isAuthenticated || !networkMonitor.isOnline()) return;
@@ -3840,12 +3863,13 @@ export const useAppStore = create<AppState>((set, get) => ({
   },
 }));
 
-setUnauthorizedHandler(() => {
+function clearUnauthorizedClientSession() {
   const current = useAppStore.getState();
-  if (!current.isAuthenticated) return;
+  if (!current.isAuthenticated && !current.authToken) return;
   socketService.disconnect();
   cookies.remove(COOKIE_KEYS.authToken);
   offlineStorage.clearAll();
+  void clearOfflineShellCache();
   useAppStore.setState({
     isAuthenticated: false,
     authHydrated: true,
@@ -3863,7 +3887,12 @@ setUnauthorizedHandler(() => {
     sessions: [],
     blockedUsers: [],
     fileTransfersByChat: {},
+    peerSafetyByUser: {},
   });
+}
+
+setUnauthorizedHandler(() => {
+  clearUnauthorizedClientSession();
 });
 
 networkMonitor.subscribe((online) => {
@@ -3882,6 +3911,11 @@ networkMonitor.subscribe((online) => {
 // Subscribe store once to live WebSocket events
 socketService.onEvent((event: SocketEvent) => {
   const state = useAppStore.getState();
+
+  if (event.type === "authError") {
+    clearUnauthorizedClientSession();
+    return;
+  }
 
   if (event.type === "connectionChange") {
     useAppStore.setState({ wsConnected: event.connected });

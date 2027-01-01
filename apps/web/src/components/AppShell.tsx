@@ -48,6 +48,7 @@ export function AppShell({
   const isSyncingOutbox = useAppStore((s) => s.isSyncingOutbox);
   const outboxQueue = useAppStore((s) => s.outboxQueue);
   const flushOutboxQueue = useAppStore((s) => s.flushOutboxQueue);
+  const setPostAuthRedirect = useAppStore((s) => s.setPostAuthRedirect);
 
   const needsKeyRestore = useAppStore((s) => s.needsKeyRestore);
   const keyBackupPromptDismissed = useAppStore(
@@ -64,7 +65,8 @@ export function AppShell({
   const totalUnread = useMemo(
     () =>
       conversations.reduce(
-        (sum, c) => sum + ((c.unreadCount || (c.unread ? 1 : 0)) > 0 ? (c.unreadCount || 1) : 0),
+        (sum, c) =>
+          sum + ((c.unreadCount || (c.unread ? 1 : 0)) > 0 ? c.unreadCount || 1 : 0),
         0
       ),
     [conversations]
@@ -72,11 +74,17 @@ export function AppShell({
 
   React.useEffect(() => {
     if (authHydrated && !isAuthenticated) {
+      if (typeof window !== "undefined") {
+        const target = `${window.location.pathname}${window.location.search}`;
+        if (target && target !== "/" && !target.startsWith("/login") && !target.startsWith("/register")) {
+          setPostAuthRedirect(target);
+        }
+      }
       router.replace("/login");
     }
-  }, [authHydrated, isAuthenticated, router]);
+  }, [authHydrated, isAuthenticated, router, setPostAuthRedirect]);
 
-  const navItems = [
+  const primaryItems = [
     {
       href: "/chats",
       label: "Chats",
@@ -86,7 +94,7 @@ export function AppShell({
     },
     {
       href: "/discover",
-      label: "Friends",
+      label: "Discover",
       icon: Compass,
       badge: pendingIncoming.length,
       active: pathname === "/discover",
@@ -98,6 +106,10 @@ export function AppShell({
       badge: 0,
       active: pathname === "/profile",
     },
+  ];
+
+  const mobileNavItems = [
+    ...primaryItems,
     {
       href: "/settings",
       label: "Settings",
@@ -106,6 +118,8 @@ export function AppShell({
       active: pathname === "/settings",
     },
   ];
+
+  const settingsActive = pathname === "/settings";
 
   const handleRestore = async (e: React.FormEvent) => {
     e.preventDefault();
@@ -123,9 +137,11 @@ export function AppShell({
   if (!authHydrated || !isAuthenticated) {
     return (
       <div className="min-h-dvh flex items-center justify-center p-6">
-        <div className="flex flex-col items-center gap-4">
+        <div
+          className="rounded-3xl ink-border ink-shadow-md ink-glass px-8 py-7 flex flex-col items-center gap-4"
+        >
           <KryptLogo size="lg" />
-          <p className="text-sm font-semibold opacity-75">
+          <p className="text-sm font-bold opacity-80">
             Unlocking encrypted workspace...
           </p>
         </div>
@@ -135,41 +151,83 @@ export function AppShell({
 
   return (
     <div className="h-dvh w-full flex flex-col min-[900px]:flex-row overflow-hidden">
-      {/* Desktop Persistent Left Rail */}
-      <aside
-        className="hidden min-[900px]:flex flex-col items-center justify-between w-20 shrink-0 py-5 px-2 border-r-2 border-[var(--ink-border)]"
-        style={{ background: "var(--ink-surface-lowest)" }}
-      >
-        <div className="flex flex-col items-center gap-6 w-full">
-          <Link href="/chats" title="KRYPT">
-            <KryptLogo size="md" showWordmark={false} />
+      {/* Stitch Desktop Expanded Left Sidebar (>= 900px) */}
+      <aside className="hidden min-[900px]:flex flex-col justify-between w-64 shrink-0 px-4 py-5 border-r-2 border-[var(--ink-border)] ink-glass">
+        <div className="flex flex-col gap-5">
+          {/* Brand Header + Live Online Pill */}
+          <div className="flex items-center justify-between gap-2 px-1">
+            <Link href="/chats" title="KRYPT">
+              <KryptLogo size="sm" showWordmark={true} />
+            </Link>
+
+            <div
+              className="inline-flex items-center gap-1.5 px-2.5 py-1 rounded-full border border-[var(--ink-border)]/40 text-[11px] font-bold"
+              style={{ background: "var(--ink-surface-lowest)" }}
+            >
+              <span
+                className={`h-2 w-2 rounded-full ${
+                  isOnline ? "bg-[#ec4899]" : "bg-amber-500"
+                }`}
+              />
+              <span className="opacity-85">
+                {isOnline ? "Online" : "Offline"}
+              </span>
+            </div>
+          </div>
+
+          {/* Clickable User Mini Card */}
+          <Link
+            href="/profile"
+            className="rounded-2xl ink-border ink-shadow-sm p-2.5 flex items-center gap-3 hover:-translate-y-0.5 transition-transform"
+            style={{ background: "var(--ink-surface-lowest)" }}
+          >
+            <InkAvatar
+              name={profile.name}
+              avatar={profile.avatar}
+              online={wsConnected}
+              size="md"
+            />
+            <div className="min-w-0 flex-1">
+              <div className="font-display font-extrabold text-sm truncate">
+                {profile.name}
+              </div>
+              <div className="text-[11px] font-semibold opacity-70 truncate">
+                @{profile.username}
+              </div>
+            </div>
           </Link>
 
-          <nav className="flex flex-col items-center gap-2.5 w-full">
-            {navItems.map((item) => {
+          {/* Primary Labeled Nav Items */}
+          <nav className="flex flex-col gap-1.5">
+            {primaryItems.map((item) => {
               const Icon = item.icon;
               return (
                 <Link
                   key={item.href}
                   href={item.href}
-                  title={item.label}
-                  className={`relative w-14 py-2.5 rounded-2xl flex flex-col items-center justify-center gap-1 text-[11px] font-bold transition-all ${
+                  className={`flex items-center justify-between px-3.5 py-2.5 rounded-2xl text-sm font-extrabold transition-all ${
                     item.active
-                      ? "ink-border ink-shadow-sm text-white"
-                      : "hover:bg-black/5 dark:hover:bg-white/5 opacity-80 hover:opacity-100"
+                      ? "ink-border ink-shadow-sm text-[var(--ink-primary)]"
+                      : "border-2 border-transparent opacity-80 hover:opacity-100 hover:bg-black/5 dark:hover:bg-white/5"
                   }`}
                   style={
                     item.active
-                      ? { background: "var(--grad-primary)" }
+                      ? { background: "var(--grad-highlight)" }
                       : undefined
                   }
                 >
-                  <Icon className="h-5 w-5" />
-                  <span>{item.label}</span>
+                  <span className="flex items-center gap-3">
+                    <Icon className="h-5 w-5 shrink-0" />
+                    <span>{item.label}</span>
+                  </span>
                   {item.badge > 0 ? (
                     <span
-                      className="absolute -top-1 -right-1 min-w-5 h-5 px-1 rounded-full ink-border text-[10px] font-extrabold text-white flex items-center justify-center"
-                      style={{ background: "var(--grad-secondary)" }}
+                      className="min-w-5 h-5 px-1.5 rounded-full text-[11px] font-extrabold text-white border border-[var(--ink-border)] flex items-center justify-center"
+                      style={{
+                        background: item.active
+                          ? "var(--grad-primary)"
+                          : "var(--grad-secondary)",
+                      }}
                     >
                       {item.badge > 99 ? "99+" : item.badge}
                     </span>
@@ -180,48 +238,65 @@ export function AppShell({
           </nav>
         </div>
 
-        <div className="flex flex-col items-center gap-3">
-          <button
-            type="button"
-            onClick={() => setQrOpen(true)}
-            title="QR Add Friend"
-            className="h-11 w-11 rounded-2xl ink-border ink-shadow-sm flex items-center justify-center hover:-translate-y-0.5 transition-transform cursor-pointer"
-            style={{ background: "var(--ink-primary-fixed)" }}
-          >
-            <QrCode
-              className="h-5 w-5"
-              style={{ color: "var(--ink-on-primary-fixed)" }}
-            />
-          </button>
+        {/* Bottom Actions: QR, Theme & Settings */}
+        <div className="flex flex-col gap-2.5">
+          <div className="grid grid-cols-2 gap-2">
+            <button
+              type="button"
+              onClick={() => setQrOpen(true)}
+              className="flex items-center justify-center gap-1.5 py-2 px-2.5 rounded-xl ink-border ink-shadow-sm text-xs font-extrabold hover:-translate-y-0.5 transition-transform cursor-pointer"
+              style={{
+                background: "var(--ink-primary-fixed)",
+                color: "var(--ink-on-primary-fixed)",
+              }}
+            >
+              <QrCode className="h-4 w-4" />
+              <span>QR Add</span>
+            </button>
 
-          <button
-            type="button"
-            onClick={() =>
-              setAppearance(settings.appearance === "dark" ? "light" : "dark")
+            <button
+              type="button"
+              onClick={() =>
+                setAppearance(settings.appearance === "dark" ? "light" : "dark")
+              }
+              title="Toggle Light / Dark theme"
+              className="flex items-center justify-center gap-1.5 py-2 px-2.5 rounded-xl ink-border ink-shadow-sm text-xs font-extrabold hover:-translate-y-0.5 transition-transform cursor-pointer"
+              style={{ background: "var(--ink-surface-lowest)" }}
+            >
+              {settings.appearance === "dark" ? (
+                <>
+                  <Sun className="h-4 w-4" />
+                  <span>Light</span>
+                </>
+              ) : (
+                <>
+                  <Moon className="h-4 w-4" />
+                  <span>Dark</span>
+                </>
+              )}
+            </button>
+          </div>
+
+          <Link
+            href="/settings"
+            className={`flex items-center gap-3 px-3.5 py-2.5 rounded-2xl text-sm font-extrabold transition-all ${
+              settingsActive
+                ? "ink-border ink-shadow-sm text-[var(--ink-primary)]"
+                : "border-2 border-transparent opacity-80 hover:opacity-100 hover:bg-black/5 dark:hover:bg-white/5"
+            }`}
+            style={
+              settingsActive
+                ? { background: "var(--grad-highlight)" }
+                : undefined
             }
-            title="Toggle Light / Dark theme"
-            className="h-11 w-11 rounded-2xl ink-border flex items-center justify-center hover:opacity-80 cursor-pointer"
-            style={{ background: "var(--ink-surface-low)" }}
           >
-            {settings.appearance === "dark" ? (
-              <Sun className="h-5 w-5" />
-            ) : (
-              <Moon className="h-5 w-5" />
-            )}
-          </button>
-
-          <Link href="/profile" title={profile.name}>
-            <InkAvatar
-              name={profile.name}
-              avatar={profile.avatar}
-              online={wsConnected}
-              size="md"
-            />
+            <Settings className="h-5 w-5 shrink-0" />
+            <span>Settings & Privacy</span>
           </Link>
         </div>
       </aside>
 
-      {/* Main Column */}
+      {/* Main Workspace Column */}
       <div className="flex-1 min-w-0 flex flex-col h-full overflow-hidden">
         <NetworkBanner
           isOnline={isOnline}
@@ -235,41 +310,42 @@ export function AppShell({
           {children}
         </main>
 
-        {/* Mobile Bottom Tab Bar (< 900px) */}
+        {/* Mobile Floating InkPop Tab Bar (< 900px) */}
         {!hideMobileNav ? (
-          <nav
-            className="min-[900px]:hidden shrink-0 border-t-2 border-[var(--ink-border)] px-2 pt-1.5 pb-[max(0.5rem,env(safe-area-inset-bottom))] grid grid-cols-4 gap-1"
-            style={{ background: "var(--ink-surface-lowest)" }}
-          >
-            {navItems.map((item) => {
-              const Icon = item.icon;
-              return (
-                <Link
-                  key={item.href}
-                  href={item.href}
-                  className={`relative flex flex-col items-center justify-center py-1.5 rounded-2xl text-[11px] font-bold transition-all ${
-                    item.active ? "ink-border text-white" : "opacity-75"
-                  }`}
-                  style={
-                    item.active
-                      ? { background: "var(--grad-primary)" }
-                      : undefined
-                  }
-                >
-                  <Icon className="h-5 w-5" />
-                  <span className="mt-0.5">{item.label}</span>
-                  {item.badge > 0 ? (
-                    <span
-                      className="absolute top-0.5 right-3 min-w-4 h-4 px-1 rounded-full text-[10px] font-extrabold text-white border border-[var(--ink-border)] flex items-center justify-center"
-                      style={{ background: "var(--grad-secondary)" }}
-                    >
-                      {item.badge > 99 ? "99+" : item.badge}
-                    </span>
-                  ) : null}
-                </Link>
-              );
-            })}
-          </nav>
+          <div className="min-[900px]:hidden shrink-0 px-3 pt-1 pb-[max(0.6rem,env(safe-area-inset-bottom))]">
+            <nav className="ink-glass ink-border ink-shadow-md rounded-[26px] px-1.5 py-1.5 grid grid-cols-4 gap-1">
+              {mobileNavItems.map((item) => {
+                const Icon = item.icon;
+                return (
+                  <Link
+                    key={item.href}
+                    href={item.href}
+                    className={`relative flex flex-col items-center justify-center py-1.5 rounded-[20px] text-[11px] font-extrabold transition-all ${
+                      item.active
+                        ? "ink-border text-white shadow-xs"
+                        : "opacity-75 hover:opacity-100"
+                    }`}
+                    style={
+                      item.active
+                        ? { background: "var(--grad-primary)" }
+                        : undefined
+                    }
+                  >
+                    <Icon className="h-[18px] w-[18px]" />
+                    <span className="mt-0.5 leading-none">{item.label}</span>
+                    {item.badge > 0 ? (
+                      <span
+                        className="absolute top-0.5 right-3 min-w-4 h-4 px-1 rounded-full text-[10px] font-extrabold text-white border border-[var(--ink-border)] flex items-center justify-center"
+                        style={{ background: "var(--grad-secondary)" }}
+                      >
+                        {item.badge > 99 ? "99+" : item.badge}
+                      </span>
+                    ) : null}
+                  </Link>
+                );
+              })}
+            </nav>
+          </div>
         ) : null}
       </div>
 

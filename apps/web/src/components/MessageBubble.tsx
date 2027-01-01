@@ -328,7 +328,7 @@ export function MessageBubble({
     >
       <div className={`flex items-end gap-1.5 max-w-[88%] sm:max-w-[74%] ${isOwn ? "flex-row-reverse" : "flex-row"}`}>
         <div
-          className={`relative rounded-2xl px-3.5 py-2.5 text-sm leading-relaxed ${
+          className={`relative rounded-2xl px-3.5 py-2.5 text-sm leading-relaxed ink-shadow-sm ${
             isOwn
               ? "ink-border text-white rounded-br-md"
               : "ink-border rounded-bl-md"
@@ -337,7 +337,7 @@ export function MessageBubble({
             isOwn
               ? { background: "var(--grad-outgoing)" }
               : {
-                  background: "var(--ink-surface-lowest)",
+                  background: "var(--grad-incoming-bubble)",
                   color: "var(--ink-on-surface)",
                 }
           }

@@ -72,8 +72,7 @@ export default function ProfilePage() {
           {/* Edit Form */}
           <form
             onSubmit={handleSave}
-            className="lg:col-span-7 rounded-3xl ink-border ink-shadow-md p-6 flex flex-col gap-5"
-            style={{ background: "var(--ink-surface-lowest)" }}
+            className="lg:col-span-7 rounded-3xl ink-border ink-shadow-md ink-glass p-6 flex flex-col gap-5"
           >
             <div className="flex items-center gap-4">
               <InkAvatar
@@ -87,7 +86,7 @@ export default function ProfilePage() {
                   Your Identity
                 </h1>
                 <p className="text-xs opacity-75">
-                  {profile.phone || "Phone verified account"}
+                  {profile.email || profile.phone || "Verified account"}
                 </p>
               </div>
             </div>
@@ -184,10 +183,7 @@ export default function ProfilePage() {
           </form>
 
           {/* Scannable Friend QR Card */}
-          <div
-            className="lg:col-span-5 rounded-3xl ink-border ink-shadow-md p-6 flex flex-col items-center text-center gap-4"
-            style={{ background: "var(--ink-surface-lowest)" }}
-          >
+          <div className="lg:col-span-5 rounded-3xl ink-border ink-shadow-md ink-glass p-6 flex flex-col items-center text-center gap-4">
             <div className="inline-flex items-center gap-1.5 text-xs font-extrabold uppercase tracking-wider text-[var(--ink-secondary)]">
               <Sparkles className="h-3.5 w-3.5" />
               Shareable Friend Card

@@ -1,6 +1,5 @@
 "use client";
 
-import React from "react";
 import { Check, Download, FileUp, X } from "lucide-react";
 import { triggerFileDownload } from "../services/media";
 import { useAppStore } from "../store/useAppStore";
