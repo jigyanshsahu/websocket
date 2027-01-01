@@ -5,8 +5,10 @@ node_modules
 .env
 .env.*
 **/.expo
+**/.next
 **/dist
 **/build
+**/*.tsbuildinfo
 *.log
 npm-debug.log*
 .DS_Store

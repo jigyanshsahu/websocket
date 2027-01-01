@@ -8,6 +8,5 @@ build/
 .env
 .env.*
 !.env.example
+data/
 backend/data/
-apps/desktop/web-dist/
-apps/desktop/dist-desktop/
