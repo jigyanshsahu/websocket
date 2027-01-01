@@ -34,13 +34,13 @@ export function KryptLogo({
         <img
           src="/krypt-logo-light.png"
           alt="KRYPT logo"
-          className="h-full w-full object-cover scale-[1.16] dark:hidden [.dark_&]:hidden [html[data-theme='dark']_&]:hidden"
+          className="h-full w-full object-cover scale-[1.16] dark:hidden"
         />
         {/* eslint-disable-next-line @next/next/no-img-element */}
         <img
           src="/krypt-logo-dark.png"
           alt="KRYPT logo"
-          className="h-full w-full object-cover scale-[1.16] hidden [html[data-theme='dark']_&]:block"
+          className="h-full w-full object-cover scale-[1.16] hidden dark:block"
         />
       </div>
       {showWordmark ? (

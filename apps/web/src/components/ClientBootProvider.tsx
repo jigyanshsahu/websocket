@@ -38,6 +38,7 @@ export function ClientBootProvider({
   useEffect(() => {
     if (typeof document === "undefined") return;
     document.documentElement.setAttribute("data-theme", appearance);
+    document.documentElement.classList.toggle("dark", appearance === "dark");
   }, [appearance]);
 
   // Capture ?connect=@username QR deep link

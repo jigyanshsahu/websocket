@@ -44,7 +44,7 @@ export function ContactCard({
             ) : null}
           </div>
           <div className="text-xs font-bold text-[var(--ink-primary)] truncate">
-            @{contact.username}
+            @{contact.username.replace(/^@+/, "")}
           </div>
           {contact.bio ? (
             <p className="text-xs opacity-75 mt-1 line-clamp-2">{contact.bio}</p>

@@ -37,7 +37,7 @@ export default function ChatsPage() {
     <AppShell>
       <div className="flex-1 min-h-0 flex overflow-hidden">
         {/* Left pane: always visible on desktop, full screen on mobile */}
-        <div className="w-full min-[900px]:w-[340px] lg:w-[380px] shrink-0 h-full overflow-hidden">
+        <div className="w-full min-[900px]:w-[320px] lg:w-[350px] xl:w-[380px] shrink-0 h-full overflow-hidden">
           <ConversationsListPane
             selectedChatId={activeChatId}
             onSelectChat={handleSelectChat}
@@ -45,7 +45,7 @@ export default function ChatsPage() {
         </div>
 
         {/* Right pane: desktop workspace thread */}
-        <div className="hidden min-[900px]:flex flex-1 min-w-0 h-full overflow-hidden flex-col">
+        <div className="hidden min-[900px]:flex flex-1 min-w-0 h-full overflow-hidden flex-col bg-black/[0.02] dark:bg-white/[0.02]">
           {activeChatId ? (
             <ChatThreadPane chatId={activeChatId} />
           ) : (

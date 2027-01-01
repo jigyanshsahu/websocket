@@ -19,6 +19,16 @@ import {
 } from "./InkPrimitives";
 import { QrFriendModal } from "./QrFriendModal";
 
+function buildGreetingKicker(): string {
+  const now = new Date();
+  const h = now.getHours();
+  const period = h < 12 ? "GOOD MORNING" : h < 18 ? "GOOD AFTERNOON" : "GOOD EVENING";
+  const dateLabel = now
+    .toLocaleDateString("en-US", { month: "short", day: "numeric" })
+    .toUpperCase();
+  return `${period} — ${dateLabel}`;
+}
+
 export function ConversationsListPane({
   selectedChatId,
   onSelectChat,
@@ -123,8 +133,12 @@ export function ConversationsListPane({
       {/* Header */}
       <div className="px-4 pt-4 pb-3 flex items-center justify-between gap-2">
         <div>
-          <h1 className="font-display text-2xl font-extrabold tracking-tight">
-            Messages
+          <div className="min-[900px]:hidden text-[10px] font-extrabold tracking-widest uppercase text-[var(--ink-secondary)] mb-0.5">
+            {buildGreetingKicker()}
+          </div>
+          <h1 className="font-display text-2xl font-black tracking-tight">
+            <span className="min-[900px]:hidden">Chats.</span>
+            <span className="hidden min-[900px]:inline">Messages</span>
           </h1>
           <p className="text-[11px] font-semibold opacity-65">
             {conversations.length} active thread
@@ -344,7 +358,7 @@ export function ConversationsListPane({
                             {f.name}
                           </div>
                           <div className="text-[11px] opacity-70 truncate">
-                            @{f.username}
+                            @{f.username.replace(/^@+/, "")}
                           </div>
                         </div>
                       </div>

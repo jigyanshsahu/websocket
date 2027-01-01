@@ -43,7 +43,7 @@ import {
   VoiceRecorderSession,
 } from "../services/voiceAudio";
 import { useAppStore } from "../store/useAppStore";
-import { LinkPreview, Message } from "../types";
+import { FileTransferItem, LinkPreview, Message } from "../types";
 import { FileTransferCard } from "./FileTransferCard";
 import {
   InkAvatar,
@@ -55,6 +55,13 @@ import { MessageBubble } from "./MessageBubble";
 import { ProfileQrMatrix } from "./ProfileQrMatrix";
 
 const EMPTY_MESSAGES: Message[] = [];
+const EMPTY_FILE_TRANSFERS: FileTransferItem[] = [];
+const KRYPTBOT_USER_ID = "00000000-0000-4000-8000-00000000b071";
+
+function formatAtHandle(raw?: string): string {
+  const clean = (raw || "").trim().replace(/^@+/, "");
+  return clean ? `@${clean}` : "";
+}
 
 export function ChatThreadPane({
   chatId,
@@ -73,7 +80,7 @@ export function ChatThreadPane({
   const hasMore = useAppStore((s) => Boolean(s.messageHasMoreByChat[chatId]));
   const loadingMore = useAppStore((s) => Boolean(s.loadingMoreByChat[chatId]));
   const fileTransfers = useAppStore(
-    (s) => s.fileTransfersByChat[chatId] || []
+    (s) => s.fileTransfersByChat[chatId] || EMPTY_FILE_TRANSFERS
   );
   const discoverContacts = useAppStore((s) => s.discoverContacts);
   const settings = useAppStore((s) => s.settings);
@@ -120,6 +127,7 @@ export function ChatThreadPane({
 
   const isGroup = Boolean(conversation?.isGroup);
   const peerId = conversation?.peerId || "";
+  const isBot = !isGroup && peerId === KRYPTBOT_USER_ID;
   const isPeerBlocked = Boolean(
     !isGroup && peerId && blockedUsers.some((u) => u.id === peerId)
   );
@@ -486,6 +494,8 @@ export function ChatThreadPane({
                 </h2>
                 {isGroup ? (
                   <InkBadge tone="secondary">Group</InkBadge>
+                ) : isBot ? (
+                  <InkBadge tone="primary">Groq AI</InkBadge>
                 ) : null}
               </div>
               <p className="text-[11px] font-semibold opacity-70 truncate">
@@ -494,14 +504,14 @@ export function ChatThreadPane({
                   : isGroup
                   ? `${conversation.memberCount || conversation.members?.length || 1} members • Sender Keys v1`
                   : conversation.online
-                  ? `@${conversation.username} • Online`
-                  : `@${conversation.username}`}
+                  ? `${formatAtHandle(conversation.username)} • Online`
+                  : formatAtHandle(conversation.username)}
               </p>
             </div>
           </div>
 
           <div className="flex items-center gap-1.5 shrink-0">
-            {!isGroup && peerId ? (
+            {!isGroup && !isBot && peerId ? (
               <button
                 type="button"
                 onClick={() => setSafetyModalOpen(true)}
@@ -547,7 +557,7 @@ export function ChatThreadPane({
               <Search className="h-4 w-4" />
             </button>
 
-            {!isGroup && !isPeerBlocked ? (
+            {!isGroup && !isBot && !isPeerBlocked ? (
               <>
                 <button
                   type="button"
@@ -680,8 +690,9 @@ export function ChatThreadPane({
         {/* Messages Scroll Viewport */}
         <div
           ref={scrollViewportRef}
-          className="flex-1 min-h-0 overflow-y-auto px-3 sm:px-5 py-4 flex flex-col gap-1"
+          className="flex-1 min-h-0 overflow-y-auto px-3 sm:px-6 py-4"
         >
+          <div className="max-w-4xl mx-auto w-full min-h-full flex flex-col gap-1">
           {hasMore ? (
             <div className="flex justify-center pb-3">
               <InkButton
@@ -734,6 +745,7 @@ export function ChatThreadPane({
               />
             ))
           )}
+          </div>
         </div>
 
         {/* Composer Banners (Reply / Edit / Link Preview / Error) */}
@@ -749,8 +761,8 @@ export function ChatThreadPane({
               <div className="flex items-center gap-2 font-bold">
                 <Ban className="h-4 w-4 shrink-0" />
                 <span>
-                  You blocked @{conversation.username}. Unblock to resume
-                  encrypted messaging and calls.
+                  You blocked {formatAtHandle(conversation.username)}. Unblock
+                  to resume encrypted messaging and calls.
                 </span>
               </div>
               <InkButton
@@ -758,7 +770,7 @@ export function ChatThreadPane({
                 variant="outline"
                 onClick={() => void unblockUser(peerId)}
               >
-                Unblock @{conversation.username}
+                Unblock {formatAtHandle(conversation.username)}
               </InkButton>
             </div>
           ) : (
@@ -979,8 +991,7 @@ export function ChatThreadPane({
       {/* Right Info / Group Drawer */}
       {infoOpen ? (
         <aside
-          className="fixed inset-0 z-30 min-[900px]:static min-[900px]:z-auto w-full min-[900px]:w-80 shrink-0 border-l-2 border-[var(--ink-border)] flex flex-col overflow-y-auto"
-          style={{ background: "var(--ink-surface-low)" }}
+          className="fixed inset-0 z-30 xl:static xl:z-auto w-full xl:w-80 shrink-0 border-l-2 border-[var(--ink-border)] flex flex-col overflow-y-auto ink-glass"
         >
           <div className="px-4 py-3 border-b-2 border-[var(--ink-border)] flex items-center justify-between">
             <span className="font-display font-extrabold text-sm">
@@ -1010,7 +1021,7 @@ export function ChatThreadPane({
               </div>
               {!isGroup ? (
                 <div className="text-xs font-bold text-[var(--ink-primary)]">
-                  @{conversation.username}
+                  {formatAtHandle(conversation.username)}
                 </div>
               ) : (
                 <div className="text-xs opacity-75">
@@ -1055,7 +1066,7 @@ export function ChatThreadPane({
                       onClick={() => void unblockUser(peerId)}
                     >
                       <Ban className="h-4 w-4" />
-                      Unblock @{conversation.username}
+                      Unblock {formatAtHandle(conversation.username)}
                     </InkButton>
                   ) : (
                     <InkButton
@@ -1064,7 +1075,7 @@ export function ChatThreadPane({
                       onClick={() => void blockUser(peerId)}
                     >
                       <Ban className="h-4 w-4" />
-                      Block @{conversation.username}
+                      Block {formatAtHandle(conversation.username)}
                     </InkButton>
                   )
                 ) : null}
@@ -1154,7 +1165,7 @@ export function ChatThreadPane({
                               ) : null}
                             </div>
                             <div className="text-[10px] opacity-70 truncate">
-                              @{m.username}
+                              {formatAtHandle(m.username)}
                             </div>
                           </div>
                         </div>
@@ -1199,7 +1210,7 @@ export function ChatThreadPane({
                         <option value="">Add friend to group...</option>
                         {nonMemberFriends.map((f) => (
                           <option key={f.id} value={f.id}>
-                            {f.name} (@{f.username})
+                            {f.name} ({formatAtHandle(f.username)})
                           </option>
                         ))}
                       </select>

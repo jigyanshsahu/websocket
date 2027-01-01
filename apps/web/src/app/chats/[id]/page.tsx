@@ -25,7 +25,7 @@ export default function ChatThreadPage({
     <AppShell hideMobileNav={true}>
       <div className="flex-1 min-h-0 flex overflow-hidden">
         {/* Desktop left conversation list */}
-        <div className="hidden min-[900px]:block w-[340px] lg:w-[380px] shrink-0 h-full overflow-hidden">
+        <div className="hidden min-[900px]:block w-[320px] lg:w-[350px] xl:w-[380px] shrink-0 h-full overflow-hidden">
           <ConversationsListPane
             selectedChatId={chatId}
             onSelectChat={(nextId) => {

@@ -11,7 +11,7 @@ export function CookieBanner() {
   if (cookieConsent !== null) return null;
 
   return (
-    <div className="fixed bottom-20 min-[900px]:bottom-5 right-4 left-4 min-[900px]:left-auto min-[900px]:max-w-md z-40">
+    <div className="fixed bottom-24 min-[900px]:bottom-20 right-4 left-4 min-[900px]:left-auto min-[900px]:right-6 min-[900px]:max-w-md z-40">
       <div
         className="rounded-2xl ink-border ink-shadow-md p-4 flex flex-col gap-3"
         style={{ background: "var(--ink-surface-lowest)" }}
