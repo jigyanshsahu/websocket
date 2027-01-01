@@ -3,10 +3,12 @@ import { config } from "./src/config.js";
 import { createApp } from "./src/app.js";
 import { closeDb, initDb } from "./src/db.js";
 import { logger } from "./src/logger.js";
+import { startCleanupScheduler } from "./src/services/cleanup.js";
 import { attachWebSocketServer } from "./src/ws/websocket.js";
 
 let shuttingDown = false;
 let exitScheduled = false;
+let stopCleanup = () => {};
 
 const app = createApp({ isShuttingDown: () => shuttingDown });
 const server = http.createServer(app);
@@ -29,6 +31,7 @@ function shutdown(signal) {
     }, config.shutdownTimeout);
     forceTimer.unref();
 
+    stopCleanup();
     closeWebSocketServer(() => {
         server.close(async () => {
             try {
@@ -59,6 +62,7 @@ process.on("uncaughtException", (err) => {
 
 async function start() {
     await initDb();
+    stopCleanup = startCleanupScheduler();
     server.listen(config.port, config.host, () => {
         logger.info("Server listening", {
             host: config.host,

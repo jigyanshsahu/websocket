@@ -1,7 +1,12 @@
 import crypto from "crypto";
 import { config } from "../config.js";
 import { prisma } from "../db.js";
-import { logger, maskPhone } from "../logger.js";
+import { logger, maskEmail, maskPhone } from "../logger.js";
+import {
+    createResendOtpProvider,
+    createSmtpOtpProvider,
+    resolveSmtpSettings,
+} from "./email.js";
 
 const MAX_OTP_ATTEMPTS = 5;
 
@@ -65,16 +70,49 @@ export function createTwilioOtpProvider({
 export function createDevOtpProvider() {
     return {
         name: "dev",
-        async sendOtp(phone, code) {
+        async sendOtp(target, code) {
             logger.info("Dev OTP issued", {
-                phone: maskPhone(phone),
+                target: String(target).includes("@")
+                    ? maskEmail(target)
+                    : maskPhone(target),
                 otpLength: String(code).length,
             });
         },
     };
 }
 
-export function resolveOtpProvider(cfg = config) {
+function hasRealEmailProvider(cfg = config) {
+    return Boolean(
+        (cfg.resendApiKey && (cfg.emailFrom || cfg.smtpFrom)) ||
+            resolveSmtpSettings(cfg).configured
+    );
+}
+
+export function resolveOtpProvider(cfg = config, channel = "phone") {
+    const smtpSettings = resolveSmtpSettings(cfg);
+    const hasResend = Boolean(
+        cfg.resendApiKey && (cfg.emailFrom || cfg.smtpFrom)
+    );
+
+    if (cfg.otpProvider === "resend") {
+        if (hasResend || cfg.isProduction) {
+            return createResendOtpProvider({ cfg });
+        }
+        return createDevOtpProvider();
+    }
+    if (
+        channel === "email" ||
+        cfg.otpProvider === "smtp" ||
+        cfg.otpProvider === "email"
+    ) {
+        if (hasResend && !smtpSettings.configured) {
+            return createResendOtpProvider({ cfg });
+        }
+        if (smtpSettings.configured || cfg.isProduction) {
+            return createSmtpOtpProvider({ cfg });
+        }
+        return createDevOtpProvider();
+    }
     if (cfg.otpProvider === "twilio") {
         return createTwilioOtpProvider({
             accountSid: cfg.twilioAccountSid,
@@ -85,12 +123,24 @@ export function resolveOtpProvider(cfg = config) {
     return createDevOtpProvider();
 }
 
+export function otpStorageKey(target, channel = "phone") {
+    if (channel === "email") {
+        return `email:${String(target).trim().toLowerCase()}`;
+    }
+    return String(target);
+}
+
 export async function issueOtpChallenge(
-    phone,
-    { provider = resolveOtpProvider(), cfg = config } = {}
+    target,
+    {
+        channel = String(target).includes("@") ? "email" : "phone",
+        provider = resolveOtpProvider(config, String(target).includes("@") ? "email" : "phone"),
+        cfg = config,
+    } = {}
 ) {
+    const storageKey = otpStorageKey(target, channel);
     const existing = await prisma.otpChallenge.findUnique({
-        where: { phone },
+        where: { phone: storageKey },
         select: { lastSentAt: true },
     });
     if (existing) {
@@ -109,15 +159,16 @@ export async function issueOtpChallenge(
         }
     }
 
-    const code = generateOtpCode(cfg.isProduction, cfg.devOtpCode);
-    const codeHash = hashOtp(phone, code, cfg.authSecret);
+    const usingRealProvider = provider.name !== "dev";
+    const code = generateOtpCode(cfg.isProduction || usingRealProvider, cfg.devOtpCode);
+    const codeHash = hashOtp(storageKey, code, cfg.authSecret);
     const now = new Date();
     const expiresAt = new Date(now.getTime() + cfg.otpTtlMs);
 
     await prisma.otpChallenge.upsert({
-        where: { phone },
+        where: { phone: storageKey },
         create: {
-            phone,
+            phone: storageKey,
             codeHash,
             expiresAt,
             attempts: 0,
@@ -131,40 +182,50 @@ export async function issueOtpChallenge(
         },
     });
 
-    await provider.sendOtp(phone, code);
+    await provider.sendOtp(target, code);
 
     return {
         ok: true,
-        demoCode: cfg.isProduction ? undefined : code,
+        demoCode: cfg.isProduction || usingRealProvider ? undefined : code,
     };
 }
 
-export async function verifyOtpChallenge(phone, rawCode, cfg = config) {
+export async function verifyOtpChallenge(
+    target,
+    rawCode,
+    cfg = config,
+    {
+        channel = String(target).includes("@") ? "email" : "phone",
+        allowDevFallback = !hasRealEmailProvider(cfg),
+    } = {}
+) {
+    const storageKey = otpStorageKey(target, channel);
     const code = String(rawCode || "").replace(/\D/g, "");
     if (code.length !== 6) {
         return { ok: false, error: "Enter a 6-digit verification code" };
     }
 
-    // Universal dev OTP fallback is only permitted outside production
-    if (!cfg.isProduction && code === cfg.devOtpCode) {
-        await prisma.otpChallenge.deleteMany({ where: { phone } }).catch(() => {});
+    // Universal dev OTP fallback is only permitted outside production when no real SMTP/provider is active
+    if (!cfg.isProduction && allowDevFallback && code === cfg.devOtpCode) {
+        await prisma.otpChallenge.deleteMany({ where: { phone: storageKey } }).catch(() => {});
         return { ok: true };
     }
 
     const challenge = await prisma.otpChallenge.findUnique({
-        where: { phone },
+        where: { phone: storageKey },
     });
     if (!challenge) {
         return {
             ok: false,
-            error: cfg.isProduction
-                ? "Invalid or expired verification code. Request a new code."
-                : `Invalid code. Use ${cfg.devOtpCode} or request a new code.`,
+            error:
+                cfg.isProduction || !allowDevFallback
+                    ? "Invalid or expired verification code. Request a new code."
+                    : `Invalid code. Use ${cfg.devOtpCode} or request a new code.`,
         };
     }
 
     if (Date.now() > challenge.expiresAt.getTime()) {
-        await prisma.otpChallenge.deleteMany({ where: { phone } }).catch(() => {});
+        await prisma.otpChallenge.deleteMany({ where: { phone: storageKey } }).catch(() => {});
         return {
             ok: false,
             error: "Verification code expired. Request a new code.",
@@ -173,23 +234,23 @@ export async function verifyOtpChallenge(phone, rawCode, cfg = config) {
 
     const nextAttempts = challenge.attempts + 1;
     if (nextAttempts > MAX_OTP_ATTEMPTS) {
-        await prisma.otpChallenge.deleteMany({ where: { phone } }).catch(() => {});
+        await prisma.otpChallenge.deleteMany({ where: { phone: storageKey } }).catch(() => {});
         return { ok: false, error: "Too many attempts. Request a new code." };
     }
 
-    const actual = Buffer.from(hashOtp(phone, code, cfg.authSecret));
+    const actual = Buffer.from(hashOtp(storageKey, code, cfg.authSecret));
     const expected = Buffer.from(challenge.codeHash);
     if (
         actual.length !== expected.length ||
         !crypto.timingSafeEqual(actual, expected)
     ) {
         await prisma.otpChallenge.update({
-            where: { phone },
+            where: { phone: storageKey },
             data: { attempts: nextAttempts },
         });
         return { ok: false, error: "Invalid verification code" };
     }
 
-    await prisma.otpChallenge.deleteMany({ where: { phone } });
+    await prisma.otpChallenge.deleteMany({ where: { phone: storageKey } });
     return { ok: true };
 }

@@ -180,6 +180,12 @@ export async function saveLocalEncryptedBlob(token, bodyBuffer, cfg = config) {
     if (bodyBuffer.length > cfg.mediaMaxBytes) {
         return { error: "Attachment exceeds max size", status: 413 };
     }
+    if (
+        Number.isFinite(Number(payload.maxBytes)) &&
+        bodyBuffer.length > Number(payload.maxBytes) + 1024
+    ) {
+        return { error: "Attachment exceeds authorized upload size", status: 413 };
+    }
 
     const filePath = getLocalObjectPath(payload.key, cfg.mediaLocalDir);
     await fs.mkdir(path.dirname(filePath), { recursive: true });

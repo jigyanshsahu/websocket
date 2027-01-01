@@ -6,9 +6,11 @@ import {
     createSession,
     createUser,
     extractToken,
+    findUserByEmail,
     findUserByPhone,
     isUsernameAvailable,
     listUserSessions,
+    normalizeEmail,
     normalizePhone,
     requireAuth,
     revokeOtherSessions,
@@ -36,10 +38,15 @@ export function createAuthRouter({
         windowMs: 15 * 60_000,
         max: 6,
         keyGenerator: (req) => {
-            const { countryCode = "+1", phone = "" } = req.body || {};
-            return normalizePhone(countryCode, phone) || req.ip || "unknown";
+            const { countryCode = "+1", phone = "", email = "" } = req.body || {};
+            return (
+                normalizeEmail(email) ||
+                normalizePhone(countryCode, phone) ||
+                req.ip ||
+                "unknown"
+            );
         },
-        message: "Too many verification codes requested for this phone number.",
+        message: "Too many verification codes requested for this contact.",
     }),
     authVerifyLimiter = createRateLimiter({
         windowMs: 15 * 60_000,
@@ -49,33 +56,71 @@ export function createAuthRouter({
 } = {}) {
     const router = express.Router();
 
+    function resolveTarget(body = {}) {
+        if (body.email !== undefined && String(body.email).trim() !== "") {
+            const email = normalizeEmail(body.email);
+            if (!email) {
+                return { error: "Enter a valid email address" };
+            }
+            return { channel: "email", target: email };
+        }
+        const normalized = normalizePhone(body.countryCode || "+1", body.phone);
+        if (!normalized) {
+            return { error: "Enter a valid phone number or email address" };
+        }
+        return { channel: "phone", target: normalized };
+    }
+
     router.post(
         "/request-otp",
         otpIpLimiter,
         otpPhoneLimiter,
         async (req, res) => {
-            const { countryCode = "+1", phone, mode = "login" } = req.body || {};
-            const normalized = normalizePhone(countryCode, phone);
-            if (!normalized) {
-                res.status(400).json({ error: "Enter a valid phone number" });
+            const { mode = "login" } = req.body || {};
+            const resolved = resolveTarget(req.body);
+            if (resolved.error) {
+                res.status(400).json({ error: resolved.error });
                 return;
             }
 
-            const existing = await findUserByPhone(normalized);
+            const { channel, target } = resolved;
+            const existing =
+                channel === "email"
+                    ? await findUserByEmail(target)
+                    : await findUserByPhone(target);
+
             if (mode === "login" && !existing) {
                 res.status(404).json({
-                    error: "No account found for this phone number. Please create an account.",
+                    error:
+                        channel === "email"
+                            ? "No account found for this email. Please create an account."
+                            : "No account found for this phone number. Please create an account.",
                 });
                 return;
             }
             if (mode === "register" && existing) {
                 res.status(409).json({
-                    error: "An account already exists for this phone number. Please log in.",
+                    error:
+                        channel === "email"
+                            ? "An account already exists for this email. Please log in."
+                            : "An account already exists for this phone number. Please log in.",
                 });
                 return;
             }
 
-            const issued = await issueOtpChallenge(normalized);
+            let issued;
+            try {
+                issued = await issueOtpChallenge(target, { channel });
+            } catch (err) {
+                res.status(502).json({
+                    error:
+                        err instanceof Error
+                            ? err.message
+                            : "Failed to deliver verification code",
+                });
+                return;
+            }
+
             if (!issued.ok) {
                 if (issued.retryAfterSeconds) {
                     res.setHeader(
@@ -89,7 +134,8 @@ export function createAuthRouter({
 
             res.json({
                 sent: true,
-                phone: normalized,
+                channel,
+                ...(channel === "email" ? { email: target } : { phone: target }),
                 expiresInSeconds: Math.floor(config.otpTtlMs / 1000),
                 ...(issued.demoCode ? { demoCode: issued.demoCode } : {}),
             });
@@ -97,60 +143,92 @@ export function createAuthRouter({
     );
 
     router.post("/login", authVerifyLimiter, async (req, res) => {
-        const { countryCode = "+1", phone, code } = req.body || {};
-        const normalized = normalizePhone(countryCode, phone);
-        if (!normalized) {
-            res.status(400).json({ error: "Enter a valid phone number" });
+        const { code } = req.body || {};
+        const resolved = resolveTarget(req.body);
+        if (resolved.error) {
+            res.status(400).json({ error: resolved.error });
             return;
         }
 
-        const user = await findUserByPhone(normalized);
+        const { channel, target } = resolved;
+        const user =
+            channel === "email"
+                ? await findUserByEmail(target)
+                : await findUserByPhone(target);
         if (!user) {
             res.status(404).json({
-                error: "No account found for this phone number",
+                error:
+                    channel === "email"
+                        ? "No account found for this email address"
+                        : "No account found for this phone number",
             });
             return;
         }
 
-        const check = await verifyOtpChallenge(normalized, code);
+        const check = await verifyOtpChallenge(target, code, config, {
+            channel,
+        });
         if (!check.ok) {
             res.status(401).json({ error: check.error });
             return;
         }
 
         const { token } = await createSession(user.id, req);
-        const freshUser = await findUserByPhone(normalized);
+        const freshUser =
+            channel === "email"
+                ? await findUserByEmail(target)
+                : await findUserByPhone(target);
         setSessionCookie(req, res, token);
         res.json({ user: toPublicUser(freshUser || user), token });
     });
 
     router.post("/register/verify-otp", authVerifyLimiter, async (req, res) => {
-        const { countryCode = "+1", phone, code } = req.body || {};
-        const normalized = normalizePhone(countryCode, phone);
-        if (!normalized) {
-            res.status(400).json({ error: "Enter a valid phone number" });
+        const { code } = req.body || {};
+        const resolved = resolveTarget(req.body);
+        if (resolved.error) {
+            res.status(400).json({ error: resolved.error });
             return;
         }
 
-        if (await findUserByPhone(normalized)) {
-            res.status(409).json({ error: "Phone number is already registered" });
+        const { channel, target } = resolved;
+        const existing =
+            channel === "email"
+                ? await findUserByEmail(target)
+                : await findUserByPhone(target);
+        if (existing) {
+            res.status(409).json({
+                error:
+                    channel === "email"
+                        ? "Email address is already registered"
+                        : "Phone number is already registered",
+            });
             return;
         }
 
-        const check = await verifyOtpChallenge(normalized, code);
+        const check = await verifyOtpChallenge(target, code, config, {
+            channel,
+        });
         if (!check.ok) {
             res.status(401).json({ error: check.error });
             return;
         }
 
         const registrationToken = signToken(
-            { type: "registration", phone: normalized },
+            {
+                type: "registration",
+                ...(channel === "email" ? { email: target } : { phone: target }),
+            },
             15 * 60 * 1000
         );
-        res.json({ verified: true, phone: normalized, registrationToken });
+        res.json({
+            verified: true,
+            channel,
+            ...(channel === "email" ? { email: target } : { phone: target }),
+            registrationToken,
+        });
     });
 
-    router.get("/check-username", async (req, res) => {
+    router.get("/check-username", authVerifyLimiter, async (req, res) => {
         const raw =
             typeof req.query.username === "string" ? req.query.username : "";
         const clean = sanitizeUsername(raw);
@@ -171,16 +249,23 @@ export function createAuthRouter({
     router.post("/register/complete", authVerifyLimiter, async (req, res) => {
         const { registrationToken, fullName, username } = req.body || {};
         const regPayload = verifyToken(registrationToken);
-        if (!regPayload || regPayload.type !== "registration" || !regPayload.phone) {
+        if (
+            !regPayload ||
+            regPayload.type !== "registration" ||
+            (!regPayload.phone && !regPayload.email)
+        ) {
             res.status(401).json({
-                error: "Registration session expired. Please verify your phone again.",
+                error: "Registration session expired. Please verify your contact again.",
             });
             return;
         }
 
-        if (await findUserByPhone(regPayload.phone)) {
+        if (
+            (regPayload.phone && (await findUserByPhone(regPayload.phone))) ||
+            (regPayload.email && (await findUserByEmail(regPayload.email)))
+        ) {
             res.status(409).json({
-                error: "Account already exists for this phone number",
+                error: "Account already exists for this contact",
             });
             return;
         }
@@ -203,6 +288,7 @@ export function createAuthRouter({
 
         const created = await createUser({
             phone: regPayload.phone,
+            email: regPayload.email,
             name,
             username: cleanUsername,
         });

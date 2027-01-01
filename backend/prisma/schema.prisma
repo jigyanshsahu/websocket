@@ -8,7 +8,8 @@ datasource db {
 
 model User {
   id              String    @id @db.Uuid
-  phone           String    @unique @db.VarChar(24)
+  phone           String?   @unique @db.VarChar(24)
+  email           String?   @unique @db.VarChar(255)
   name            String    @db.VarChar(120)
   username        String    @unique @db.VarChar(32)
   bio             String    @default("New on KRYPT.") @db.Text
@@ -40,7 +41,7 @@ model User {
 }
 
 model OtpChallenge {
-  phone      String   @id @db.VarChar(24)
+  phone      String   @id @db.VarChar(255)
   codeHash   String   @map("code_hash") @db.VarChar(128)
   expiresAt  DateTime @map("expires_at") @db.Timestamptz
   attempts   Int      @default(0)

@@ -1,4 +1,26 @@
 import crypto from "crypto";
+import fs from "fs";
+import path from "path";
+import { fileURLToPath } from "url";
+
+const __configDir = path.dirname(fileURLToPath(import.meta.url));
+for (const candidate of [
+    path.resolve(__configDir, "../.env"),
+    path.resolve(__configDir, "../../.env"),
+]) {
+    if (
+        process.env.NODE_ENV !== "test" &&
+        typeof process.loadEnvFile === "function" &&
+        fs.existsSync(candidate)
+    ) {
+        try {
+            process.loadEnvFile(candidate);
+        } catch {
+            // Ignore malformed .env line errors and keep existing env vars
+        }
+        break;
+    }
+}
 
 const DEFAULT_DEV_AUTH_SECRET = "krypt-dev-auth-secret-change-in-prod";
 
@@ -78,6 +100,40 @@ export function loadConfig(env = process.env) {
                 "TWILIO_ACCOUNT_SID, TWILIO_AUTH_TOKEN, and TWILIO_FROM_NUMBER are required when OTP_PROVIDER=twilio in production"
             );
         }
+        if (
+            (otpProvider === "smtp" || otpProvider === "email") &&
+            (!env.SMTP_USER || !env.SMTP_PASS)
+        ) {
+            throw new Error(
+                "SMTP_USER and SMTP_PASS are required when OTP_PROVIDER=smtp in production"
+            );
+        }
+        if (
+            otpProvider === "resend" &&
+            (!env.RESEND_API_KEY || !env.EMAIL_FROM)
+        ) {
+            throw new Error(
+                "RESEND_API_KEY and EMAIL_FROM are required when OTP_PROVIDER=resend in production"
+            );
+        }
+        if (
+            !env.S3_ENDPOINT ||
+            !env.S3_BUCKET ||
+            !env.S3_ACCESS_KEY ||
+            !env.S3_SECRET_KEY
+        ) {
+            throw new Error(
+                "S3_ENDPOINT, S3_BUCKET, S3_ACCESS_KEY, and S3_SECRET_KEY are required in production"
+            );
+        }
+        if (
+            parseBoolean(env.PUSH_ENABLED, true) &&
+            (!env.VAPID_PUBLIC_KEY || !env.VAPID_PRIVATE_KEY)
+        ) {
+            throw new Error(
+                "VAPID_PUBLIC_KEY and VAPID_PRIVATE_KEY are required in production when PUSH_ENABLED is true"
+            );
+        }
     }
 
     return Object.freeze({
@@ -106,6 +162,17 @@ export function loadConfig(env = process.env) {
         twilioAccountSid: env.TWILIO_ACCOUNT_SID || "",
         twilioAuthToken: env.TWILIO_AUTH_TOKEN || "",
         twilioFromNumber: env.TWILIO_FROM_NUMBER || "",
+        smtpHost: env.SMTP_HOST || "",
+        smtpPort: env.SMTP_PORT ? parsePositiveInt(env.SMTP_PORT, 0) : 0,
+        smtpSecure:
+            env.SMTP_SECURE !== undefined && env.SMTP_SECURE !== ""
+                ? parseBoolean(env.SMTP_SECURE, false)
+                : undefined,
+        smtpUser: env.SMTP_USER || "",
+        smtpPass: env.SMTP_PASS || "",
+        smtpFrom: env.SMTP_FROM || "",
+        resendApiKey: String(env.RESEND_API_KEY || "").trim(),
+        emailFrom: String(env.EMAIL_FROM || env.SMTP_FROM || "").trim(),
         seedDemoData: parseBoolean(env.SEED_DEMO_DATA, false),
         sessionCookieName: "krypt_session",
         databaseUrl:

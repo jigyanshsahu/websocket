@@ -15,6 +15,8 @@ const SENSITIVE_KEYS = new Set([
     "secret",
     "authsecret",
     "password",
+    "smtppass",
+    "resendapikey",
     "code",
     "democode",
     "otp",
@@ -26,6 +28,14 @@ export function maskPhone(phone) {
     const str = String(phone || "");
     if (str.length <= 6) return "***";
     return `${str.slice(0, 4)}***${str.slice(-4)}`;
+}
+
+export function maskEmail(email) {
+    const str = String(email || "").trim();
+    const at = str.indexOf("@");
+    if (at <= 1) return "***";
+    const local = str.slice(0, at);
+    return `${local.slice(0, Math.min(2, local.length))}***@${str.slice(at + 1)}`;
 }
 
 export function redactValue(value, depth = 0) {
@@ -47,6 +57,8 @@ export function redactValue(value, depth = 0) {
                 out[k] = "[REDACTED]";
             } else if (lower === "phone" && typeof v === "string") {
                 out[k] = maskPhone(v);
+            } else if (lower === "email" && typeof v === "string") {
+                out[k] = maskEmail(v);
             } else {
                 out[k] = redactValue(v, depth + 1);
             }

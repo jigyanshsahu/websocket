@@ -388,7 +388,18 @@ export function createChatRouter() {
         async (req, res) => {
             const { senderSessionId, epoch, keyId, distributions } =
                 req.body || {};
-            const sessionId = senderSessionId || req.user.sessionId;
+            const authSessionId = req.tokenPayload?.jti;
+            if (
+                senderSessionId &&
+                authSessionId &&
+                senderSessionId !== authSessionId
+            ) {
+                res.status(403).json({
+                    error: "Cannot publish sender keys for another session",
+                });
+                return;
+            }
+            const sessionId = authSessionId || senderSessionId;
             const result = await publishGroupSenderKeys({
                 conversationId: req.params.id,
                 senderUserId: req.user.id,
@@ -419,10 +430,22 @@ export function createChatRouter() {
         "/conversations/:id/sender-keys",
         requireAuth,
         async (req, res) => {
-            const sessionId =
+            const requestedSessionId =
                 typeof req.query.sessionId === "string" && req.query.sessionId
                     ? req.query.sessionId
-                    : req.user.sessionId;
+                    : null;
+            const authSessionId = req.tokenPayload?.jti;
+            if (
+                requestedSessionId &&
+                authSessionId &&
+                requestedSessionId !== authSessionId
+            ) {
+                res.status(403).json({
+                    error: "Cannot read sender keys belonging to another session",
+                });
+                return;
+            }
+            const sessionId = authSessionId || requestedSessionId;
             const result = await fetchGroupSenderKeysForDevice({
                 conversationId: req.params.id,
                 userId: req.user.id,

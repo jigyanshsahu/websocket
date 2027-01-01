@@ -10,7 +10,8 @@ function mapUserRow(row) {
     if (!row) return null;
     return {
         id: row.id,
-        phone: row.phone,
+        phone: row.phone || undefined,
+        email: row.email || undefined,
         name: row.name,
         username: row.username,
         bio: row.bio,
@@ -52,6 +53,13 @@ export function normalizePhone(countryCode = "+1", rawPhone = "") {
         return null;
     }
     return `+${codeDigits}${phoneDigits}`;
+}
+
+export function normalizeEmail(rawEmail = "") {
+    const clean = String(rawEmail || "").trim().toLowerCase();
+    if (!clean || clean.length > 255) return null;
+    if (!/^[^\s@]+@[^\s@]+\.[^\s@]+$/.test(clean)) return null;
+    return clean;
 }
 
 export function sanitizeUsername(raw = "") {
@@ -198,8 +206,18 @@ export async function findUserById(userId) {
 }
 
 export async function findUserByPhone(phone) {
+    if (!phone) return null;
     const row = await prisma.user.findUnique({
         where: { phone },
+        include: USER_COUNTS_INCLUDE,
+    });
+    return mapUserRow(row);
+}
+
+export async function findUserByEmail(email) {
+    if (!email) return null;
+    const row = await prisma.user.findUnique({
+        where: { email },
         include: USER_COUNTS_INCLUDE,
     });
     return mapUserRow(row);
@@ -223,14 +241,15 @@ function isUniqueConstraintError(err) {
     return Boolean(err && (err.code === "P2002" || err.code === "23505"));
 }
 
-export async function createUser({ phone, name, username }) {
+export async function createUser({ phone, email, name, username }) {
     const cleanUsername = sanitizeUsername(username);
     const id = crypto.randomUUID();
     try {
         const created = await prisma.user.create({
             data: {
                 id,
-                phone,
+                phone: phone || null,
+                email: email || null,
                 name: String(name || "").trim(),
                 username: cleanUsername,
             },
@@ -243,6 +262,9 @@ export async function createUser({ phone, name, username }) {
             ).toLowerCase();
             if (target.includes("phone")) {
                 return { error: "Phone number is already registered" };
+            }
+            if (target.includes("email")) {
+                return { error: "Email address is already registered" };
             }
             return { error: "Username is already taken" };
         }
@@ -487,6 +509,7 @@ export function toPublicUser(user) {
     return {
         id: user.id,
         phone: user.phone,
+        email: user.email,
         name: user.name,
         username: user.username,
         bio: user.bio,

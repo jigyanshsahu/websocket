@@ -10,6 +10,9 @@ import {
 } from "../src/middleware/rateLimit.js";
 import { createTwilioOtpProvider } from "../src/services/otp.js";
 import { createApp } from "../src/app.js";
+import { signToken } from "../src/services/auth.js";
+import { saveLocalEncryptedBlob } from "../src/services/media.js";
+import { runDatabaseCleanup } from "../src/services/cleanup.js";
 import { attachWebSocketServer } from "../src/ws/websocket.js";
 
 test("loadConfig fails fast in production when secrets, CORS, or OTP provider are insecure", () => {
@@ -59,6 +62,13 @@ test("loadConfig fails fast in production when secrets, CORS, or OTP provider ar
         TWILIO_ACCOUNT_SID: "AC123",
         TWILIO_AUTH_TOKEN: "tok",
         TWILIO_FROM_NUMBER: "+15550001111",
+        S3_ENDPOINT: "https://r2.example.com",
+        S3_BUCKET: "krypt-media",
+        S3_ACCESS_KEY: "ak",
+        S3_SECRET_KEY: "sk",
+        PUSH_ENABLED: "true",
+        VAPID_PUBLIC_KEY: "pub",
+        VAPID_PRIVATE_KEY: "priv",
     });
     assert.equal(valid.isProduction, true);
     assert.deepEqual(valid.corsOrigins, [
@@ -151,6 +161,25 @@ test("legacy routes are removed and unauthenticated WebSocket connections are cl
             );
         }
 
+        // Unauthenticated protected REST routes must return 401
+        for (const [method, apiPath] of [
+            ["GET", "/api/auth/me"],
+            ["GET", "/api/conversations"],
+            ["GET", "/api/users/discover"],
+            ["GET", "/api/connections/pending"],
+            ["GET", "/api/keys/backup"],
+            ["GET", "/api/notifications/subscriptions"],
+            ["POST", "/api/media/presign-upload"],
+            ["PUT", "/api/conversations/00000000-0000-4000-8000-000000000001/sender-keys"],
+        ]) {
+            const res = await fetch(`http://127.0.0.1:${port}${apiPath}`, { method });
+            assert.equal(
+                res.status,
+                401,
+                `${method} ${apiPath} should require authentication (401)`
+            );
+        }
+
         // Sending a message without first authenticating must close with 4001
         const ws = new WebSocket(`ws://127.0.0.1:${port}/ws?token=ignored-query-token`);
         const closed = await new Promise((resolve) => {
@@ -165,4 +194,73 @@ test("legacy routes are removed and unauthenticated WebSocket connections are cl
             closeWebSocketServer(() => server.close(resolve))
         );
     }
+});
+
+test("saveLocalEncryptedBlob enforces signed upload token maxBytes quota", async () => {
+    const uploadToken = signToken(
+        {
+            type: "media_upload",
+            sub: "00000000-0000-4000-8000-000000000001",
+            key: "attachments/00000000-0000-4000-8000-000000000001/00000000-0000-4000-8000-000000000002.enc",
+            maxBytes: 128,
+        },
+        60_000
+    );
+    const oversized = Buffer.alloc(4096, 1);
+    const res = await saveLocalEncryptedBlob(uploadToken, oversized);
+    assert.equal(res.status, 413);
+    assert.match(res.error, /authorized upload size/i);
+});
+
+
+test("loadConfig fails fast in production when Resend, S3, or VAPID env vars are missing", () => {
+    const baseProd = {
+        NODE_ENV: "production",
+        AUTH_SECRET: "x".repeat(40),
+        CORS_ORIGIN: "https://krypt.app",
+        OTP_PROVIDER: "resend",
+        RESEND_API_KEY: "re_123",
+        EMAIL_FROM: "noreply@krypt.app",
+        S3_ENDPOINT: "https://r2.example.com",
+        S3_BUCKET: "krypt-media",
+        S3_ACCESS_KEY: "ak",
+        S3_SECRET_KEY: "sk",
+        PUSH_ENABLED: "true",
+        VAPID_PUBLIC_KEY: "pub",
+        VAPID_PRIVATE_KEY: "priv",
+    };
+
+    assert.doesNotThrow(() => loadConfig(baseProd));
+    assert.throws(() => loadConfig({ ...baseProd, RESEND_API_KEY: "" }), /RESEND_API_KEY/);
+    assert.throws(() => loadConfig({ ...baseProd, S3_BUCKET: "" }), /S3_BUCKET/);
+    assert.throws(() => loadConfig({ ...baseProd, VAPID_PRIVATE_KEY: "" }), /VAPID_PRIVATE_KEY/);
+});
+
+test("runDatabaseCleanup purges expired OTPs, revoked/stale sessions, and old used OPKs", async () => {
+    const calls = {};
+    const mockDb = {
+        otpChallenge: {
+            deleteMany: async (args) => {
+                calls.otp = args;
+                return { count: 2 };
+            },
+        },
+        userSession: {
+            deleteMany: async (args) => {
+                calls.session = args;
+                return { count: 3 };
+            },
+        },
+        oneTimePreKey: {
+            deleteMany: async (args) => {
+                calls.opk = args;
+                return { count: 4 };
+            },
+        },
+    };
+    const res = await runDatabaseCleanup({ db: mockDb, now: new Date("2026-12-31T12:00:00Z") });
+    assert.deepEqual(res, { deletedOtps: 2, deletedSessions: 3, deletedUsedOpks: 4 });
+    assert.ok(calls.otp.where.expiresAt.lt instanceof Date);
+    assert.ok(Array.isArray(calls.session.where.OR));
+    assert.ok(calls.opk.where.usedAt.lt instanceof Date);
 });
