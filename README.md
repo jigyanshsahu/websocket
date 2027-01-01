@@ -1,6 +1,6 @@
 # KRYPT — Encrypted Offline-First Real-Time Messaging App
 
-**KRYPT** is a full-stack, end-to-end encrypted (E2EE), offline-first **1-to-1 and group messaging application** built around an **InkPop** gradient editorial design system across a **Next.js App Router Web & Mobile-Browser app (`apps/web`)**, **Mobile Native / Expo (`apps/mobile`)**, and **Electron Desktop (`apps/desktop`)**. It pairs an **Express 5 + WebSocket (`ws`) + Prisma 7 + PostgreSQL 16** backend (with **MinIO/S3** encrypted media storage, **Coturn** STUN/TURN, **VAPID Web Push / Expo Push**, and an SSRF-hardened link preview proxy) with browser IndexedDB (`idb`) / native SQLite offline caching and encrypted search.
+**KRYPT** is a full-stack, end-to-end encrypted (E2EE), offline-first **1-to-1 and group messaging application** built around an **InkPop** gradient editorial design system across a **Next.js Web & Mobile-Browser app (`apps/web`)** and **Mobile Native / Expo (`apps/mobile`)**. It pairs an **Express 5 + WebSocket (`ws`) + Prisma 7 + PostgreSQL 16** backend (with **MinIO/S3** encrypted media storage, **Coturn** STUN/TURN, **VAPID Web Push / Expo Push**, and an SSRF-hardened link preview proxy) with browser IndexedDB (`idb`) / native SQLite offline caching and encrypted search.
 
 ---
 
@@ -9,6 +9,8 @@
 - [Monorepo Structure](#monorepo-structure)
 - [Tech Stack](#tech-stack)
 - [System Architecture](#system-architecture)
+- [Ports & Running Services](#ports--running-services)
+- [What This Project Needs (Prerequisites & Production Checklist)](#what-this-project-needs-prerequisites--production-checklist)
 - [Completed Features](#completed-features)
 - [Database Schemas (PostgreSQL & Client SQLite)](#database-schemas-postgresql--client-sqlite)
 - [API & WebSocket Reference](#api--websocket-reference)
@@ -35,12 +37,11 @@
 │   │   ├── test/                # Node unit tests for proxy & routing (web.unit.test.mjs)
 │   │   ├── server.mjs           # Next.js runtime + same-origin HTTP (/api/*) & WS (/ws) reverse proxy
 │   │   └── Dockerfile           # Multi-stage Node 22 container image serving :8081
-│   ├── mobile/                  # @my-chat-app/mobile (Expo Router 58: Mobile + Responsive Desktop Web)
+│   ├── mobile/                  # @my-chat-app/mobile (Expo Router 58 + NativeWind v5: iOS / Android)
 │   │   ├── app/                 # File-based routes: Landing (/), Auth (login, register-step-1/2),
 │   │   │                        # Tabs (index, discover, profile), chat/[id], settings
-│   │   ├── components/          # UI modules (DesktopSidebar, ConversationsListPane, ChatThreadPane,
-│   │   │                        # MessageBubble, ConversationRow, CallOverlay, FileTransferCard,
-│   │   │                        # ProfileQrMatrix, QrFriendModal, InkModal, InkButton, OfflineStatusBanner, etc.)
+│   │   ├── components/          # UI modules (InkButton, InkBadge, CookieBanner, OfflineStatusBanner,
+│   │   │                        # ConversationsListPane, ChatThreadPane, MessageBubble, QrFriendModal, etc.)
 │   │   ├── constants/           # InkPop tokens (Colors, InkGradients, FontFamilies, Radii, inkShadow)
 │   │   ├── db/                  # Drizzle ORM client & SQLite schema (client.ts, schema.ts)
 │   │   ├── hooks/               # useAppFonts, useDebounce, useResponsiveLayout
@@ -48,11 +49,8 @@
 │   │   ├── services/            # api, socket, crypto (X3DH / Double Ratchet / Sender Keys / Safety),
 │   │   │                        # links, media, voiceAudio, sqliteCache, offlineStorage, network,
 │   │   │                        # notifications, cookies, webrtcCall, webrtcTransfer, iceConfig
-│   │   └── store/               # Zustand global state + offline outbox sync engine (useAppStore.ts)
-│   └── desktop/                 # @my-chat-app/desktop (Electron Desktop App: loopback proxy, tray, deep links)
-│       ├── electron/            # main.cjs, preload.cjs, server.mjs, deepLink.mjs, windowState.mjs, securityConfig.mjs
-│       ├── scripts/             # prepare-web.mjs (bundles Expo web dist + icon for packaging)
-│       └── test/                # Node unit tests (desktop.unit.test.mjs)
+│   │   ├── store/               # Zustand global state + offline outbox sync engine (useAppStore.ts)
+│   │   └── global.css           # NativeWind v5 + Tailwind v4 theme layer & InkPop design tokens
 ├── backend/                     # @my-chat-app/backend (Express 5 + ws + Prisma 7 + Postgres)
 │   ├── prisma/
 │   │   ├── schema.prisma        # PostgreSQL relational schema
@@ -69,7 +67,7 @@
 │   │   └── seed.js              # Optional demo data seeder
 │   ├── test/                    # Unit & DB integration tests (auth, e2ee, groups, hardening, links, prekeys, push)
 │   └── server.js                # HTTP + WS bootstrap & graceful shutdown
-├── docker-compose.yml           # Postgres 16, MinIO (pgsty/minio + pgsty/mc init), Coturn, server, nginx client
+├── docker-compose.yml           # Postgres 16, MinIO (pgsty/minio + pgsty/mc init), Coturn, server, apps/web client
 ├── Dockerfile.server            # Backend container image
 └── package.json                 # npm workspaces root
 ```
@@ -81,16 +79,15 @@
 | Layer | Technologies |
 | --- | --- |
 | **Web & Mobile Browser App** | Next.js `16.x` App Router, React `19.3.0`, Tailwind CSS `v4`, Zustand `5.1.1`, `lucide-react`, `idb` (IndexedDB) |
-| **Native / Expo Client** | Expo SDK `58.1.5`, Expo Router `58.1.2`, React `19.3.0`, React Native `0.88.2`, React Native Web `0.21.4`, Zustand `5.1.1` |
-| **Client Offline DB & Search** | `expo-sqlite` (`wa-sqlite` WASM on web via `metro.config.js`), Drizzle ORM `0.45.4`, SQLite `FTS5` (native) + `message_search_tokens` index (web fallback) |
+| **Native / Expo Client** | Expo SDK `58.1.5`, Expo Router `58.1.2`, **NativeWind `5.0.0-rc.2`** (`react-native-css` + Tailwind CSS `v4`), `react-native-reanimated` `4.7.1`, Zustand `5.1.1` |
+| **Client Offline DB & Search** | `apps/web`: IndexedDB (`idb` with `search_tokens` & ordered outbox). `apps/mobile`: `expo-sqlite` (`wa-sqlite` WASM on web), Drizzle ORM `0.45.4`, SQLite `FTS5` (native) + token index |
 | **Client Cryptography** | `@noble/curves` (`X25519` + `Ed25519`), `@noble/ciphers` (`XChaCha20-Poly1305`), `@noble/hashes` (`HKDF-SHA256`, `HMAC-SHA256`, `PBKDF2-SHA256`), `expo-secure-store` |
 | **Audio & Media** | `expo-audio` (native recording/playback), Browser `MediaRecorder` + `AudioContext` (`AnalyserNode`), client-side `XChaCha20-Poly1305` blob encryption |
 | **QR & Verification** | ISO 18004 QR code generation (`qrcode`) & camera/image scanning (`jsqr`), 60-digit + QR Safety Numbers |
 | **Typography & UI** | `Bricolage Grotesque` + `Plus Jakarta Sans`, Stitch InkPop gradient responsive system (Mobile `< 900px` & Desktop `>= 900px`) |
-| **Desktop App** | Electron `35.x` + `electron-builder` (embedded loopback proxy, System Tray, `krypt://` protocol, saved bounds) |
 | **Backend Server** | Node.js ESM, Express `5.3.0`, `ws` `8.23.0`, `web-push` `4.0.0`, `@aws-sdk/client-s3`, `@aws-sdk/s3-request-presigner` |
 | **Backend Database** | PostgreSQL `16-alpine`, Prisma `7.10.1` (`@prisma/client` + `@prisma/adapter-pg` + `pg`) |
-| **Infra & Media** | MinIO (`pgsty/minio`), Coturn STUN/TURN (`coturn/coturn`), Nginx static web container |
+| **Infra & Proxy** | MinIO (`pgsty/minio`), Coturn STUN/TURN (`coturn/coturn`), Next.js `server.mjs` HTTP/WS reverse proxy (`:8081`) |
 
 ---
 
@@ -98,11 +95,11 @@
 
 ```mermaid
 flowchart LR
-  subgraph Client["apps/mobile (Mobile & Desktop Web)"]
+  subgraph Client["Clients (apps/web Next.js · apps/mobile Expo/NativeWind)"]
     UI["InkPop Gradient UI<br/>(Mobile Tabs & Desktop 3-Pane Split)"]
     Store["Zustand Store + Outbox Queue<br/>(useAppStore.ts)"]
     Crypto["E2EE Engine<br/>(X3DH + Double Ratchet + Sender Keys)"]
-    SQLite["Offline DB & Search<br/>(Expo SQLite + Drizzle + FTS5/Tokens)"]
+    SQLite["Offline DB & Search<br/>(IndexedDB idb / Expo SQLite + FTS5)"]
     Voice["Voice Engine<br/>(MediaRecorder / expo-audio)"]
     RTC["WebRTC Manager<br/>(Audio/Video Calls & P2P Files)"]
     UI <--> Store
@@ -160,6 +157,41 @@ flowchart LR
 
 ---
 
+## Ports & Running Services
+
+| Port | Service / Component | Purpose |
+| --- | --- | --- |
+| **`8081`** | **Next.js Client (`apps/web`, Docker `krypt-client`)** | Web & Mobile-Browser UI + same-origin `/api/*` & `/ws` reverse proxy (`server.mjs`) |
+| **`3001`** | **Next.js Dev Mode (`apps/web`)** | Default port for `npm --workspace=@my-chat-app/web run dev` |
+| **`8081` / `8082`** | **Expo Metro (`apps/mobile`)** | React Native dev bundler (`npx expo start --port 8082` when Docker `8081` is active) |
+| **`3000`** | **Backend (`backend`, Docker `krypt-server`)** | Express 5 REST API (`/api/*`, `/health`, `/ready`) & WebSocket (`/ws`) |
+| **`9000` / `9001`** | **MinIO S3 (`krypt-minio`)** | `9000`: Presigned encrypted media upload/download API; `9001`: Admin Console |
+| **`3478`** (TCP/UDP) | **Coturn (`krypt-coturn`)** | STUN/TURN media & WebRTC P2P DataChannel relay |
+| **`5432`** | **PostgreSQL 16 (`krypt-postgres`)** | Relational metadata, encrypted envelopes & prekey storage |
+
+---
+
+## What This Project Needs (Prerequisites & Production Checklist)
+
+### Local Development Requirements
+- **Node.js `>= 22`** and **npm `>= 10`** (npm workspaces monorepo).
+- **Docker Desktop** (for running Postgres 16, MinIO, Coturn, `krypt-server`, and `krypt-client` via `docker compose up -d --build`).
+- **Native mobile testing (optional)**: Android Studio / Xcode, or an Expo Dev Client / EAS build (required for full `react-native-reanimated` & native modules if using custom native code).
+
+### Needed for Staging / Production Deployment
+1. **TLS / HTTPS Reverse Proxy (Nginx / Caddy / Cloudflare)**:
+   - Browsers restrict **Camera QR scanning**, **Voice Recording (`getUserMedia`)**, **WebRTC Audio/Video Calls**, **Service Worker Web Push**, and **File System Access (`showSaveFilePicker`)** to HTTPS origins (besides `localhost`).
+2. **OTP Delivery (`OTP_PROVIDER=smtp` or `twilio`)**:
+   - Local dev defaults to `OTP_PROVIDER=dev` (`123456`). For real **Email OTP**, set `OTP_PROVIDER=smtp`, `SMTP_USER=your_personal_email@gmail.com`, and `SMTP_PASS=your_app_password` (Nodemailer auto-configures Gmail/Outlook/Yahoo SMTP). Or configure Twilio SMS credentials for phone OTP.
+3. **Production Security & Env Config**:
+   - Set `NODE_ENV=production`, a random `AUTH_SECRET` (`>= 32` chars), and explicit allowed domains in `CORS_ORIGIN`.
+4. **Public S3 & Public Coturn TURN**:
+   - Point `S3_PUBLIC_ENDPOINT` to an internet-reachable S3 / MinIO / Cloudflare R2 endpoint, and deploy Coturn with a public IP + TLS certificate (`TURN_URL=turns:...`) for off-LAN WebRTC NAT traversal.
+5. **Persistent Push Notification Keys**:
+   - Persist `VAPID_PUBLIC_KEY` / `VAPID_PRIVATE_KEY` (`mailto:...` subject) for browser Web Push, and supply `EXPO_ACCESS_TOKEN` / `FCM_SERVER_KEY` (plus APNs via EAS) for mobile background push notifications.
+
+---
+
 ## Completed Features
 
 - **Onboarding, Login & Registration**:
@@ -183,9 +215,6 @@ flowchart LR
   - 1-to-1 WebRTC DataChannel peer-to-peer file transfers with accept/reject/cancel and live speed/progress telemetry.
 - **Background Push Notifications**:
   - Service Worker Web Push (VAPID) + native Expo Push subscription management (`/api/notifications/*`), foreground suppression (`appState`), and privacy-masked notification previews.
-- **Dedicated Desktop App (`apps/desktop`)**:
-  - Hardened Electron wrapper (`contextIsolation`, `sandbox`, strict origin navigation + `shell.openExternal`) serving the static Expo Web bundle via an embedded loopback HTTP/WS reverse-proxy (`127.0.0.1`).
-  - System Tray menu + minimize-to-tray, live unread badge sync (`kryptDesktop.setUnreadCount`), single-instance lock, persisted window bounds (`windowState.mjs`), and `krypt://connect` / `krypt://chat` deep-link launches.
 - **Backend Hardening & Containerization**:
   - Fail-fast production configuration (`config.js`), `/health` & `/ready` probes, strict CORS, HTTP security headers, sliding-window rate limiters, and multi-container `docker-compose.yml`.
 
@@ -242,6 +271,17 @@ Versioned migrations live in `backend/prisma/migrations/` (`init`, `e2ee_media_r
 
 ## Getting Started
 
+### Quick Root Shortcuts (`package.json`)
+
+| Command | Action |
+| --- | --- |
+| `npm run docker:up` | Build & start all Docker services (`:8081` web, `:3000` backend, Postgres, MinIO, Coturn) |
+| `npm run docker:down` | Stop all Docker containers |
+| `npm run dev` | Run backend Express + WebSocket dev server (`:3000`) |
+| `npm run web:dev` | Run Next.js web & mobile-browser dev server (`:3001`) |
+| `npm run mobile:start` | Start Expo React Native / NativeWind bundler |
+| `npm run typecheck` | Typecheck both `apps/web` and `apps/mobile` |
+
 ### Option 1: Full Stack with Docker Compose
 
 Starts PostgreSQL 16, MinIO (`krypt-media` bucket auto-initialized via `pgsty/mc`), Coturn TURN server, the Node.js backend (`:3000`), and the Next.js Web & Mobile Browser client (`:8081`, proxying `/api/*` and `/ws` via `server.mjs`):
@@ -282,17 +322,11 @@ docker compose up -d --build
    npm --workspace=@my-chat-app/web run dev
    ```
    *(Or `npm --workspace=@my-chat-app/web run build && npm --workspace=@my-chat-app/web start` for `:8081`)*
-6. **Run the Expo client** (in another terminal):
+6. **Run the Expo / NativeWind client** (in another terminal):
    ```bash
    cd apps/mobile
-   npm run web       # or npm run android / npm run ios
-   ```
-7. **Run or package the Electron Desktop app**:
-   ```bash
-   npm --workspace=@my-chat-app/desktop run prepare:web
-   npm --workspace=@my-chat-app/desktop start
-   # Or build an unpacked / portable Windows distribution:
-   npm --workspace=@my-chat-app/desktop run build:win
+   # Use --port 8082 if Docker krypt-client is already running on :8081
+   npx expo start --port 8082   # or --android / --ios / --web
    ```
 
 ---
@@ -308,7 +342,10 @@ Key backend variables (`backend/src/config.js`):
 | `DATABASE_URL` | `postgresql://krypt:krypt_secret@localhost:5432/krypt` |
 | `AUTH_SECRET` | Required >= 32 chars in production |
 | `CORS_ORIGIN` | Explicit origin list required in production (e.g. `http://localhost:8081`) |
-| `OTP_PROVIDER` | `dev` (non-prod) or `twilio` (`TWILIO_ACCOUNT_SID`, `TWILIO_AUTH_TOKEN`, `TWILIO_FROM_NUMBER`) |
+| `OTP_PROVIDER` | `dev` (non-prod), `smtp` / `email` (Nodemailer personal email SMTP), or `twilio` |
+| `SMTP_USER` / `SMTP_PASS` | Personal email & SMTP/App Password (auto-detects Gmail, Outlook, Yahoo hosts) |
+| `SMTP_HOST` / `SMTP_PORT` / `SMTP_SECURE` / `SMTP_FROM` | Optional custom SMTP host/port/TLS/sender override |
+| `TWILIO_ACCOUNT_SID` / `TWILIO_AUTH_TOKEN` / `TWILIO_FROM_NUMBER` | Required when `OTP_PROVIDER=twilio` in production |
 | `DEV_OTP_CODE` | `123456` (used when `OTP_PROVIDER=dev`) |
 | `SEED_DEMO_DATA` | `false` (`true` seeds demo data on startup) |
 | `S3_ENDPOINT` / `S3_PUBLIC_ENDPOINT` | MinIO/S3 endpoint URLs (`S3_BUCKET`, `S3_REGION`, `S3_ACCESS_KEY`, `S3_SECRET_KEY`) |
@@ -329,30 +366,25 @@ npm test
 # Validate Prisma schema
 npm --workspace=@my-chat-app/backend exec prisma validate
 
-# Desktop unit tests (deep links, window bounds, security config, loopback HTTP/WS proxy)
-npm --workspace=@my-chat-app/desktop test
-
 # Next.js Web & Mobile Browser check, unit tests, and production build
 npm --workspace=@my-chat-app/web run typecheck
 npm --workspace=@my-chat-app/web test
 npm --workspace=@my-chat-app/web run build
 
-# Mobile/Web TypeScript check
+# Mobile/NativeWind TypeScript check & Metro CSS/bundle check
 npm --workspace=@my-chat-app/mobile run typecheck
-
-# Static Web export check
-cd apps/mobile && npx expo export --platform web
+cd apps/mobile && npx expo export --platform web --clear
 ```
 
 ---
 
 ## Core Features Remaining (Roadmap)
 
-While core 1-to-1 & group E2EE messaging, X3DH + Double Ratchet + Sender Keys, encrypted voice notes, offline search, safe link previews, QR friend connect, background push notifications, dedicated Electron desktop packaging, offline caching, responsive mobile/desktop UI, media uploads, and browser WebRTC calls are implemented, the following engineering milestones remain on the roadmap:
+While core 1-to-1 & group E2EE messaging, X3DH + Double Ratchet + Sender Keys, encrypted voice notes, offline search, safe link previews, QR friend connect, background push notifications, offline caching, responsive mobile/desktop UI, media uploads, and browser WebRTC calls are implemented, the following engineering milestones remain on the roadmap:
 
 1. **Horizontal Backend Scaling (Redis Pub/Sub & Distributed Rate Limiting)**:
    - `backend/src/ws/websocket.js`, `presence.js`, and `middleware/rateLimit.js` currently store active sockets, presence state, and rate-limit buckets in single-process memory. Multi-instance deployments will require a Redis Pub/Sub WS fan-out adapter and Redis-backed rate limits.
 2. **Native iOS / Android WebRTC Parity**:
    - `webrtcCall.ts` and `webrtcTransfer.ts` currently rely on browser `RTCPeerConnection` (`Platform.OS === "web"`). Native mobile calling and P2P transfers require integrating `react-native-webrtc` (custom dev client / EAS build).
 3. **End-to-End Automated UI & Live Browser Tests**:
-   - Add Playwright E2E coverage for Auth, E2EE multi-client messaging, offline queue replay, group chats, voice notes, offline search, QR connect, and WebRTC signaling alongside the backend and desktop unit/integration suites.
+   - Add Playwright E2E coverage for Auth, E2EE multi-client messaging, offline queue replay, group chats, voice notes, offline search, QR connect, and WebRTC signaling alongside the backend and web unit/integration suites.
