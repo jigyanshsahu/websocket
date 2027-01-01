@@ -1,5 +1,5 @@
-import React, { ComponentRef, useRef, useState } from "react";
-import { Platform, StyleSheet, TextInput, View } from "react-native";
+import { ComponentRef, useRef, useState } from "react";
+import { StyleSheet, TextInput, View } from "react-native";
 import { FontFamilies, inkShadow, Radii, webNoOutline } from "../constants/theme";
 import { useThemeColors } from "../store/useAppStore";
 

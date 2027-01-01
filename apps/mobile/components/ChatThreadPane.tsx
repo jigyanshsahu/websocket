@@ -2129,11 +2129,7 @@ export function ChatThreadPane({ chatId, embedded = false }: ChatThreadPaneProps
                 const targetUrl = confirmLinkUrl;
                 setConfirmLinkUrl(null);
                 if (Platform.OS === "web" && typeof window !== "undefined") {
-                  if (window.kryptDesktop?.openExternal) {
-                    void window.kryptDesktop.openExternal(targetUrl);
-                  } else {
-                    window.open(targetUrl, "_blank", "noopener,noreferrer");
-                  }
+                  window.open(targetUrl, "_blank", "noopener,noreferrer");
                 } else {
                   void Linking.openURL(targetUrl);
                 }

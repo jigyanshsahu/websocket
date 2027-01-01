@@ -1,7 +1,6 @@
 import React from "react";
-import { Pressable, StyleSheet, Text, View } from "react-native";
+import { Pressable, Text, View } from "react-native";
 import { MaterialIcons } from "@expo/vector-icons";
-import { FontFamilies, Radii } from "../constants/theme";
 import { useAppStore, useThemeColors } from "../store/useAppStore";
 
 function formatSyncedLabel(iso: string | null): string {
@@ -51,14 +50,25 @@ export function OfflineStatusBanner() {
     : "Tap to sync now";
 
   return (
-    <View style={[styles.banner, { backgroundColor: bg }]}>
-      <View style={styles.left}>
+    <View
+      className="flex-row items-center justify-between gap-2.5 mx-4 mt-2 mb-1 px-3.5 py-2.5 rounded-2xl"
+      style={{ backgroundColor: bg }}
+    >
+      <View className="flex-1 flex-row items-center gap-2.5 min-w-0">
         <MaterialIcons name={icon} size={18} color={fg} />
-        <View style={styles.textWrap}>
-          <Text style={[styles.title, { color: fg }]} numberOfLines={1}>
+        <View className="flex-1 min-w-0 gap-[1px]">
+          <Text
+            className="font-heading text-xs leading-4"
+            style={{ color: fg }}
+            numberOfLines={1}
+          >
             {title}
           </Text>
-          <Text style={[styles.subtitle, { color: fg }]} numberOfLines={1}>
+          <Text
+            className="font-sans text-[11px] leading-[14px] opacity-85"
+            style={{ color: fg }}
+            numberOfLines={1}
+          >
             {subtitle}
           </Text>
         </View>
@@ -69,24 +79,28 @@ export function OfflineStatusBanner() {
           accessibilityRole="button"
           accessibilityLabel="Sync pending items now"
           onPress={() => void flushOutboxQueue()}
+          className="px-3 py-1.5 rounded-full"
           style={({ pressed }) => [
-            styles.syncBtn,
             { backgroundColor: colors.surfaceContainerLowest },
             pressed && { opacity: 0.85 },
           ]}
         >
-          <Text style={[styles.syncBtnText, { color: colors.primary }]}>
+          <Text
+            className="font-heading text-[11px] leading-[14px]"
+            style={{ color: colors.primary }}
+          >
             Sync
           </Text>
         </Pressable>
       ) : outboxCount > 0 ? (
         <View
-          style={[
-            styles.countPill,
-            { backgroundColor: colors.surfaceContainerLowest },
-          ]}
+          className="px-2.5 py-1 rounded-full"
+          style={{ backgroundColor: colors.surfaceContainerLowest }}
         >
-          <Text style={[styles.countText, { color: colors.onSurface }]}>
+          <Text
+            className="font-heading text-[11px] leading-[14px]"
+            style={{ color: colors.onSurface }}
+          >
             {outboxCount} pending
           </Text>
         </View>
@@ -94,61 +108,3 @@ export function OfflineStatusBanner() {
     </View>
   );
 }
-
-const styles = StyleSheet.create({
-  banner: {
-    flexDirection: "row",
-    alignItems: "center",
-    justifyContent: "space-between",
-    gap: 10,
-    marginHorizontal: 16,
-    marginTop: 8,
-    marginBottom: 4,
-    paddingHorizontal: 14,
-    paddingVertical: 10,
-    borderRadius: Radii.xl,
-  },
-  left: {
-    flex: 1,
-    flexDirection: "row",
-    alignItems: "center",
-    gap: 10,
-    minWidth: 0,
-  },
-  textWrap: {
-    flex: 1,
-    minWidth: 0,
-    gap: 1,
-  },
-  title: {
-    fontFamily: FontFamilies.heading,
-    fontSize: 12,
-    lineHeight: 16,
-  },
-  subtitle: {
-    fontFamily: FontFamilies.body,
-    fontSize: 11,
-    lineHeight: 14,
-    opacity: 0.85,
-  },
-  syncBtn: {
-    paddingHorizontal: 12,
-    paddingVertical: 6,
-    borderRadius: Radii.full,
-  },
-  syncBtnText: {
-    fontFamily: FontFamilies.heading,
-    fontSize: 11,
-    lineHeight: 14,
-  },
-  countPill: {
-    paddingHorizontal: 10,
-    paddingVertical: 4,
-    borderRadius: Radii.full,
-  },
-  countText: {
-    fontFamily: FontFamilies.heading,
-    fontSize: 11,
-    lineHeight: 14,
-  },
-});

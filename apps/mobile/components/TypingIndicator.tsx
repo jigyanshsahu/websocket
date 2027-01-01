@@ -1,6 +1,6 @@
 import React, { useEffect, useRef } from "react";
-import { Animated, Platform, StyleSheet, Text, View } from "react-native";
-import { FontFamilies, inkShadow, Radii } from "../constants/theme";
+import { Animated, Platform, Text, View } from "react-native";
+import { inkShadow } from "../constants/theme";
 import { useThemeColors } from "../store/useAppStore";
 
 const USE_NATIVE_DRIVER = Platform.OS !== "web";
@@ -51,10 +51,10 @@ export function TypingIndicator({ name }: TypingIndicatorProps) {
   const firstName = name.split(" ")[0] || name;
 
   return (
-    <View style={styles.container}>
+    <View className="self-start items-start gap-1">
       <View
+        className="flex-row items-center gap-1.5 px-4 py-3 rounded-2xl rounded-tl"
         style={[
-          styles.bubble,
           { backgroundColor: colors.primaryFixed },
           inkShadow("sm", colors.ink),
         ]}
@@ -62,47 +62,20 @@ export function TypingIndicator({ name }: TypingIndicatorProps) {
         {[dot1, dot2, dot3].map((anim, i) => (
           <Animated.View
             key={i}
-            style={[
-              styles.dot,
-              {
-                backgroundColor: colors.primary,
-                transform: [{ translateY: anim }],
-              },
-            ]}
+            className="w-2 h-2 rounded-full"
+            style={{
+              backgroundColor: colors.primary,
+              transform: [{ translateY: anim }],
+            }}
           />
         ))}
       </View>
-      <Text style={[styles.label, { color: colors.outline }]}>
+      <Text
+        className="font-heading text-[11px] leading-[14px] pl-1"
+        style={{ color: colors.outline }}
+      >
         {firstName} is typing...
       </Text>
     </View>
   );
 }
-
-const styles = StyleSheet.create({
-  container: {
-    alignSelf: "flex-start",
-    alignItems: "flex-start",
-    gap: 4,
-  },
-  bubble: {
-    flexDirection: "row",
-    alignItems: "center",
-    gap: 6,
-    paddingHorizontal: 16,
-    paddingVertical: 12,
-    borderRadius: Radii.xl,
-    borderTopLeftRadius: Radii.sm,
-  },
-  dot: {
-    width: 8,
-    height: 8,
-    borderRadius: 4,
-  },
-  label: {
-    fontFamily: FontFamilies.heading,
-    fontSize: 11,
-    lineHeight: 14,
-    paddingLeft: 4,
-  },
-});

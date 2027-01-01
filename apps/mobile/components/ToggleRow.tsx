@@ -1,7 +1,6 @@
 import React from "react";
 import { Pressable, StyleSheet, Text, View } from "react-native";
 import { MaterialIcons } from "@expo/vector-icons";
-import { FontFamilies } from "../constants/theme";
 import { useThemeColors } from "../store/useAppStore";
 
 interface SettingsRowProps {
@@ -27,8 +26,8 @@ export function SettingsActionRow({
     <Pressable
       accessibilityRole="button"
       onPress={onPress}
+      className="flex-row items-center justify-between px-4 py-[15px] gap-3"
       style={({ pressed }) => [
-        styles.row,
         showDivider && {
           borderBottomWidth: StyleSheet.hairlineWidth,
           borderBottomColor: colors.outlineVariant + "60",
@@ -36,17 +35,18 @@ export function SettingsActionRow({
         pressed && { backgroundColor: colors.primaryFixed + "55" },
       ]}
     >
-      <View style={styles.textCol}>
-        <View style={styles.titleLine}>
-          <Text style={[styles.title, { color: colors.onSurface }]}>
+      <View className="flex-1 gap-[3px]">
+        <View className="flex-row items-center flex-wrap gap-2">
+          <Text
+            className="font-sans-bold text-[15px] leading-5"
+            style={{ color: colors.onSurface }}
+          >
             {title}
           </Text>
           {badge ? (
             <View
-              style={[
-                styles.verifiedPill,
-                { backgroundColor: colors.secondaryContainer },
-              ]}
+              className="flex-row items-center gap-1 px-2 py-0.5 rounded-full"
+              style={{ backgroundColor: colors.secondaryContainer }}
             >
               <MaterialIcons
                 name="verified-user"
@@ -54,17 +54,18 @@ export function SettingsActionRow({
                 color={colors.onSecondaryContainer}
               />
               <Text
-                style={[
-                  styles.verifiedText,
-                  { color: colors.onSecondaryContainer },
-                ]}
+                className="font-heading text-[11px] leading-[14px]"
+                style={{ color: colors.onSecondaryContainer }}
               >
                 {badge}
               </Text>
             </View>
           ) : null}
         </View>
-        <Text style={[styles.subtitle, { color: colors.onSurfaceVariant }]}>
+        <Text
+          className="font-sans text-xs leading-4"
+          style={{ color: colors.onSurfaceVariant }}
+        >
           {subtitle}
         </Text>
       </View>
@@ -100,96 +101,47 @@ export function ToggleRow({
       accessibilityRole="switch"
       accessibilityState={{ checked: value }}
       onPress={onToggle}
-      style={[
-        styles.row,
-        showDivider && {
-          borderBottomWidth: StyleSheet.hairlineWidth,
-          borderBottomColor: colors.outlineVariant + "60",
-        },
-      ]}
+      className="flex-row items-center justify-between px-4 py-[15px] gap-3"
+      style={
+        showDivider
+          ? {
+              borderBottomWidth: StyleSheet.hairlineWidth,
+              borderBottomColor: colors.outlineVariant + "60",
+            }
+          : undefined
+      }
     >
-      <View style={styles.textCol}>
-        <Text style={[styles.title, { color: colors.onSurface }]}>{title}</Text>
-        <Text style={[styles.subtitle, { color: colors.onSurfaceVariant }]}>
+      <View className="flex-1 gap-[3px]">
+        <Text
+          className="font-sans-bold text-[15px] leading-5"
+          style={{ color: colors.onSurface }}
+        >
+          {title}
+        </Text>
+        <Text
+          className="font-sans text-xs leading-4"
+          style={{ color: colors.onSurfaceVariant }}
+        >
           {subtitle}
         </Text>
       </View>
 
       <View
-        style={[
-          styles.track,
-          {
-            backgroundColor: value
-              ? colors.primaryContainer
-              : colors.surfaceContainer,
-          },
-        ]}
+        className="w-12 h-7 rounded-[14px] justify-center"
+        style={{
+          backgroundColor: value
+            ? colors.primaryContainer
+            : colors.surfaceContainer,
+        }}
       >
         <View
-          style={[
-            styles.knob,
-            {
-              backgroundColor: colors.surfaceContainerLowest,
-              transform: [{ translateX: value ? 20 : 2 }],
-            },
-          ]}
+          className="w-[22px] h-[22px] rounded-[11px]"
+          style={{
+            backgroundColor: colors.surfaceContainerLowest,
+            transform: [{ translateX: value ? 20 : 2 }],
+          }}
         />
       </View>
     </Pressable>
   );
 }
-
-const styles = StyleSheet.create({
-  row: {
-    flexDirection: "row",
-    alignItems: "center",
-    justifyContent: "space-between",
-    paddingHorizontal: 16,
-    paddingVertical: 15,
-    gap: 12,
-  },
-  textCol: {
-    flex: 1,
-    gap: 3,
-  },
-  titleLine: {
-    flexDirection: "row",
-    alignItems: "center",
-    flexWrap: "wrap",
-    gap: 8,
-  },
-  title: {
-    fontFamily: FontFamilies.bodyBold,
-    fontSize: 15,
-    lineHeight: 20,
-  },
-  subtitle: {
-    fontFamily: FontFamilies.body,
-    fontSize: 12,
-    lineHeight: 16,
-  },
-  verifiedPill: {
-    flexDirection: "row",
-    alignItems: "center",
-    gap: 4,
-    paddingHorizontal: 8,
-    paddingVertical: 2,
-    borderRadius: 999,
-  },
-  verifiedText: {
-    fontFamily: FontFamilies.heading,
-    fontSize: 11,
-    lineHeight: 14,
-  },
-  track: {
-    width: 48,
-    height: 28,
-    borderRadius: 14,
-    justifyContent: "center",
-  },
-  knob: {
-    width: 22,
-    height: 22,
-    borderRadius: 11,
-  },
-});

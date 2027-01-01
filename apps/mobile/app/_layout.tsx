@@ -1,5 +1,6 @@
+import "../global.css";
 import React, { useEffect } from "react";
-import { ActivityIndicator, AppState, Platform, View } from "react-native";
+import { ActivityIndicator, Appearance, AppState, Platform, View } from "react-native";
 import * as Linking from "expo-linking";
 import { Href, usePathname, useRouter, useSegments } from "expo-router";
 import { StatusBar } from "expo-status-bar";
@@ -21,6 +22,12 @@ export default function RootLayout() {
   const pathname = usePathname();
   const colors = useThemeColors();
   const appearance = useAppStore((s) => s.settings.appearance);
+
+  useEffect(() => {
+    if (typeof Appearance.setColorScheme === "function") {
+      Appearance.setColorScheme(appearance);
+    }
+  }, [appearance]);
   const isAuthenticated = useAppStore((s) => s.isAuthenticated);
   const authHydrated = useAppStore((s) => s.authHydrated);
   const hydrateFromCookies = useAppStore((s) => s.hydrateFromCookies);
@@ -38,60 +45,6 @@ export default function RootLayout() {
   const postAuthRedirect = useAppStore((s) => s.postAuthRedirect);
   const setPostAuthRedirect = useAppStore((s) => s.setPostAuthRedirect);
   const wsConnected = useAppStore((s) => s.wsConnected);
-  const conversations = useAppStore((s) => s.conversations);
-
-  useEffect(() => {
-    if (Platform.OS !== "web" || typeof window === "undefined") return;
-    const bridge = window.kryptDesktop;
-    if (!bridge) return;
-    const totalUnread = conversations.reduce((sum, c) => {
-      const count = c.unreadCount ?? (c.unread ? 1 : 0);
-      return sum + (c.unread ? Math.max(1, count) : 0);
-    }, 0);
-    bridge.setUnreadCount(isAuthenticated ? totalUnread : 0);
-  }, [conversations, isAuthenticated]);
-
-  useEffect(() => {
-    if (Platform.OS !== "web" || typeof window === "undefined") return;
-    const bridge = window.kryptDesktop;
-    if (!bridge) return;
-
-    const handleDesktopAction = (
-      payload: {
-        kind: string;
-        username?: string;
-        conversationId?: string;
-      } | null
-    ) => {
-      if (!payload) return;
-      if (payload.kind === "connect" && payload.username) {
-        setPendingConnectUsername(payload.username);
-        if (useAppStore.getState().isAuthenticated) {
-          router.push("/(tabs)/discover");
-        }
-      } else if (payload.kind === "chat" && payload.conversationId) {
-        if (useAppStore.getState().isAuthenticated) {
-          router.push(`/chat/${payload.conversationId}`);
-        } else {
-          setPostAuthRedirect(`/chat/${payload.conversationId}`);
-        }
-      } else if (payload.kind === "discover") {
-        if (useAppStore.getState().isAuthenticated) {
-          router.push("/(tabs)/discover");
-        }
-      } else if (payload.kind === "settings") {
-        if (useAppStore.getState().isAuthenticated) {
-          router.push("/settings");
-        }
-      }
-    };
-
-    void bridge
-      .consumePendingDeepLink()
-      .then(handleDesktopAction)
-      .catch(() => {});
-    return bridge.onDeepLink(handleDesktopAction);
-  }, [router, setPendingConnectUsername, setPostAuthRedirect]);
 
   useEffect(() => {
     const syncVisibility = () => {
@@ -235,13 +188,8 @@ export default function RootLayout() {
   if (!loaded || !authHydrated) {
     return (
       <View
-        style={{
-          flex: 1,
-          alignItems: "center",
-          justifyContent: "center",
-          gap: 18,
-          backgroundColor: colors.background,
-        }}
+        className="flex-1 items-center justify-center gap-[18px]"
+        style={{ backgroundColor: colors.background }}
       >
         <KryptLogo size={68} inked />
         <ActivityIndicator size="large" color={colors.primary} />

@@ -1,7 +1,7 @@
 import React from "react";
-import { Pressable, StyleSheet, Text, View } from "react-native";
+import { Pressable, Text, View } from "react-native";
 import { MaterialIcons } from "@expo/vector-icons";
-import { FontFamilies, webBlur } from "../constants/theme";
+import { webBlur } from "../constants/theme";
 import { useThemeColors } from "../store/useAppStore";
 import { KryptLogo } from "./KryptLogo";
 
@@ -23,15 +23,18 @@ export function TopAppBar({
   const colors = useThemeColors();
 
   return (
-    <View style={[styles.bar, { backgroundColor: colors.surface + "CC" }, webBlur(12)]}>
+    <View
+      className="flex-row items-center justify-between px-5 py-2.5"
+      style={[{ backgroundColor: colors.surface + "CC" }, webBlur(12)]}
+    >
       <Pressable
         accessibilityRole="button"
         accessibilityLabel="Menu"
         onPress={onMenuPress}
+        className="w-10 h-10 rounded-full items-center justify-center"
         style={({ pressed }) => [
-          styles.iconBtn,
           tintedIcons && { backgroundColor: colors.primaryFixed },
-          pressed && styles.pressed,
+          pressed && { opacity: 0.72, transform: [{ scale: 0.94 }] },
         ]}
       >
         <MaterialIcons
@@ -41,13 +44,11 @@ export function TopAppBar({
         />
       </Pressable>
 
-      <View style={styles.titleRow}>
+      <View className="flex-row items-center gap-2.5">
         <KryptLogo size={26} />
         <Text
-          style={[
-            styles.title,
-            { color: tintedIcons ? colors.primary : colors.onSurface },
-          ]}
+          className="font-heading text-[22px] leading-7 tracking-[-0.4px]"
+          style={{ color: tintedIcons ? colors.primary : colors.onSurface }}
         >
           {title}
           <Text
@@ -68,10 +69,10 @@ export function TopAppBar({
         accessibilityRole="button"
         accessibilityLabel="Search"
         onPress={onSearchPress}
+        className="w-10 h-10 rounded-full items-center justify-center"
         style={({ pressed }) => [
-          styles.iconBtn,
           tintedIcons && { backgroundColor: colors.secondaryFixed },
-          pressed && styles.pressed,
+          pressed && { opacity: 0.72, transform: [{ scale: 0.94 }] },
         ]}
       >
         <MaterialIcons
@@ -83,35 +84,3 @@ export function TopAppBar({
     </View>
   );
 }
-
-const styles = StyleSheet.create({
-  bar: {
-    flexDirection: "row",
-    alignItems: "center",
-    justifyContent: "space-between",
-    paddingHorizontal: 20,
-    paddingVertical: 10,
-  },
-  iconBtn: {
-    width: 40,
-    height: 40,
-    borderRadius: 20,
-    alignItems: "center",
-    justifyContent: "center",
-  },
-  titleRow: {
-    flexDirection: "row",
-    alignItems: "center",
-    gap: 8,
-  },
-  title: {
-    fontFamily: FontFamilies.display,
-    fontSize: 22,
-    lineHeight: 28,
-    letterSpacing: -0.4,
-  },
-  pressed: {
-    transform: [{ scale: 0.94 }],
-    opacity: 0.85,
-  },
-});

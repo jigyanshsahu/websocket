@@ -10,7 +10,6 @@ import {
   ScrollView,
   StyleSheet,
   Text,
-  useWindowDimensions,
   View,
 } from "react-native";
 import { MaterialIcons } from "@expo/vector-icons";
@@ -22,7 +21,7 @@ import { InkBadge } from "../components/InkBadge";
 import { InkButton } from "../components/InkButton";
 import { KryptLogo } from "../components/KryptLogo";
 import { ONBOARDING_AVATARS } from "../constants/mockData";
-import { FontFamilies, InkGradients, inkShadow, Radii, webBlur, webGradient } from "../constants/theme";
+import { FontFamilies, InkGradients, inkShadow, Radii, webGradient } from "../constants/theme";
 import { useResponsiveLayout } from "../hooks/useResponsiveLayout";
 import { useAppStore, useThemeColors } from "../store/useAppStore";
 

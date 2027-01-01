@@ -3,13 +3,12 @@ import {
   ActivityIndicator,
   Pressable,
   StyleProp,
-  StyleSheet,
   Text,
   TextStyle,
   View,
   ViewStyle,
 } from "react-native";
-import { FontFamilies, InkGradients, inkShadow, Radii, webGradient } from "../constants/theme";
+import { InkGradients, inkShadow, webGradient } from "../constants/theme";
 import { useAppStore, useThemeColors } from "../store/useAppStore";
 
 interface InkButtonProps {
@@ -70,8 +69,15 @@ export function InkButton({
     softPurple: colors.onPrimaryFixed,
   };
 
-  const paddingVertical = size === "sm" ? 8 : size === "md" ? 12 : 15;
-  const paddingHorizontal = size === "sm" ? 16 : size === "md" ? 20 : 24;
+  const sizeClass =
+    size === "sm"
+      ? "px-4 py-2"
+      : size === "md"
+      ? "px-5 py-3"
+      : "px-6 py-[15px]";
+
+  const textSizeClass =
+    size === "sm" ? "text-[12px]" : size === "md" ? "text-[14px]" : "text-[15px]";
 
   const isDisabled = disabled || loading;
 
@@ -81,36 +87,30 @@ export function InkButton({
       accessibilityLabel={accessibilityLabel ?? label}
       disabled={isDisabled}
       onPress={onPress}
+      className={`rounded-full items-center justify-center ${sizeClass} ${
+        fullWidth ? "self-stretch" : "self-auto"
+      } ${isDisabled ? "opacity-65" : "opacity-100"}`}
       style={({ pressed }) => [
-        styles.base,
-        {
-          backgroundColor: bgMap[variant],
-          paddingVertical,
-          paddingHorizontal,
-          alignSelf: fullWidth ? "stretch" : "auto",
-          opacity: isDisabled ? 0.65 : 1,
-        },
+        { backgroundColor: bgMap[variant] },
         gradStyle,
         inked && inkShadow("sm", colors.ink),
-        pressed && !isDisabled && styles.pressed,
+        pressed &&
+          !isDisabled && {
+            transform: [{ translateX: 2 }, { translateY: 2 }],
+            opacity: 0.94,
+          },
         style,
       ]}
     >
-      <View style={styles.inner}>
+      <View className="flex-row items-center justify-center gap-2">
         {loading ? (
           <ActivityIndicator size="small" color={fgMap[variant]} />
         ) : (
           leftIcon
         )}
         <Text
-          style={[
-            styles.label,
-            {
-              color: fgMap[variant],
-              fontSize: size === "sm" ? 12 : size === "md" ? 14 : 15,
-            },
-            textStyle,
-          ]}
+          className={`font-heading tracking-[0.2px] ${textSizeClass}`}
+          style={[{ color: fgMap[variant] }, textStyle]}
         >
           {label}
         </Text>
@@ -119,25 +119,3 @@ export function InkButton({
     </Pressable>
   );
 }
-
-const styles = StyleSheet.create({
-  base: {
-    borderRadius: Radii.full,
-    alignItems: "center",
-    justifyContent: "center",
-  },
-  inner: {
-    flexDirection: "row",
-    alignItems: "center",
-    justifyContent: "center",
-    gap: 8,
-  },
-  label: {
-    fontFamily: FontFamilies.heading,
-    letterSpacing: 0.2,
-  },
-  pressed: {
-    transform: [{ translateX: 2 }, { translateY: 2 }],
-    opacity: 0.94,
-  },
-});

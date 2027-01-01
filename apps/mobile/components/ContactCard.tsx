@@ -1,6 +1,6 @@
 import React from "react";
-import { Pressable, StyleProp, StyleSheet, Text, View, ViewStyle } from "react-native";
-import { FontFamilies, Radii, webBlur } from "../constants/theme";
+import { Pressable, StyleProp, Text, View, ViewStyle } from "react-native";
+import { webBlur } from "../constants/theme";
 import { useThemeColors } from "../store/useAppStore";
 import { DiscoverContact } from "../types";
 import { Avatar } from "./Avatar";
@@ -54,29 +54,31 @@ export function ContactCard({
   if (gridMode) {
     return (
       <View
+        className="flex-1 p-[18px] rounded-3xl gap-3 justify-between"
         style={[
-          styles.gridCard,
           { backgroundColor: colors.surfaceContainerLowest + "EA" },
           webBlur(10),
           style,
         ]}
       >
-        <View style={styles.gridTop}>
+        <View className="flex-row items-center gap-3">
           <Avatar
             uri={contact.avatar}
             name={contact.name}
             size={48}
             online={contact.online}
           />
-          <View style={styles.info}>
+          <View className="flex-1 min-w-0 gap-[3px]">
             <Text
-              style={[styles.name, { color: colors.onSurface }]}
+              className="font-sans-bold text-[15px] leading-5 shrink"
+              style={{ color: colors.onSurface }}
               numberOfLines={1}
             >
               {contact.name}
             </Text>
             <Text
-              style={[styles.username, { color: colors.secondary }]}
+              className="font-sans text-xs leading-4"
+              style={{ color: colors.secondary }}
               numberOfLines={1}
             >
               @{contact.username.replace(/^@/, "")}
@@ -85,34 +87,31 @@ export function ContactCard({
         </View>
 
         <Text
-          style={[styles.gridBio, { color: colors.onSurfaceVariant }]}
+          className="font-sans text-[13px] leading-[18px] min-h-[36px]"
+          style={{ color: colors.onSurfaceVariant }}
           numberOfLines={2}
         >
           {contact.bio || "Available on KRYPT"}
         </Text>
 
-        <View style={styles.gridFooter}>
+        <View className="flex-row items-center justify-between gap-2 pt-1">
           <View
-            style={[
-              styles.statusChip,
-              {
-                backgroundColor:
-                  status === "connected"
-                    ? colors.secondaryFixed
-                    : colors.primaryFixed,
-              },
-            ]}
+            className="px-2.5 py-[5px] rounded-full"
+            style={{
+              backgroundColor:
+                status === "connected"
+                  ? colors.secondaryFixed
+                  : colors.primaryFixed,
+            }}
           >
             <Text
-              style={[
-                styles.statusChipText,
-                {
-                  color:
-                    status === "connected"
-                      ? colors.onSecondaryFixed
-                      : colors.onPrimaryFixedVariant,
-                },
-              ]}
+              className="font-heading text-[11px]"
+              style={{
+                color:
+                  status === "connected"
+                    ? colors.onSecondaryFixed
+                    : colors.onPrimaryFixedVariant,
+              }}
             >
               {status === "connected"
                 ? "Connected"
@@ -124,22 +123,20 @@ export function ContactCard({
             </Text>
           </View>
 
-          <View style={styles.btnGroup}>
+          <View className="flex-row items-center gap-1.5">
             {status === "incoming_pending" && onDeclinePress ? (
               <Pressable
                 accessibilityRole="button"
                 onPress={onDeclinePress}
+                className="px-3.5 py-[7px] rounded-full"
                 style={({ pressed }) => [
-                  styles.actionBtn,
                   { backgroundColor: colors.tertiaryFixed },
                   pressed && { transform: [{ scale: 0.95 }] },
                 ]}
               >
                 <Text
-                  style={[
-                    styles.actionLabel,
-                    { color: colors.onTertiaryFixed },
-                  ]}
+                  className="font-heading text-xs leading-4 tracking-[0.25px]"
+                  style={{ color: colors.onTertiaryFixed }}
                 >
                   Decline
                 </Text>
@@ -154,13 +151,16 @@ export function ContactCard({
                   : actionLabel
               }
               onPress={onActionPress}
+              className="px-3.5 py-[7px] rounded-full"
               style={({ pressed }) => [
-                styles.actionBtn,
                 { backgroundColor: actionBg },
                 pressed && { transform: [{ scale: 0.95 }] },
               ]}
             >
-              <Text style={[styles.actionLabel, { color: actionFg }]}>
+              <Text
+                className="font-heading text-xs leading-4 tracking-[0.25px]"
+                style={{ color: actionFg }}
+              >
                 {actionLabel}
               </Text>
             </Pressable>
@@ -172,8 +172,8 @@ export function ContactCard({
 
   return (
     <View
+      className="flex-row items-center gap-3.5 p-4 rounded-2xl"
       style={[
-        styles.card,
         { backgroundColor: colors.surfaceContainerLow + "DD" },
         webBlur(8),
         style,
@@ -186,42 +186,46 @@ export function ContactCard({
         online={contact.online}
       />
 
-      <View style={styles.info}>
-        <View style={styles.titleRow}>
+      <View className="flex-1 min-w-0 gap-[3px]">
+        <View className="flex-row items-baseline gap-2">
           <Text
-            style={[styles.name, { color: colors.onSurface }]}
+            className="font-sans-bold text-[15px] leading-5 shrink"
+            style={{ color: colors.onSurface }}
             numberOfLines={1}
           >
             {contact.name}
           </Text>
           <Text
-            style={[styles.username, { color: colors.secondary }]}
+            className="font-sans text-xs leading-4"
+            style={{ color: colors.secondary }}
             numberOfLines={1}
           >
             {contact.username}
           </Text>
         </View>
         <Text
-          style={[styles.bio, { color: colors.onSurfaceVariant }]}
+          className="font-sans text-xs leading-4"
+          style={{ color: colors.onSurfaceVariant }}
           numberOfLines={1}
         >
           {contact.bio}
         </Text>
       </View>
 
-      <View style={styles.btnGroup}>
+      <View className="flex-row items-center gap-1.5">
         {status === "incoming_pending" && onDeclinePress ? (
           <Pressable
             accessibilityRole="button"
             onPress={onDeclinePress}
+            className="px-3.5 py-[7px] rounded-full"
             style={({ pressed }) => [
-              styles.actionBtn,
               { backgroundColor: colors.tertiaryFixed },
               pressed && { transform: [{ scale: 0.95 }] },
             ]}
           >
             <Text
-              style={[styles.actionLabel, { color: colors.onTertiaryFixed }]}
+              className="font-heading text-xs leading-4 tracking-[0.25px]"
+              style={{ color: colors.onTertiaryFixed }}
             >
               Decline
             </Text>
@@ -236,13 +240,16 @@ export function ContactCard({
               : actionLabel
           }
           onPress={onActionPress}
+          className="px-3.5 py-[7px] rounded-full"
           style={({ pressed }) => [
-            styles.actionBtn,
             { backgroundColor: actionBg },
             pressed && { transform: [{ scale: 0.95 }] },
           ]}
         >
-          <Text style={[styles.actionLabel, { color: actionFg }]}>
+          <Text
+            className="font-heading text-xs leading-4 tracking-[0.25px]"
+            style={{ color: actionFg }}
+          >
             {actionLabel}
           </Text>
         </Pressable>
@@ -250,89 +257,3 @@ export function ContactCard({
     </View>
   );
 }
-
-const styles = StyleSheet.create({
-  card: {
-    flexDirection: "row",
-    alignItems: "center",
-    gap: 14,
-    padding: 16,
-    borderRadius: Radii.xl,
-  },
-  info: {
-    flex: 1,
-    minWidth: 0,
-    gap: 3,
-  },
-  titleRow: {
-    flexDirection: "row",
-    alignItems: "baseline",
-    gap: 8,
-  },
-  name: {
-    fontFamily: FontFamilies.bodyBold,
-    fontSize: 15,
-    lineHeight: 20,
-    flexShrink: 1,
-  },
-  username: {
-    fontFamily: FontFamilies.body,
-    fontSize: 12,
-    lineHeight: 16,
-  },
-  bio: {
-    fontFamily: FontFamilies.body,
-    fontSize: 12,
-    lineHeight: 16,
-  },
-  actionBtn: {
-    paddingHorizontal: 14,
-    paddingVertical: 7,
-    borderRadius: Radii.full,
-  },
-  btnGroup: {
-    flexDirection: "row",
-    alignItems: "center",
-    gap: 6,
-  },
-  actionLabel: {
-    fontFamily: FontFamilies.heading,
-    fontSize: 12,
-    lineHeight: 16,
-    letterSpacing: 0.25,
-  },
-  gridCard: {
-    flex: 1,
-    padding: 18,
-    borderRadius: Radii.xxl,
-    gap: 12,
-    justifyContent: "space-between",
-  },
-  gridTop: {
-    flexDirection: "row",
-    alignItems: "center",
-    gap: 12,
-  },
-  gridBio: {
-    fontFamily: FontFamilies.body,
-    fontSize: 13,
-    lineHeight: 18,
-    minHeight: 36,
-  },
-  gridFooter: {
-    flexDirection: "row",
-    alignItems: "center",
-    justifyContent: "space-between",
-    gap: 8,
-    paddingTop: 4,
-  },
-  statusChip: {
-    paddingHorizontal: 10,
-    paddingVertical: 5,
-    borderRadius: Radii.full,
-  },
-  statusChipText: {
-    fontFamily: FontFamilies.heading,
-    fontSize: 11,
-  },
-});

@@ -1,0 +1,32 @@
+@import "tailwindcss/theme.css" layer(theme);
+@import "tailwindcss/preflight.css" layer(base);
+@import "tailwindcss/utilities.css";
+@import "nativewind/theme";
+
+@theme {
+  --color-ink-border: #171815;
+  --color-ink-canvas: #fbf8fc;
+  --color-ink-canvas-dark: #171815;
+  --color-ink-surface: #ffffff;
+  --color-ink-surface-low: #f6f2f7;
+  --color-ink-surface-card: #f0edf1;
+  --color-ink-primary: #630ed4;
+  --color-ink-primary-container: #7c3aed;
+  --color-ink-primary-fixed: #eaddff;
+  --color-ink-secondary: #b40066;
+  --color-ink-secondary-container: #dd1880;
+  --color-ink-secondary-fixed: #ffd9e3;
+  --color-ink-tertiary: #a20017;
+  --color-ink-tertiary-fixed: #ffdad7;
+  --color-ink-error: #ba1a1a;
+  --color-ink-error-container: #ffdad6;
+  --color-ink-online: #ec4899;
+
+  --font-display: BricolageGrotesque_800ExtraBold;
+  --font-heading: BricolageGrotesque_700Bold;
+  --font-heading-semi: BricolageGrotesque_600SemiBold;
+  --font-sans: PlusJakartaSans_500Medium;
+  --font-sans-regular: PlusJakartaSans_400Regular;
+  --font-sans-semibold: PlusJakartaSans_600SemiBold;
+  --font-sans-bold: PlusJakartaSans_700Bold;
+}

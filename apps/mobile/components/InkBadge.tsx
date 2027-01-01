@@ -1,11 +1,17 @@
 import React from "react";
-import { StyleProp, StyleSheet, Text, View, ViewStyle } from "react-native";
-import { FontFamilies, inkShadow, Radii } from "../constants/theme";
+import { StyleProp, Text, View, ViewStyle } from "react-native";
+import { inkShadow } from "../constants/theme";
 import { useThemeColors } from "../store/useAppStore";
 
 interface InkBadgeProps {
   label: string;
-  tone?: "primaryFixed" | "secondaryFixed" | "secondaryContainer" | "tertiaryFixed" | "tertiaryContainer" | "surface";
+  tone?:
+    | "primaryFixed"
+    | "secondaryFixed"
+    | "secondaryContainer"
+    | "tertiaryFixed"
+    | "tertiaryContainer"
+    | "surface";
   inked?: boolean;
   rotateDeg?: number;
   icon?: React.ReactNode;
@@ -44,8 +50,8 @@ export function InkBadge({
 
   return (
     <View
+      className="flex-row items-center self-start gap-[5px] rounded-full px-3 py-[5px]"
       style={[
-        styles.badge,
         { backgroundColor: bgMap[tone] },
         inked && inkShadow("sm", colors.ink),
         rotateDeg !== 0 && { transform: [{ rotate: `${rotateDeg}deg` }] },
@@ -54,35 +60,13 @@ export function InkBadge({
     >
       {icon}
       <Text
-        style={[
-          styles.text,
-          { color: fgMap[tone] },
-          uppercase && styles.uppercase,
-        ]}
+        className={`font-heading text-[11px] leading-[14px] tracking-[0.4px] ${
+          uppercase ? "uppercase" : ""
+        }`}
+        style={{ color: fgMap[tone] }}
       >
         {label}
       </Text>
     </View>
   );
 }
-
-const styles = StyleSheet.create({
-  badge: {
-    flexDirection: "row",
-    alignItems: "center",
-    alignSelf: "flex-start",
-    gap: 5,
-    borderRadius: Radii.full,
-    paddingHorizontal: 12,
-    paddingVertical: 5,
-  },
-  text: {
-    fontFamily: FontFamilies.heading,
-    fontSize: 11,
-    lineHeight: 14,
-    letterSpacing: 0.4,
-  },
-  uppercase: {
-    textTransform: "uppercase",
-  },
-});

@@ -8,6 +8,14 @@
         "test": "npm --workspace=@my-chat-app/backend test",
         "start": "npm --workspace=@my-chat-app/backend start",
         "dev": "npm --workspace=@my-chat-app/backend run dev",
+        "web:dev": "npm --workspace=@my-chat-app/web run dev",
+        "web:build": "npm --workspace=@my-chat-app/web run build",
+        "web:test": "npm --workspace=@my-chat-app/web test",
+        "mobile:start": "npm --workspace=@my-chat-app/mobile run start",
+        "mobile:web": "npm --workspace=@my-chat-app/mobile run web",
+        "docker:up": "docker compose up -d --build",
+        "docker:down": "docker compose down",
+        "typecheck": "npm --workspace=@my-chat-app/web run typecheck && npm --workspace=@my-chat-app/mobile run typecheck",
         "prisma:generate": "npm --workspace=@my-chat-app/backend run prisma:generate",
         "prisma:migrate:deploy": "npm --workspace=@my-chat-app/backend run prisma:migrate:deploy",
         "seed": "npm --workspace=@my-chat-app/backend run seed"
@@ -17,8 +25,7 @@
     "license": "ISC",
     "workspaces": [
         "apps/*",
-        "backend",
-        "packages/*"
+        "backend"
     ],
     "devDependencies": {
         "prisma": "^7.10.1"

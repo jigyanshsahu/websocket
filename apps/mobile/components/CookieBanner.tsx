@@ -1,8 +1,8 @@
 import React from "react";
-import { Pressable, StyleSheet, Text, View } from "react-native";
+import { Pressable, Text, View } from "react-native";
 import { MaterialIcons } from "@expo/vector-icons";
 import { useSafeAreaInsets } from "react-native-safe-area-context";
-import { FontFamilies, inkShadow, Radii } from "../constants/theme";
+import { inkShadow } from "../constants/theme";
 import { useAppStore, useThemeColors } from "../store/useAppStore";
 
 export function CookieBanner() {
@@ -16,24 +16,20 @@ export function CookieBanner() {
   return (
     <View
       pointerEvents="box-none"
-      style={[
-        styles.wrapper,
-        { bottom: Math.max(insets.bottom, 12) },
-      ]}
+      className="absolute left-4 right-4 items-center z-[100]"
+      style={{ bottom: Math.max(insets.bottom, 12) }}
     >
       <View
+        className="w-full max-w-[432px] rounded-3xl p-4 gap-3"
         style={[
-          styles.banner,
           { backgroundColor: colors.surfaceContainerLowest },
           inkShadow("md", colors.ink),
         ]}
       >
-        <View style={styles.topRow}>
+        <View className="flex-row items-start gap-3">
           <View
-            style={[
-              styles.iconBadge,
-              { backgroundColor: colors.secondaryFixed },
-            ]}
+            className="w-9 h-9 rounded-full items-center justify-center"
+            style={{ backgroundColor: colors.secondaryFixed }}
           >
             <MaterialIcons
               name="cookie"
@@ -41,23 +37,29 @@ export function CookieBanner() {
               color={colors.onSecondaryFixed}
             />
           </View>
-          <View style={styles.textBlock}>
-            <Text style={[styles.title, { color: colors.onSurface }]}>
+          <View className="flex-1 gap-0.5">
+            <Text
+              className="font-heading text-[15px] leading-5"
+              style={{ color: colors.onSurface }}
+            >
               We use cookies
             </Text>
-            <Text style={[styles.desc, { color: colors.onSurfaceVariant }]}>
+            <Text
+              className="font-sans text-xs leading-[17px]"
+              style={{ color: colors.onSurfaceVariant }}
+            >
               KRYPT stores your theme, preferences, and local session state in
               cookies.
             </Text>
           </View>
         </View>
 
-        <View style={styles.actions}>
+        <View className="flex-row justify-end gap-2.5">
           <Pressable
             accessibilityRole="button"
             onPress={() => setCookieConsent("essential")}
+            className="px-3.5 py-2 rounded-full border-[1.5px]"
             style={({ pressed }) => [
-              styles.secondaryBtn,
               {
                 backgroundColor: colors.surfaceContainerLow,
                 borderColor: colors.ink,
@@ -66,7 +68,8 @@ export function CookieBanner() {
             ]}
           >
             <Text
-              style={[styles.secondaryText, { color: colors.onSurface }]}
+              className="font-heading text-xs"
+              style={{ color: colors.onSurface }}
             >
               Essential Only
             </Text>
@@ -75,14 +78,17 @@ export function CookieBanner() {
           <Pressable
             accessibilityRole="button"
             onPress={() => setCookieConsent("accepted")}
+            className="px-4 py-2 rounded-full"
             style={({ pressed }) => [
-              styles.primaryBtn,
               { backgroundColor: colors.primaryContainer },
               inkShadow("sm", colors.ink),
               pressed && { transform: [{ translateX: 1 }, { translateY: 1 }] },
             ]}
           >
-            <Text style={[styles.primaryText, { color: colors.onPrimary }]}>
+            <Text
+              className="font-heading text-xs"
+              style={{ color: colors.onPrimary }}
+            >
               Accept All
             </Text>
           </Pressable>
@@ -91,70 +97,3 @@ export function CookieBanner() {
     </View>
   );
 }
-
-const styles = StyleSheet.create({
-  wrapper: {
-    position: "absolute",
-    left: 16,
-    right: 16,
-    alignItems: "center",
-    zIndex: 100,
-  },
-  banner: {
-    width: "100%",
-    maxWidth: 432,
-    borderRadius: Radii.xxl,
-    padding: 16,
-    gap: 12,
-  },
-  topRow: {
-    flexDirection: "row",
-    alignItems: "flex-start",
-    gap: 12,
-  },
-  iconBadge: {
-    width: 36,
-    height: 36,
-    borderRadius: 18,
-    alignItems: "center",
-    justifyContent: "center",
-  },
-  textBlock: {
-    flex: 1,
-    gap: 2,
-  },
-  title: {
-    fontFamily: FontFamilies.heading,
-    fontSize: 15,
-    lineHeight: 20,
-  },
-  desc: {
-    fontFamily: FontFamilies.body,
-    fontSize: 12,
-    lineHeight: 17,
-  },
-  actions: {
-    flexDirection: "row",
-    justifyContent: "flex-end",
-    gap: 10,
-  },
-  secondaryBtn: {
-    paddingHorizontal: 14,
-    paddingVertical: 8,
-    borderRadius: Radii.full,
-    borderWidth: 1.5,
-  },
-  secondaryText: {
-    fontFamily: FontFamilies.heading,
-    fontSize: 12,
-  },
-  primaryBtn: {
-    paddingHorizontal: 16,
-    paddingVertical: 8,
-    borderRadius: Radii.full,
-  },
-  primaryText: {
-    fontFamily: FontFamilies.heading,
-    fontSize: 12,
-  },
-});
