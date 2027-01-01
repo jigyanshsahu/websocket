@@ -17,6 +17,7 @@ const SENSITIVE_KEYS = new Set([
     "password",
     "smtppass",
     "resendapikey",
+    "groqapikey",
     "code",
     "democode",
     "otp",

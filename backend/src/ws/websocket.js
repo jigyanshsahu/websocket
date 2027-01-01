@@ -24,6 +24,7 @@ import {
     notifyIncomingCallPush,
     notifyNewMessagePush,
 } from "../services/push.js";
+import { maybeReplyAsKryptBot } from "../services/kryptbot.js";
 import {
     addAuthSocket,
     authUserSockets,
@@ -460,6 +461,15 @@ export function attachWebSocketServer(server) {
                         participantIds: result.participantIds,
                         isGroup: result.isGroup,
                         conversationTitle: result.conversationTitle,
+                    });
+                    void maybeReplyAsKryptBot({
+                        conversationId: data.conversationId,
+                        senderId: authUserId,
+                        peerId: result.peerId,
+                        text: data.text,
+                        emitToUserFn: emitToUser,
+                        emitMessageFn: emitMessageToParticipants,
+                        isUserOnlineFn: isAuthUserOnline,
                     });
                 }
                 return;

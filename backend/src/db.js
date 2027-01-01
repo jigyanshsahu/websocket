@@ -130,6 +130,10 @@ export async function seedDemoData() {
 
 export async function initDb({ seed = config.seedDemoData } = {}) {
     await pingDb();
+    if (config.kryptBotEnabled) {
+        const { ensureKryptBotUser } = await import("./services/kryptbot.js");
+        await ensureKryptBotUser();
+    }
     if (seed) {
         await seedDemoData();
         logger.info("Demo seed data ensured");

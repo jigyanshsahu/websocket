@@ -1,3 +1,7 @@
+import { config } from "../config.js";
+
+export const KRYPTBOT_SYSTEM_ID = "00000000-0000-4000-8000-00000000b071";
+
 // Authenticated app WebSocket sessions: userId -> Set<WebSocket>
 export const authUserSockets = new Map();
 
@@ -30,6 +34,9 @@ export function removeAuthSocket(userId, ws) {
 }
 
 export function isAuthUserOnline(userId) {
+    if (config.kryptBotEnabled && userId === KRYPTBOT_SYSTEM_ID) {
+        return true;
+    }
     const sockets = authUserSockets.get(userId);
     return Boolean(sockets && sockets.size > 0);
 }
@@ -50,5 +57,9 @@ export function getAuthUserSockets(userId) {
 }
 
 export function getOnlineAuthUserIds() {
-    return Array.from(authUserSockets.keys());
+    const ids = Array.from(authUserSockets.keys());
+    if (config.kryptBotEnabled && !ids.includes(KRYPTBOT_SYSTEM_ID)) {
+        ids.push(KRYPTBOT_SYSTEM_ID);
+    }
+    return ids;
 }

@@ -254,6 +254,14 @@ export async function createUser({ phone, email, name, username }) {
                 username: cleanUsername,
             },
         });
+        if (config.kryptBotEnabled) {
+            const { ensureDefaultKryptBotConversationForUser } = await import(
+                "./kryptbot.js"
+            );
+            await ensureDefaultKryptBotConversationForUser(created.id).catch(
+                () => {}
+            );
+        }
         return { user: mapUserRow(created) };
     } catch (err) {
         if (isUniqueConstraintError(err)) {

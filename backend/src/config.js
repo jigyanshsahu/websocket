@@ -173,6 +173,11 @@ export function loadConfig(env = process.env) {
         smtpFrom: env.SMTP_FROM || "",
         resendApiKey: String(env.RESEND_API_KEY || "").trim(),
         emailFrom: String(env.EMAIL_FROM || env.SMTP_FROM || "").trim(),
+        groqApiKey: String(env.GROQ_API_KEY || "").trim(),
+        groqModel:
+            String(env.GROQ_MODEL || "llama-3.3-70b-versatile").trim() ||
+            "llama-3.3-70b-versatile",
+        kryptBotEnabled: parseBoolean(env.KRYPTBOT_ENABLED, true),
         seedDemoData: parseBoolean(env.SEED_DEMO_DATA, false),
         sessionCookieName: "krypt_session",
         databaseUrl:

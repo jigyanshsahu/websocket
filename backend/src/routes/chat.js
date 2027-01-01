@@ -34,6 +34,10 @@ import {
     updateGroupMemberRole,
     updateGroupMetadata,
 } from "../services/groups.js";
+import {
+    ensureDefaultKryptBotConversationForUser,
+    maybeReplyAsKryptBot,
+} from "../services/kryptbot.js";
 import { isAuthUserOnline } from "../ws/presence.js";
 import { notifyConnectionRequestPush } from "../services/push.js";
 import {
@@ -220,6 +224,9 @@ export function createChatRouter() {
     }
 
     router.get("/conversations", requireAuth, async (req, res) => {
+        await ensureDefaultKryptBotConversationForUser(req.user.id).catch(
+            () => {}
+        );
         const conversations = await listUserConversations(req.user.id);
         res.json({ conversations });
     });
@@ -540,6 +547,15 @@ export function createChatRouter() {
                 participantIds: result.participantIds,
                 isGroup: result.isGroup,
                 conversationTitle: result.conversationTitle,
+            });
+            void maybeReplyAsKryptBot({
+                conversationId: req.params.id,
+                senderId: req.user.id,
+                peerId: result.peerId,
+                text,
+                emitToUserFn: emitToUser,
+                emitMessageFn: emitMessageToParticipants,
+                isUserOnlineFn: isAuthUserOnline,
             });
         }
 
