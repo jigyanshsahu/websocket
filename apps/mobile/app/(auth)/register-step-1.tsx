@@ -29,8 +29,10 @@ export default function RegisterStep1Screen() {
   const { isDesktop } = useResponsiveLayout();
 
   const authDraft = useAppStore((s) => s.authDraft);
+  const setAuthMethod = useAppStore((s) => s.setAuthMethod);
   const setAuthCountry = useAppStore((s) => s.setAuthCountry);
   const setAuthPhone = useAppStore((s) => s.setAuthPhone);
+  const setAuthEmail = useAppStore((s) => s.setAuthEmail);
   const setAuthOtp = useAppStore((s) => s.setAuthOtp);
   const authLoading = useAppStore((s) => s.authLoading);
   const authError = useAppStore((s) => s.authError);
@@ -39,7 +41,9 @@ export default function RegisterStep1Screen() {
   const verifyRegisterStep1 = useAppStore((s) => s.verifyRegisterStep1);
   const clearAuthFeedback = useAppStore((s) => s.clearAuthFeedback);
 
+  const isEmail = authDraft.authMethod === "email";
   const [phoneInput, setPhoneInput] = useState(authDraft.phoneNumber || "");
+  const [emailInput, setEmailInput] = useState(authDraft.email || "");
   const [otp, setOtp] = useState<string[]>(
     authDraft.otp.some(Boolean) ? authDraft.otp : ["", "", "", "", "", ""]
   );
@@ -52,6 +56,12 @@ export default function RegisterStep1Screen() {
     if (authError) clearAuthFeedback();
   };
 
+  const handleEmailChange = (text: string) => {
+    setEmailInput(text);
+    setAuthEmail(text);
+    if (authError) clearAuthFeedback();
+  };
+
   const handleOtpChange = (next: string[]) => {
     setOtp(next);
     setAuthOtp(next);
@@ -59,8 +69,10 @@ export default function RegisterStep1Screen() {
   };
 
   const handleRequestCode = async () => {
-    setAuthPhone(phoneInput);
-    const ok = await requestOtp("register", phoneInput);
+    const target = isEmail ? emailInput : phoneInput;
+    if (isEmail) setAuthEmail(emailInput);
+    else setAuthPhone(phoneInput);
+    const ok = await requestOtp("register", target);
     if (ok) {
       setCodeSent(true);
       setTimeout(() => setCodeSent(false), 2500);
@@ -73,7 +85,8 @@ export default function RegisterStep1Screen() {
   };
 
   const handleNext = async () => {
-    const ok = await verifyRegisterStep1(phoneInput, otp);
+    const target = isEmail ? emailInput : phoneInput;
+    const ok = await verifyRegisterStep1(target, otp);
     if (ok) {
       router.push("/(auth)/register-step-2");
     }
@@ -200,15 +213,80 @@ export default function RegisterStep1Screen() {
               <Text
                 style={[styles.subtitle, { color: colors.onSurfaceVariant }]}
               >
-                Enter your phone number and verification code to get started.
+                {isEmail
+                  ? "Enter your email address and verification code to get started."
+                  : "Enter your phone number and verification code to get started."}
               </Text>
             </View>
 
-            {/* Phone Number */}
+            {/* Channel Switcher */}
+            <View
+              style={{
+                flexDirection: "row",
+                gap: 6,
+                padding: 4,
+                borderRadius: Radii.xl,
+                borderWidth: 2,
+                borderColor: colors.ink,
+                backgroundColor: colors.surfaceContainerLow,
+              }}
+            >
+              {(["email", "phone"] as const).map((mode) => {
+                const active = authDraft.authMethod === mode;
+                return (
+                  <Pressable
+                    key={mode}
+                    onPress={() => {
+                      clearAuthFeedback();
+                      setAuthMethod(mode);
+                    }}
+                    style={{
+                      flex: 1,
+                      paddingVertical: 9,
+                      borderRadius: Radii.lg,
+                      alignItems: "center",
+                      backgroundColor: active ? colors.primary : "transparent",
+                    }}
+                  >
+                    <Text
+                      style={{
+                        fontFamily: FontFamilies.heading,
+                        fontSize: 12,
+                        color: active ? colors.onPrimary : colors.onSurfaceVariant,
+                      }}
+                    >
+                      {mode === "email" ? "Email OTP" : "Phone OTP"}
+                    </Text>
+                  </Pressable>
+                );
+              })}
+            </View>
+
+            {/* Email or Phone Number */}
             <View style={styles.fieldGroup}>
               <Text style={[styles.label, { color: colors.primary }]}>
-                PHONE NUMBER
+                {isEmail ? "EMAIL ADDRESS" : "PHONE NUMBER"}
               </Text>
+              {isEmail ? (
+                <View
+                  style={[
+                    styles.phonePill,
+                    { backgroundColor: colors.surfaceContainerLowest },
+                    inkShadow("sm", colors.ink),
+                  ]}
+                >
+                  <TextInput
+                    value={emailInput}
+                    onChangeText={handleEmailChange}
+                    placeholder="you@example.com"
+                    placeholderTextColor={colors.outline}
+                    keyboardType="email-address"
+                    autoCapitalize="none"
+                    autoCorrect={false}
+                    style={[styles.phoneInput, { color: colors.onSurface, paddingHorizontal: 14 }]}
+                  />
+                </View>
+              ) : (
               <View
                 style={[
                   styles.phonePill,
@@ -235,6 +313,7 @@ export default function RegisterStep1Screen() {
                   style={[styles.phoneInput, { color: colors.onSurface }]}
                 />
               </View>
+              )}
             </View>
 
             {/* Verification Code */}

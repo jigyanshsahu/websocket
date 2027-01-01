@@ -29,8 +29,10 @@ export default function LoginScreen() {
   const { isDesktop } = useResponsiveLayout();
 
   const authDraft = useAppStore((s) => s.authDraft);
+  const setAuthMethod = useAppStore((s) => s.setAuthMethod);
   const setAuthCountry = useAppStore((s) => s.setAuthCountry);
   const setAuthPhone = useAppStore((s) => s.setAuthPhone);
+  const setAuthEmail = useAppStore((s) => s.setAuthEmail);
   const setAuthOtp = useAppStore((s) => s.setAuthOtp);
   const authLoading = useAppStore((s) => s.authLoading);
   const authError = useAppStore((s) => s.authError);
@@ -39,7 +41,9 @@ export default function LoginScreen() {
   const loginWithOtp = useAppStore((s) => s.loginWithOtp);
   const clearAuthFeedback = useAppStore((s) => s.clearAuthFeedback);
 
+  const isEmail = authDraft.authMethod === "email";
   const [phoneInput, setPhoneInput] = useState(authDraft.phoneNumber || "");
+  const [emailInput, setEmailInput] = useState(authDraft.email || "");
   const [resent, setResent] = useState(false);
   const [legalDoc, setLegalDoc] = useState<"terms" | "privacy" | null>(null);
 
@@ -49,9 +53,17 @@ export default function LoginScreen() {
     if (authError) clearAuthFeedback();
   };
 
+  const handleEmailChange = (text: string) => {
+    setEmailInput(text);
+    setAuthEmail(text);
+    if (authError) clearAuthFeedback();
+  };
+
   const handleRequestCode = async () => {
-    setAuthPhone(phoneInput);
-    const ok = await requestOtp("login", phoneInput);
+    const target = isEmail ? emailInput : phoneInput;
+    if (isEmail) setAuthEmail(emailInput);
+    else setAuthPhone(phoneInput);
+    const ok = await requestOtp("login", target);
     if (ok) {
       setResent(true);
       setTimeout(() => setResent(false), 3000);
@@ -64,7 +76,8 @@ export default function LoginScreen() {
   };
 
   const handleContinue = async () => {
-    const ok = await loginWithOtp(phoneInput, authDraft.otp);
+    const target = isEmail ? emailInput : phoneInput;
+    const ok = await loginWithOtp(target, authDraft.otp);
     if (ok) {
       const { postAuthRedirect, pendingConnectUsername, setPostAuthRedirect } =
         useAppStore.getState();
@@ -84,22 +97,89 @@ export default function LoginScreen() {
       {/* Editorial Title */}
       <View style={styles.headingBlock}>
         <Text style={[styles.title, { color: colors.onSurface }]}>
-          {isDesktop ? "Verify your number" : "Welcome back."}
+          {isDesktop
+            ? isEmail
+              ? "Verify your email"
+              : "Verify your number"
+            : "Welcome back."}
         </Text>
         <Text
           style={[styles.subtitle, { color: colors.onSurfaceVariant }]}
         >
-          {isDesktop
-            ? "We’ll text a one-time code to your phone."
-            : "Enter your phone number to continue to your quiet workspace."}
+          {isEmail
+            ? "We’ll send a 6-digit login code to your email."
+            : "We’ll text a one-time code to your phone."}
         </Text>
       </View>
 
-      {/* Phone Number Input */}
+      {/* Channel Switcher */}
+      <View
+        style={{
+          flexDirection: "row",
+          gap: 6,
+          padding: 4,
+          borderRadius: Radii.xl,
+          borderWidth: 2,
+          borderColor: colors.ink,
+          backgroundColor: colors.surfaceContainerLow,
+        }}
+      >
+        {(["email", "phone"] as const).map((mode) => {
+          const active = authDraft.authMethod === mode;
+          return (
+            <Pressable
+              key={mode}
+              onPress={() => {
+                clearAuthFeedback();
+                setAuthMethod(mode);
+              }}
+              style={{
+                flex: 1,
+                paddingVertical: 9,
+                borderRadius: Radii.lg,
+                alignItems: "center",
+                backgroundColor: active ? colors.primary : "transparent",
+              }}
+            >
+              <Text
+                style={{
+                  fontFamily: FontFamilies.heading,
+                  fontSize: 12,
+                  color: active ? colors.onPrimary : colors.onSurfaceVariant,
+                }}
+              >
+                {mode === "email" ? "Email OTP" : "Phone OTP"}
+              </Text>
+            </Pressable>
+          );
+        })}
+      </View>
+
+      {/* Email or Phone Number Input */}
       <View style={styles.fieldGroup}>
         <Text style={[styles.label, { color: colors.primary }]}>
-          PHONE NUMBER
+          {isEmail ? "EMAIL ADDRESS" : "PHONE NUMBER"}
         </Text>
+        {isEmail ? (
+          <View
+            style={[
+              styles.phonePill,
+              { backgroundColor: colors.surfaceContainerLowest },
+              inkShadow("sm", colors.ink),
+            ]}
+          >
+            <TextInput
+              value={emailInput}
+              onChangeText={handleEmailChange}
+              placeholder="you@example.com"
+              placeholderTextColor={colors.outline}
+              keyboardType="email-address"
+              autoCapitalize="none"
+              autoCorrect={false}
+              style={[styles.phoneInput, { color: colors.onSurface, paddingHorizontal: 14 }]}
+            />
+          </View>
+        ) : (
         <View
           style={[
             styles.phonePill,
@@ -126,6 +206,7 @@ export default function LoginScreen() {
             style={[styles.phoneInput, { color: colors.onSurface }]}
           />
         </View>
+        )}
       </View>
 
       {/* OTP Verification Section */}
