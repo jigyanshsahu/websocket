@@ -5,10 +5,11 @@ WORKDIR /app
 COPY package.json package-lock.json ./
 COPY backend/package.json backend/
 COPY apps/mobile/package.json apps/mobile/
-COPY apps/desktop/package.json apps/desktop/
 COPY apps/web/package.json apps/web/
 
-RUN npm ci --workspace=@my-chat-app/web --include-workspace-root --no-audit --no-fund
+RUN --mount=type=cache,target=/root/.npm \
+    NODE_OPTIONS="--dns-result-order=ipv4first" \
+    npm ci --workspace=@my-chat-app/web --no-audit --no-fund --fetch-retries=5 --maxsockets=5 --loglevel=http
 
 COPY apps/web ./apps/web
 
@@ -31,9 +32,10 @@ COPY --from=builder /app/apps/web/package.json ./apps/web/package.json
 COPY --from=builder /app/apps/web/server.mjs ./apps/web/server.mjs
 COPY --from=builder /app/apps/web/next.config.mjs ./apps/web/next.config.mjs
 COPY --from=builder /app/apps/web/public ./apps/web/public
-COPY --from=builder /app/apps/web/.next ./apps/web/.next
+COPY --from=builder --chown=node:node /app/apps/web/.next ./apps/web/.next
 
 WORKDIR /app/apps/web
+USER node
 EXPOSE 8081
 
 CMD ["node", "server.mjs"]

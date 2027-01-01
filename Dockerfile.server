@@ -9,9 +9,11 @@ ENV NODE_ENV=production \
 COPY package.json package-lock.json ./
 COPY backend/package.json ./backend/package.json
 COPY apps/mobile/package.json ./apps/mobile/package.json
-COPY apps/desktop/package.json ./apps/desktop/package.json
+COPY apps/web/package.json ./apps/web/package.json
 
-RUN npm ci --workspace=@my-chat-app/backend --include-workspace-root --no-audit --no-fund
+RUN --mount=type=cache,target=/root/.npm \
+    NODE_OPTIONS="--dns-result-order=ipv4first" \
+    npm ci --workspace=@my-chat-app/backend --include-workspace-root --no-audit --no-fund --fetch-retries=5 --maxsockets=5
 
 COPY backend ./backend
 
