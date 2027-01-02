@@ -13,9 +13,25 @@ export const KRYPTBOT_BIO =
 export const KRYPTBOT_WELCOME_TEXT =
     "Hey! I'm KryptBot 🤖 powered by Groq LLM. Ask me anything!";
 
+export const MAX_KRYPTBOT_LINES = 5;
+export const MAX_KRYPTBOT_TOKENS = 200;
+export const MAX_KRYPTBOT_HISTORY_MESSAGES = 6;
+
 const KRYPTBOT_SYSTEM_PROMPT =
-    "You are KryptBot, the default helpful, concise AI assistant built into the KRYPT messaging app. " +
-    "Always refer to yourself as KryptBot when asked your name. Give clear, accurate, friendly answers.";
+    "You are KryptBot, the default AI assistant in the KRYPT messaging app. " +
+    "Always refer to yourself as KryptBot when asked your name. " +
+    "Keep every reply concise, direct, and at most 5 short lines long to minimize tokens—no filler or long paragraphs.";
+
+/**
+ * Clamp chatbot output to at most `maxLines` non-empty lines.
+ */
+export function enforceMaxLines(text, maxLines = MAX_KRYPTBOT_LINES) {
+    const lines = String(text || "")
+        .split(/\r?\n/)
+        .map((line) => line.trimEnd())
+        .filter((line) => line.trim().length > 0);
+    return lines.slice(0, maxLines).join("\n").trim().slice(0, 1200);
+}
 
 export async function ensureKryptBotUser(db = prisma) {
     if (!config.kryptBotEnabled) return null;
@@ -116,6 +132,9 @@ export async function ensureDefaultKryptBotConversationForUser(
     return convId;
 }
 
+const DEFAULT_GROQ_MODEL = "qwen/qwen3.8-27b";
+const FALLBACK_GROQ_MODELS = ["qwen/qwen3.8-27b", "openai/gpt-oss-20b"];
+
 export async function generateGroqReply({
     historyMessages = [],
     cfg = config,
@@ -130,54 +149,77 @@ export async function generateGroqReply({
         { role: "system", content: KRYPTBOT_SYSTEM_PROMPT },
         ...historyMessages
             .filter((m) => typeof m?.content === "string" && m.content.trim())
+            .slice(-MAX_KRYPTBOT_HISTORY_MESSAGES)
             .map((m) => ({
                 role: m.role === "assistant" ? "assistant" : "user",
-                content: m.content.trim().slice(0, 4000),
+                content: m.content.trim().slice(0, 1000),
             })),
     ];
+
+    const primaryModel = String(cfg.groqModel || DEFAULT_GROQ_MODEL).trim() || DEFAULT_GROQ_MODEL;
+    const candidateModels = Array.from(new Set([primaryModel, ...FALLBACK_GROQ_MODELS]));
 
     const controller =
         typeof AbortController !== "undefined" ? new AbortController() : null;
     const timer = controller ? setTimeout(() => controller.abort(), 20_000) : null;
 
     try {
-        const res = await fetchImpl(
-            "https://api.groq.com/openai/v1/chat/completions",
-            {
-                method: "POST",
-                headers: {
-                    Authorization: `Bearer ${apiKey}`,
-                    "Content-Type": "application/json",
-                },
-                body: JSON.stringify({
-                    model: cfg.groqModel || "llama-3.3-70b-versatile",
-                    messages,
-                    max_tokens: 1024,
-                    temperature: 0.7,
-                }),
-                signal: controller?.signal,
-            }
-        );
+        let lastStatus = 0;
+        let lastErrMsg = "";
 
-        const data = await res.json().catch(() => ({}));
-        if (!res.ok) {
-            const errMsg =
-                data?.error?.message || `Groq API error (${res.status})`;
-            logger.warn("Groq API call failed", { status: res.status, errMsg });
+        for (const model of candidateModels) {
+            const res = await fetchImpl(
+                "https://api.groq.com/openai/v1/chat/completions",
+                {
+                    method: "POST",
+                    headers: {
+                        Authorization: `Bearer ${apiKey}`,
+                        "Content-Type": "application/json",
+                    },
+                    body: JSON.stringify({
+                        model,
+                        messages,
+                        max_tokens: MAX_KRYPTBOT_TOKENS,
+                        temperature: 0.5,
+                    }),
+                    signal: controller?.signal,
+                }
+            );
+
+            const data = await res.json().catch(() => ({}));
+            if (res.ok) {
+                const content = data?.choices?.[0]?.message?.content;
+                const clamped = enforceMaxLines(content, MAX_KRYPTBOT_LINES);
+                if (clamped) {
+                    return clamped;
+                }
+                continue;
+            }
+
+            lastStatus = res.status;
+            lastErrMsg = data?.error?.message || `Groq API error (${res.status})`;
+            logger.warn("Groq API call failed", { status: res.status, model, errMsg: lastErrMsg });
+
             if (res.status === 401 || res.status === 403) {
                 return "KryptBot's Groq API key was rejected (401 Invalid API Key). Update GROQ_API_KEY in .env and restart the server.";
             }
             if (res.status === 429) {
                 return "KryptBot is rate-limited by Groq right now. Please wait a few seconds and try again.";
             }
-            return "KryptBot couldn't reach Groq right now. Please try again in a moment.";
+
+            // Try fallback chat models only when the configured model ID is unavailable.
+            const modelUnavailable =
+                res.status === 404 ||
+                /does not exist|model_not_found|decommissioned/i.test(lastErrMsg);
+            if (!modelUnavailable) {
+                break;
+            }
         }
 
-        const content = data?.choices?.[0]?.message?.content;
-        if (typeof content !== "string" || !content.trim()) {
-            return "KryptBot didn't receive a response from Groq. Please try again.";
+        if (lastStatus === 404 || /does not exist|model_not_found/i.test(lastErrMsg)) {
+            return `KryptBot's configured Groq model (${primaryModel}) was unavailable: ${lastErrMsg}`;
         }
-        return content.trim().slice(0, 4000);
+        return "KryptBot couldn't reach Groq right now. Please try again in a moment.";
     } catch (err) {
         logger.warn("Groq API request errored", { err });
         return "KryptBot hit a network error while contacting Groq. Please try again.";
@@ -219,7 +261,7 @@ export async function maybeReplyAsKryptBot({
         const recent = await db.message.findMany({
             where: { conversationId, deletedAt: null },
             orderBy: { createdAt: "desc" },
-            take: 12,
+            take: MAX_KRYPTBOT_HISTORY_MESSAGES,
             select: { senderId: true, body: true },
         });
 
