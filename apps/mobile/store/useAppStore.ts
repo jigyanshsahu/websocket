@@ -150,6 +150,11 @@ interface AppState {
   updateProfile: (
     patch: Partial<UserProfile>
   ) => Promise<{ ok: boolean; error?: string; pending?: boolean }>;
+  uploadAvatar: (
+    file: Blob,
+    mimeType?: string
+  ) => Promise<{ ok: boolean; avatarUrl?: string; error?: string }>;
+  removeAvatar: () => Promise<{ ok: boolean; error?: string }>;
 
   sessions: UserSession[];
   blockedUsers: BlockedUser[];
@@ -1223,6 +1228,52 @@ export const useAppStore = create<AppState>((set, get) => ({
     }
     applyOptimisticProfile(false);
     return { ok: true };
+  },
+
+  uploadAvatar: async (file, mimeType) => {
+    if (!get().isAuthenticated) {
+      return { ok: false, error: "Sign in to upload a profile picture." };
+    }
+    if (!networkMonitor.isOnline()) {
+      return { ok: false, error: "Connect to the internet to upload a photo." };
+    }
+    try {
+      const { user, avatarUrl } = await apiService.uploadAvatar(file, mimeType);
+      set((state) => ({ profile: { ...state.profile, ...user } }));
+      saveSnapshotFromState(get());
+      return { ok: true, avatarUrl };
+    } catch (err) {
+      return {
+        ok: false,
+        error:
+          err instanceof Error
+            ? err.message
+            : "Failed to upload profile picture",
+      };
+    }
+  },
+
+  removeAvatar: async () => {
+    if (!get().isAuthenticated) {
+      return { ok: false, error: "Sign in to remove your profile picture." };
+    }
+    if (!networkMonitor.isOnline()) {
+      return { ok: false, error: "Connect to the internet to update your photo." };
+    }
+    try {
+      const { user } = await apiService.deleteAvatar();
+      set((state) => ({ profile: { ...state.profile, ...user } }));
+      saveSnapshotFromState(get());
+      return { ok: true };
+    } catch (err) {
+      return {
+        ok: false,
+        error:
+          err instanceof Error
+            ? err.message
+            : "Failed to remove profile picture",
+      };
+    }
   },
 
   sessions: [],

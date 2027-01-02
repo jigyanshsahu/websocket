@@ -175,9 +175,19 @@ export function loadConfig(env = process.env) {
         emailFrom: String(env.EMAIL_FROM || env.SMTP_FROM || "").trim(),
         groqApiKey: String(env.GROQ_API_KEY || "").trim(),
         groqModel:
-            String(env.GROQ_MODEL || "llama-3.3-70b-versatile").trim() ||
-            "llama-3.3-70b-versatile",
+            String(env.GROQ_MODEL || "qwen/qwen3.8-27b").trim() ||
+            "qwen/qwen3.8-27b",
         kryptBotEnabled: parseBoolean(env.KRYPTBOT_ENABLED, true),
+        cloudinaryCloudName: String(env.CLOUDINARY_CLOUD_NAME || "").trim(),
+        cloudinaryApiKey: String(env.CLOUDINARY_API_KEY || "").trim(),
+        cloudinaryApiSecret: String(env.CLOUDINARY_API_SECRET || "").trim(),
+        cloudinaryFolder:
+            String(env.CLOUDINARY_FOLDER || "krypt/avatars").trim() ||
+            "krypt/avatars",
+        avatarMaxBytes: parsePositiveInt(
+            env.AVATAR_MAX_BYTES,
+            5 * 1024 * 1024
+        ),
         seedDemoData: parseBoolean(env.SEED_DEMO_DATA, false),
         sessionCookieName: "krypt_session",
         databaseUrl:

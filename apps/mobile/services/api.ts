@@ -244,6 +244,25 @@ export const apiService = {
     });
   },
 
+  uploadAvatar(file: Blob, mimeType?: string) {
+    const contentType = mimeType || file.type || "image/jpeg";
+    return apiFetch<{ user: UserProfile; avatarUrl: string }>(
+      "/api/auth/me/avatar",
+      {
+        method: "POST",
+        headers: { "Content-Type": contentType },
+        body: file,
+        timeoutMs: 25000,
+      }
+    );
+  },
+
+  deleteAvatar() {
+    return apiFetch<{ user: UserProfile }>("/api/auth/me/avatar", {
+      method: "DELETE",
+    });
+  },
+
   logout() {
     return apiFetch<{ ok: boolean }>("/api/auth/logout", {
       method: "POST",

@@ -18,6 +18,8 @@ const SENSITIVE_KEYS = new Set([
     "smtppass",
     "resendapikey",
     "groqapikey",
+    "cloudinaryapisecret",
+    "cloudinaryapikey",
     "code",
     "democode",
     "otp",

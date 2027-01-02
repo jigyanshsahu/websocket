@@ -24,6 +24,10 @@ import {
     verifyToken,
 } from "../services/auth.js";
 import {
+    deleteAvatarFromCloudinary,
+    uploadAvatarToCloudinary,
+} from "../services/cloudinary.js";
+import {
     issueOtpChallenge,
     verifyOtpChallenge,
 } from "../services/otp.js";
@@ -338,6 +342,57 @@ export function createAuthRouter({
             return;
         }
         res.json({ user: toPublicUser(result.user) });
+    });
+
+    router.post(
+        "/me/avatar",
+        requireAuth,
+        express.raw({
+            type: [
+                "image/jpeg",
+                "image/png",
+                "image/webp",
+                "image/gif",
+                "application/octet-stream",
+            ],
+            limit: config.avatarMaxBytes,
+        }),
+        async (req, res) => {
+            try {
+                const uploaded = await uploadAvatarToCloudinary({
+                    userId: req.user.id,
+                    buffer: req.body,
+                });
+                const updated = await updateUser(req.user.id, {
+                    avatar: uploaded.url,
+                });
+                if (!updated || updated.error) {
+                    res.status(updated?.error ? 400 : 404).json({
+                        error: updated?.error || "User not found",
+                    });
+                    return;
+                }
+                res.json({
+                    user: toPublicUser(updated.user),
+                    avatarUrl: uploaded.url,
+                });
+            } catch (err) {
+                const status = err?.statusCode || 500;
+                res.status(status).json({
+                    error: err?.message || "Failed to upload profile picture",
+                });
+            }
+        }
+    );
+
+    router.delete("/me/avatar", requireAuth, async (req, res) => {
+        const updated = await updateUser(req.user.id, { avatar: "" });
+        if (!updated) {
+            res.status(404).json({ error: "User not found" });
+            return;
+        }
+        void deleteAvatarFromCloudinary({ userId: req.user.id });
+        res.json({ user: toPublicUser(updated.user) });
     });
 
     router.post("/logout", async (req, res) => {

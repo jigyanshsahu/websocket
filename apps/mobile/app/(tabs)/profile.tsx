@@ -9,6 +9,7 @@ import {
   View,
 } from "react-native";
 import * as Clipboard from "expo-clipboard";
+import * as ImagePicker from "expo-image-picker";
 import { MaterialIcons } from "@expo/vector-icons";
 import { useFocusEffect, useRouter } from "expo-router";
 import { SafeAreaView } from "react-native-safe-area-context";
@@ -35,6 +36,8 @@ export default function ProfileScreen() {
   const profile = useAppStore((s) => s.profile);
   const settings = useAppStore((s) => s.settings);
   const updateProfile = useAppStore((s) => s.updateProfile);
+  const uploadAvatar = useAppStore((s) => s.uploadAvatar);
+  const removeAvatar = useAppStore((s) => s.removeAvatar);
   const loadSessions = useAppStore((s) => s.loadSessions);
   const loadBlockedUsers = useAppStore((s) => s.loadBlockedUsers);
 
@@ -50,6 +53,7 @@ export default function ProfileScreen() {
   const [qrModalTab, setQrModalTab] = useState<"scan" | "my-qr">("my-qr");
   const [editOpen, setEditOpen] = useState(false);
   const [saving, setSaving] = useState(false);
+  const [avatarBusy, setAvatarBusy] = useState(false);
   const [saveError, setSaveError] = useState<string | null>(null);
   const [draftName, setDraftName] = useState(profile.name);
   const [draftUsername, setDraftUsername] = useState(profile.username);
@@ -67,6 +71,51 @@ export default function ProfileScreen() {
     setDraftBio(profile.bio);
     setSaveError(null);
     setEditOpen(true);
+  };
+
+  const pickAndUploadAvatar = async () => {
+    setSaveError(null);
+    const perm = await ImagePicker.requestMediaLibraryPermissionsAsync();
+    if (!perm.granted) {
+      setSaveError("Media library permission is required to choose a photo.");
+      return;
+    }
+    const result = await ImagePicker.launchImageLibraryAsync({
+      mediaTypes: ["images"],
+      allowsEditing: true,
+      aspect: [1, 1],
+      quality: 0.85,
+    });
+    if (result.canceled || !result.assets?.[0]) return;
+    const asset = result.assets[0];
+    setAvatarBusy(true);
+    try {
+      const resp = await fetch(asset.uri);
+      const blob = await resp.blob();
+      const uploaded = await uploadAvatar(
+        blob,
+        asset.mimeType || blob.type || "image/jpeg"
+      );
+      if (!uploaded.ok) {
+        setSaveError(uploaded.error || "Could not upload profile picture.");
+      }
+    } catch (err) {
+      setSaveError(
+        err instanceof Error ? err.message : "Could not read selected image."
+      );
+    } finally {
+      setAvatarBusy(false);
+    }
+  };
+
+  const handleRemoveAvatar = async () => {
+    setSaveError(null);
+    setAvatarBusy(true);
+    const res = await removeAvatar();
+    setAvatarBusy(false);
+    if (!res.ok) {
+      setSaveError(res.error || "Could not remove profile picture.");
+    }
   };
 
   const saveProfile = async () => {
@@ -495,6 +544,48 @@ export default function ProfileScreen() {
             <Text style={[styles.modalTitle, { color: colors.onSurface }]}>
               Edit Profile
             </Text>
+
+            <View
+              style={{
+                flexDirection: "row",
+                alignItems: "center",
+                gap: 12,
+                padding: 12,
+                borderRadius: Radii.lg,
+                backgroundColor: colors.surfaceContainerLow,
+              }}
+            >
+              <Avatar uri={profile.avatar} name={profile.name} size={48} />
+              <View style={{ flex: 1, gap: 6 }}>
+                <Text
+                  style={{
+                    fontFamily: FontFamilies.display,
+                    fontSize: 13,
+                    color: colors.onSurface,
+                  }}
+                >
+                  Profile Photo (Cloudinary)
+                </Text>
+                <View style={{ flexDirection: "row", gap: 8 }}>
+                  <InkButton
+                    label={avatarBusy ? "Uploading..." : "Upload Photo"}
+                    variant="primary"
+                    size="sm"
+                    disabled={avatarBusy}
+                    onPress={() => void pickAndUploadAvatar()}
+                  />
+                  {/^https?:\/\//i.test(profile.avatar || "") ? (
+                    <InkButton
+                      label="Remove"
+                      variant="surface"
+                      size="sm"
+                      disabled={avatarBusy}
+                      onPress={() => void handleRemoveAvatar()}
+                    />
+                  ) : null}
+                </View>
+              </View>
+            </View>
 
             <View style={styles.modalField}>
               <Text style={[styles.modalLabel, { color: colors.primary }]}>
