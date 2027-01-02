@@ -2,14 +2,10 @@
 
 import { useEffect, useMemo, useState } from "react";
 import { useRouter } from "next/navigation";
-import { QrCode, Search, UserCheck, UserPlus, Users, X } from "lucide-react";
+import { Check, QrCode, Search, Users, X } from "lucide-react";
 import { AppShell } from "../../components/AppShell";
 import { ContactCard } from "../../components/ContactCard";
-import {
-  InkAvatar,
-  InkBadge,
-  InkButton,
-} from "../../components/InkPrimitives";
+import { InkAvatar } from "../../components/InkPrimitives";
 import { QrFriendModal } from "../../components/QrFriendModal";
 import { apiService } from "../../services/api";
 import { useAppStore } from "../../store/useAppStore";
@@ -18,18 +14,14 @@ export default function DiscoverPage() {
   const router = useRouter();
   const discoverContacts = useAppStore((s) => s.discoverContacts);
   const pendingConnections = useAppStore((s) => s.pendingConnections);
-  const pendingConnectUsername = useAppStore(
-    (s) => s.pendingConnectUsername
-  );
+  const pendingConnectUsername = useAppStore((s) => s.pendingConnectUsername);
 
   const loadPendingConnections = useAppStore((s) => s.loadPendingConnections);
   const sendConnectionRequest = useAppStore((s) => s.sendConnectionRequest);
   const sendConnectionRequestByUsername = useAppStore(
     (s) => s.sendConnectionRequestByUsername
   );
-  const cancelConnectionRequest = useAppStore(
-    (s) => s.cancelConnectionRequest
-  );
+  const cancelConnectionRequest = useAppStore((s) => s.cancelConnectionRequest);
   const respondToConnectionRequest = useAppStore(
     (s) => s.respondToConnectionRequest
   );
@@ -48,7 +40,7 @@ export default function DiscoverPage() {
   const [liveResults, setLiveResults] = useState(discoverContacts);
   const [busyId, setBusyId] = useState<string | null>(null);
   const [qrOpen, setQrOpen] = useState(false);
-  const [qrInitialTab, setQrInitialTab] = useState<"my-qr" | "scan">("my-qr");
+  const [qrInitialTab, setQrInitialTab] = useState<"my-qr" | "scan">("scan");
   const [deepLinkNotice, setDeepLinkNotice] = useState<string | null>(null);
 
   useEffect(() => {
@@ -111,6 +103,7 @@ export default function DiscoverPage() {
 
   const incoming = pendingConnections.incoming;
   const outgoing = pendingConnections.outgoing;
+  const totalRequests = incoming.length + outgoing.length;
 
   const groupedContacts = useMemo(() => {
     const friends = liveResults.filter(
@@ -136,330 +129,304 @@ export default function DiscoverPage() {
     }
   };
 
-  const showFriends = filterChip === "all" || filterChip === "connected";
-  const showDirectory = filterChip === "all";
-  const showRequests = filterChip === "all" || filterChip === "requests";
+  const visibleContacts = useMemo(() => {
+    if (filterChip === "connected") return groupedContacts.friends;
+    if (filterChip === "requests") return [];
+    return [...groupedContacts.friends, ...groupedContacts.directory];
+  }, [filterChip, groupedContacts]);
 
   return (
     <AppShell>
-      <div className="flex-1 min-h-0 overflow-y-auto px-4 sm:px-8 py-6">
-        <div className="max-w-6xl mx-auto flex flex-col gap-6">
-          {/* Stitch Editorial Desktop Header */}
-          <div className="flex flex-col min-[900px]:flex-row min-[900px]:items-end justify-between gap-4">
-            <div className="flex flex-col gap-1.5">
-              <div>
-                <InkBadge tone="secondary" inked className="-rotate-1">
+      <div className="flex-1 overflow-y-auto px-4 sm:px-8 lg:px-12 py-6 lg:py-10">
+        <div className="max-w-6xl mx-auto flex flex-col gap-8">
+          {/* Stitch Discover Header */}
+          <header className="flex flex-col gap-5">
+            <div className="flex flex-wrap items-end justify-between gap-4">
+              <div className="flex flex-col gap-1.5">
+                <span className="inline-flex items-center gap-1.5 self-start px-3 py-1 rounded-full bg-[var(--ink-secondary-fixed)] text-[var(--ink-on-secondary-fixed)] font-display font-bold text-[11px]">
+                  <span className="w-1.5 h-1.5 rounded-full bg-[var(--ink-secondary-container)]" />
                   Community &amp; Friends
-                </InkBadge>
+                </span>
+                <h1 className="font-display text-3xl sm:text-[40px] leading-[1.12] font-extrabold tracking-[-0.02em] text-[var(--ink-on-surface)]">
+                  Discover People.
+                </h1>
               </div>
-              <h1 className="font-display text-3xl sm:text-4xl font-black tracking-tight">
-                Discover People.
-              </h1>
+              <p className="text-sm text-[var(--ink-on-surface-variant)] max-w-sm leading-relaxed">
+                Find your close friends, local creatives, and new group chats on
+                KRYPT.
+              </p>
             </div>
-            <p className="text-xs sm:text-sm opacity-75 max-w-md min-[900px]:text-right">
-              Find close friends, connect by @username or scannable QR code, and
-              jump into encrypted chats on KRYPT.
-            </p>
-          </div>
+
+            {/* Stitch Borderless Soft Pill Search Bar + Scan QR Button */}
+            <div className="flex flex-col sm:flex-row items-stretch sm:items-center gap-2.5 bg-[var(--ink-surface-low)] p-2 rounded-[28px] sm:rounded-full">
+              <div className="flex-1 flex items-center gap-3 bg-[var(--ink-surface-lowest)] rounded-full px-5 py-3">
+                <Search className="h-5 w-5 text-[var(--ink-primary-container)] shrink-0" />
+                <input
+                  type="text"
+                  value={query}
+                  onChange={(e) => setQuery(e.target.value)}
+                  placeholder="Search by @username, name, or bio..."
+                  className="w-full bg-transparent border-0 p-0 outline-none text-sm sm:text-base text-[var(--ink-on-surface)] placeholder:text-[var(--ink-outline)]"
+                />
+                {query ? (
+                  <button
+                    type="button"
+                    aria-label="Clear search"
+                    onClick={() => setQuery("")}
+                    className="h-6 w-6 rounded-full bg-[var(--ink-surface-container)] flex items-center justify-center text-[var(--ink-on-surface-variant)] cursor-pointer"
+                  >
+                    <X className="h-3.5 w-3.5" />
+                  </button>
+                ) : null}
+              </div>
+
+              <div className="flex items-center gap-2 shrink-0">
+                <button
+                  type="button"
+                  onClick={() => {
+                    setQrInitialTab("my-qr");
+                    setQrOpen(true);
+                  }}
+                  className="flex-1 sm:flex-none inline-flex items-center justify-center gap-2 px-4 py-3 rounded-full bg-[var(--ink-surface-lowest)] text-[var(--ink-on-surface-variant)] hover:bg-[var(--ink-surface-container)] font-display font-bold text-sm transition-colors cursor-pointer"
+                >
+                  <QrCode className="h-4 w-4" />
+                  <span>My QR</span>
+                </button>
+                <button
+                  type="button"
+                  onClick={() => {
+                    setQrInitialTab("scan");
+                    setQrOpen(true);
+                  }}
+                  className="flex-1 sm:flex-none inline-flex items-center justify-center gap-2 px-5 py-3 rounded-full bg-[var(--ink-secondary-fixed)] text-[var(--ink-on-secondary-fixed)] hover:bg-[var(--ink-secondary-container)] hover:text-white font-display font-bold text-sm transition-colors cursor-pointer"
+                >
+                  <QrCode className="h-4 w-4" />
+                  <span>Scan QR</span>
+                </button>
+              </div>
+            </div>
+
+            {/* Borderless Filter Chips */}
+            <div
+              role="tablist"
+              aria-label="Filter contacts"
+              className="flex flex-wrap items-center gap-2"
+            >
+              {(
+                [
+                  { id: "all", label: "All Suggested" },
+                  {
+                    id: "connected",
+                    label: `Friends (${groupedContacts.friends.length})`,
+                  },
+                  { id: "requests", label: `Requests (${totalRequests})` },
+                ] as const
+              ).map((chip) => (
+                <button
+                  key={chip.id}
+                  type="button"
+                  role="tab"
+                  aria-selected={filterChip === chip.id}
+                  onClick={() => setFilterChip(chip.id)}
+                  className={`px-4 py-2 rounded-full font-display font-bold text-xs sm:text-sm transition-colors cursor-pointer ${
+                    filterChip === chip.id
+                      ? "bg-[var(--ink-primary-container)] text-white"
+                      : "bg-[var(--ink-surface-low)] text-[var(--ink-on-surface-variant)] hover:bg-[var(--ink-surface-container)]"
+                  }`}
+                >
+                  {chip.label}
+                </button>
+              ))}
+            </div>
+          </header>
 
           {deepLinkNotice ? (
-            <div
-              className="rounded-2xl ink-border ink-shadow-sm px-4 py-3 flex items-center justify-between gap-2 text-xs font-bold"
-              style={{
-                background: "var(--ink-primary-fixed)",
-                color: "var(--ink-on-primary-fixed)",
-              }}
-            >
+            <div className="rounded-2xl bg-[var(--ink-primary-fixed)] text-[var(--ink-on-primary-fixed)] px-4 py-3 flex items-center justify-between gap-2 text-xs font-bold">
               <span>{deepLinkNotice}</span>
               <button
                 type="button"
                 onClick={() => setDeepLinkNotice(null)}
-                className="p-1 cursor-pointer"
+                className="cursor-pointer opacity-70 hover:opacity-100"
               >
                 <X className="h-4 w-4" />
               </button>
             </div>
           ) : null}
 
-          {/* Stitch Frosted Search & Filter Bar */}
-          <div className="rounded-3xl ink-border ink-shadow-md ink-glass p-3 sm:p-4 flex flex-col gap-3">
-            <div className="flex flex-col sm:flex-row items-stretch sm:items-center gap-2.5">
-              <div
-                className="flex-1 flex items-center gap-2.5 px-3.5 py-2.5 rounded-2xl ink-border"
-                style={{ background: "var(--ink-surface-lowest)" }}
-              >
-                <Search className="h-4 w-4 text-[var(--ink-primary)] shrink-0" />
-                <input
-                  type="text"
-                  value={query}
-                  onChange={(e) => setQuery(e.target.value)}
-                  placeholder="Search by @username, name, or bio..."
-                  className="flex-1 bg-transparent text-sm outline-none min-w-0"
-                />
-                {query ? (
-                  <button
-                    type="button"
-                    onClick={() => setQuery("")}
-                    className="opacity-60 hover:opacity-100 cursor-pointer"
-                  >
-                    <X className="h-4 w-4" />
-                  </button>
-                ) : null}
-              </div>
-
-              <div className="flex items-center gap-2 shrink-0">
-                <InkButton
-                  variant="outline"
-                  size="md"
-                  onClick={() => {
-                    setQrInitialTab("my-qr");
-                    setQrOpen(true);
-                  }}
-                >
-                  <QrCode className="h-4 w-4" />
-                  My QR
-                </InkButton>
-                <InkButton
-                  variant="primary"
-                  size="md"
-                  onClick={() => {
-                    setQrInitialTab("scan");
-                    setQrOpen(true);
-                  }}
-                >
-                  <UserPlus className="h-4 w-4" />
-                  Scan QR
-                </InkButton>
-              </div>
-            </div>
-
-            <div className="flex items-center gap-2 flex-wrap">
-              {(
-                [
-                  { id: "all", label: "All People" },
-                  {
-                    id: "connected",
-                    label: `Friends (${groupedContacts.friends.length})`,
-                  },
-                  {
-                    id: "requests",
-                    label: `Requests (${incoming.length + outgoing.length})`,
-                  },
-                ] as const
-              ).map((chip) => (
-                <button
-                  key={chip.id}
-                  type="button"
-                  onClick={() => setFilterChip(chip.id)}
-                  className={`px-3.5 py-1.5 rounded-full text-xs font-extrabold transition-all cursor-pointer ${
-                    filterChip === chip.id
-                      ? "ink-border ink-shadow-sm text-white"
-                      : "border border-[var(--ink-outline-variant)] opacity-80 hover:opacity-100"
-                  }`}
-                  style={
-                    filterChip === chip.id
-                      ? { background: "var(--grad-primary)" }
-                      : { background: "var(--ink-surface-lowest)" }
-                  }
-                >
-                  {chip.label}
-                </button>
-              ))}
-            </div>
-          </div>
-
-          {/* Incoming Friend Requests */}
-          {showRequests && incoming.length > 0 ? (
-            <section className="flex flex-col gap-3">
-              <div className="flex items-center gap-2">
-                <h2 className="font-display text-lg font-extrabold">
-                  Friend Requests
+          {/* Pending Requests Section */}
+          {(filterChip === "requests" ||
+            (filterChip === "all" && totalRequests > 0)) ? (
+            <section className="flex flex-col gap-4">
+              <div className="flex items-center justify-between">
+                <h2 className="font-display text-lg font-bold">
+                  Pending Requests
                 </h2>
-                <InkBadge tone="secondary" inked>
-                  {incoming.length}
-                </InkBadge>
-              </div>
-              <div className="grid grid-cols-1 md:grid-cols-2 xl:grid-cols-3 gap-3">
-                {incoming.map((req) => (
-                  <div
-                    key={req.id}
-                    className="rounded-2xl ink-border ink-shadow-sm ink-glass p-4 flex flex-col justify-between gap-3"
-                  >
-                    <div className="flex items-center gap-3 min-w-0">
-                      <InkAvatar
-                        name={req.peer.name}
-                        avatar={req.peer.avatar}
-                        online={req.peer.online}
-                        size="lg"
-                      />
-                      <div className="min-w-0">
-                        <div className="font-display font-extrabold text-base truncate">
-                          {req.peer.name}
-                        </div>
-                        <div className="text-xs font-bold text-[var(--ink-primary)] truncate">
-                          @{req.peer.username.replace(/^@+/, "")}
-                        </div>
-                      </div>
-                    </div>
-                    <div className="flex items-center gap-2">
-                      <InkButton
-                        variant="primary"
-                        size="sm"
-                        className="flex-1"
-                        loading={busyId === req.id}
-                        onClick={async () => {
-                          setBusyId(req.id);
-                          const res = await respondToConnectionRequest(
-                            req.id,
-                            "accept"
-                          );
-                          setBusyId(null);
-                          if (res.ok && res.conversationId) {
-                            setActiveChatId(res.conversationId);
-                          }
-                        }}
-                      >
-                        Accept
-                      </InkButton>
-                      <InkButton
-                        variant="outline"
-                        size="sm"
-                        loading={busyId === req.id}
-                        onClick={async () => {
-                          setBusyId(req.id);
-                          await respondToConnectionRequest(req.id, "decline");
-                          setBusyId(null);
-                        }}
-                      >
-                        Decline
-                      </InkButton>
-                    </div>
-                  </div>
-                ))}
-              </div>
-            </section>
-          ) : null}
-
-          {/* Outgoing Pending */}
-          {showRequests && outgoing.length > 0 ? (
-            <section className="flex flex-col gap-3">
-              <div className="flex items-center gap-2">
-                <h2 className="font-display text-lg font-extrabold">
-                  Sent Requests
-                </h2>
-                <InkBadge tone="warning" inked>
-                  {outgoing.length}
-                </InkBadge>
-              </div>
-              <div className="grid grid-cols-1 md:grid-cols-2 xl:grid-cols-3 gap-3">
-                {outgoing.map((req) => (
-                  <div
-                    key={req.id}
-                    className="rounded-2xl ink-border ink-shadow-sm ink-glass p-3.5 flex items-center justify-between gap-2"
-                  >
-                    <div className="flex items-center gap-2.5 min-w-0">
-                      <InkAvatar
-                        name={req.peer.name}
-                        avatar={req.peer.avatar}
-                        size="md"
-                      />
-                      <div className="min-w-0">
-                        <div className="font-bold text-sm truncate">
-                          {req.peer.name}
-                        </div>
-                        <div className="text-xs opacity-70 truncate">
-                          @{req.peer.username.replace(/^@+/, "")}
-                        </div>
-                      </div>
-                    </div>
-                    <InkButton
-                      size="sm"
-                      variant="outline"
-                      loading={busyId === req.id}
-                      onClick={async () => {
-                        setBusyId(req.id);
-                        await cancelConnectionRequest(req.id);
-                        setBusyId(null);
-                      }}
-                    >
-                      Cancel
-                    </InkButton>
-                  </div>
-                ))}
-              </div>
-            </section>
-          ) : null}
-
-          {/* Connected Friends */}
-          {showFriends ? (
-            <section className="flex flex-col gap-3">
-              <div className="flex items-center gap-2">
-                <UserCheck className="h-5 w-5 text-[var(--ink-primary)]" />
-                <h2 className="font-display text-lg font-extrabold">
-                  Connected Friends ({groupedContacts.friends.length})
-                </h2>
+                <span className="font-display font-bold text-xs text-[var(--ink-on-surface-variant)]">
+                  {totalRequests} active
+                </span>
               </div>
 
-              {groupedContacts.friends.length === 0 ? (
-                <div className="rounded-2xl ink-border ink-glass p-6 text-center text-xs opacity-75">
-                  No connected friends yet. Scan someone&apos;s QR code or send a
-                  request below!
+              {totalRequests === 0 ? (
+                <div className="rounded-2xl bg-[var(--ink-surface-low)] p-8 text-center text-sm text-[var(--ink-on-surface-variant)]">
+                  No pending friend requests right now.
                 </div>
               ) : (
-                <div className="grid grid-cols-1 md:grid-cols-2 xl:grid-cols-3 gap-3.5">
-                  {groupedContacts.friends.map((contact) => (
-                    <ContactCard
-                      key={contact.id}
-                      contact={contact}
-                      busy={busyId === contact.id}
-                      onSendRequest={() => {}}
-                      onCancelRequest={(id) => void cancelConnectionRequest(id)}
-                      onRespond={(id, act) =>
-                        void respondToConnectionRequest(id, act)
-                      }
-                      onOpenChat={() => void openContactChat(contact)}
-                    />
+                <div className="grid grid-cols-1 md:grid-cols-2 lg:grid-cols-3 gap-5">
+                  {incoming.map((req) => (
+                    <div
+                      key={req.id}
+                      className="rounded-xl bg-[var(--ink-surface-low)] p-5 flex flex-col gap-4"
+                    >
+                      <div className="flex items-center gap-3 min-w-0">
+                        <InkAvatar
+                          name={req.peer.name}
+                          avatar={req.peer.avatar}
+                          online={req.peer.online}
+                          size="lg"
+                        />
+                        <div className="min-w-0">
+                          <div className="font-display font-bold text-base truncate">
+                            {req.peer.name}
+                          </div>
+                          <div className="text-xs text-[var(--ink-on-surface-variant)] truncate">
+                            @{(req.peer.username || "").replace(/^@+/, "")}
+                          </div>
+                        </div>
+                      </div>
+                      <div className="flex items-center justify-between gap-2">
+                        <span className="px-2.5 py-1 rounded-full bg-[var(--ink-secondary-fixed)] text-[var(--ink-on-secondary-fixed)] font-display font-bold text-[11px]">
+                          Incoming
+                        </span>
+                        <div className="flex items-center gap-1.5">
+                          <button
+                            type="button"
+                            onClick={async () => {
+                              setBusyId(req.id);
+                              await respondToConnectionRequest(req.id, "accept");
+                              setBusyId(null);
+                            }}
+                            disabled={busyId === req.id}
+                            className="inline-flex items-center gap-1 px-3.5 py-2 rounded-full bg-[var(--ink-primary-container)] text-white font-display font-bold text-xs cursor-pointer"
+                          >
+                            <Check className="h-3.5 w-3.5" />
+                            Accept
+                          </button>
+                          <button
+                            type="button"
+                            aria-label="Decline"
+                            onClick={async () => {
+                              setBusyId(req.id);
+                              await respondToConnectionRequest(req.id, "decline");
+                              setBusyId(null);
+                            }}
+                            disabled={busyId === req.id}
+                            className="h-8 w-8 rounded-full bg-[var(--ink-surface-lowest)] flex items-center justify-center cursor-pointer"
+                          >
+                            <X className="h-3.5 w-3.5" />
+                          </button>
+                        </div>
+                      </div>
+                    </div>
+                  ))}
+                  {outgoing.map((req) => (
+                    <div
+                      key={req.id}
+                      className="rounded-xl bg-[var(--ink-surface-low)] p-5 flex flex-col gap-4"
+                    >
+                      <div className="flex items-center gap-3 min-w-0">
+                        <InkAvatar
+                          name={req.peer.name}
+                          avatar={req.peer.avatar}
+                          online={req.peer.online}
+                          size="lg"
+                        />
+                        <div className="min-w-0">
+                          <div className="font-display font-bold text-base truncate">
+                            {req.peer.name}
+                          </div>
+                          <div className="text-xs text-[var(--ink-on-surface-variant)] truncate">
+                            @{(req.peer.username || "").replace(/^@+/, "")}
+                          </div>
+                        </div>
+                      </div>
+                      <div className="flex items-center justify-between gap-2">
+                        <span className="px-2.5 py-1 rounded-full bg-[var(--ink-tertiary-fixed)] text-[var(--ink-on-tertiary-fixed-variant)] font-display font-bold text-[11px]">
+                          Outgoing
+                        </span>
+                        <button
+                          type="button"
+                          onClick={async () => {
+                            setBusyId(req.id);
+                            await cancelConnectionRequest(req.id);
+                            setBusyId(null);
+                          }}
+                          disabled={busyId === req.id}
+                          className="px-4 py-2 rounded-full bg-[var(--ink-surface-lowest)] font-display font-bold text-xs cursor-pointer"
+                        >
+                          Cancel
+                        </button>
+                      </div>
+                    </div>
                   ))}
                 </div>
               )}
             </section>
           ) : null}
 
-          {/* Discoverable Directory */}
-          {showDirectory ? (
-            <section className="flex flex-col gap-3">
-              <div className="flex items-center gap-2">
-                <Users className="h-5 w-5 text-[var(--ink-secondary)]" />
-                <h2 className="font-display text-lg font-extrabold">
-                  Discover People ({groupedContacts.directory.length})
+          {/* Suggested / Connected Contacts 3-Column Grid */}
+          {filterChip !== "requests" ? (
+            <section className="flex flex-col gap-4 pb-8">
+              <div className="flex items-center justify-between">
+                <h2 className="font-display text-lg font-bold">
+                  {filterChip === "connected"
+                    ? "Connected Friends"
+                    : "Suggested Contacts"}
                 </h2>
+                <span className="font-display font-bold text-xs text-[var(--ink-on-surface-variant)]">
+                  {visibleContacts.length} people near your circle
+                </span>
               </div>
 
-              <div className="grid grid-cols-1 md:grid-cols-2 xl:grid-cols-3 gap-3.5">
-                {groupedContacts.directory.map((contact) => (
-                  <ContactCard
-                    key={contact.id}
-                    contact={contact}
-                    busy={busyId === contact.id}
-                    onSendRequest={async () => {
-                      setBusyId(contact.id);
-                      await sendConnectionRequest(contact.id);
-                      setBusyId(null);
-                    }}
-                    onCancelRequest={async (reqId) => {
-                      setBusyId(contact.id);
-                      await cancelConnectionRequest(reqId);
-                      setBusyId(null);
-                    }}
-                    onRespond={async (reqId, act) => {
-                      setBusyId(contact.id);
-                      await respondToConnectionRequest(reqId, act);
-                      setBusyId(null);
-                    }}
-                    onOpenChat={() => void openContactChat(contact)}
-                  />
-                ))}
-              </div>
+              {visibleContacts.length === 0 ? (
+                <div className="rounded-2xl bg-[var(--ink-surface-low)] p-12 flex flex-col items-center justify-center text-center gap-3">
+                  <div className="w-14 h-14 rounded-full bg-[var(--ink-primary-fixed)] text-[var(--ink-primary)] flex items-center justify-center">
+                    <Users className="h-6 w-6" />
+                  </div>
+                  <p className="font-display font-bold text-base">
+                    No matching people found
+                  </p>
+                  <p className="text-xs text-[var(--ink-on-surface-variant)] max-w-xs">
+                    Try a different name or @handle, or scan a friend&apos;s QR
+                    code to connect.
+                  </p>
+                </div>
+              ) : (
+                <div className="grid grid-cols-1 md:grid-cols-2 lg:grid-cols-3 gap-5">
+                  {visibleContacts.map((c) => (
+                    <ContactCard
+                      key={c.id}
+                      contact={c}
+                      busy={busyId === c.id}
+                      onSendRequest={async () => {
+                        setBusyId(c.id);
+                        await sendConnectionRequest(c.id);
+                        setBusyId(null);
+                      }}
+                      onCancelRequest={async (reqId) => {
+                        setBusyId(c.id);
+                        await cancelConnectionRequest(reqId);
+                        setBusyId(null);
+                      }}
+                      onRespond={async (reqId, action) => {
+                        setBusyId(c.id);
+                        await respondToConnectionRequest(reqId, action);
+                        setBusyId(null);
+                      }}
+                      onOpenChat={() => void openContactChat(c)}
+                    />
+                  ))}
+                </div>
+              )}
             </section>
           ) : null}
         </div>

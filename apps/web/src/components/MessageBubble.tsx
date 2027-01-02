@@ -149,8 +149,8 @@ function VoiceNoteAttachment({
           aria-label={playing ? "Pause voice note" : "Play voice note"}
           className={`h-9 w-9 rounded-full ink-border flex items-center justify-center shrink-0 cursor-pointer ${
             isOwn
-              ? "bg-white text-[#630ed4]"
-              : "bg-[var(--ink-primary)] text-white"
+              ? "bg-[var(--ink-on-primary)] text-[var(--ink-on-pink-ink)]"
+              : "bg-[var(--ink-secondary-container)] text-white"
           }`}
         >
           {playing ? (
@@ -173,15 +173,15 @@ function VoiceNoteAttachment({
                 aria-label={`Seek waveform ${Math.round((i / bars.length) * 100)}%`}
               >
                 <span
-                  className="w-full rounded-full transition-all"
+                  className="w-full rounded-full transition-colors"
                   style={{
                     height: `${Math.round(Math.max(0.18, amp) * 100)}%`,
                     background: isOwn
                       ? active
-                        ? "#ffffff"
-                        : "rgba(255,255,255,0.42)"
+                        ? "var(--ink-on-primary)"
+                        : "var(--ink-waveform-muted)"
                       : active
-                      ? "var(--ink-primary)"
+                      ? "var(--ink-secondary-container)"
                       : "var(--ink-outline-variant)",
                   }}
                 />
@@ -210,7 +210,7 @@ function VoiceNoteAttachment({
         {error ? (
           <span className="text-red-300">{error}</span>
         ) : loading ? (
-          <span>Decrypting...</span>
+          <span>Decrypting…</span>
         ) : (
           <span>Voice note</span>
         )}
@@ -322,16 +322,16 @@ export function MessageBubble({
       id={`msg-${message.id}`}
       className={`group flex flex-col ${
         isOwn ? "items-end" : "items-start"
-      } my-1 px-1 transition-all duration-300 ${
+      } my-1 px-1 transition-colors duration-300 ${
         highlighted ? "ring-2 ring-[var(--ink-secondary)] rounded-2xl p-1.5 bg-[var(--ink-secondary-fixed)]/40" : ""
       }`}
     >
       <div className={`flex items-end gap-1.5 max-w-[88%] sm:max-w-[74%] ${isOwn ? "flex-row-reverse" : "flex-row"}`}>
         <div
-          className={`relative rounded-2xl px-3.5 py-2.5 text-sm leading-relaxed ink-shadow-sm ${
+          className={`relative rounded-2xl px-4 py-3 text-sm font-medium leading-relaxed stitch-comic-sm ${
             isOwn
-              ? "ink-border text-white rounded-br-md"
-              : "ink-border rounded-bl-md"
+              ? "text-white rounded-br-sm"
+              : "rounded-bl-sm"
           }`}
           style={
             isOwn
@@ -343,7 +343,7 @@ export function MessageBubble({
           }
         >
           {isGroup && !isOwn && message.senderName ? (
-            <div className="text-[11px] font-extrabold text-[var(--ink-primary)] mb-0.5">
+            <div className="text-[11px] font-extrabold text-[var(--ink-secondary)] mb-0.5">
               {message.senderName}
             </div>
           ) : null}
@@ -355,7 +355,7 @@ export function MessageBubble({
               className={`w-full text-left mb-2 px-2.5 py-1.5 rounded-xl border-l-4 text-xs cursor-pointer ${
                 isOwn
                   ? "bg-black/20 border-white/80 text-white"
-                  : "bg-black/5 dark:bg-white/5 border-[var(--ink-primary)]"
+                  : "bg-black/5 dark:bg-white/5 border-[var(--ink-secondary-container)]"
               }`}
             >
               <div className="font-extrabold truncate opacity-90">
@@ -448,7 +448,7 @@ export function MessageBubble({
                           }
                         }}
                         className={`underline font-bold cursor-pointer inline ${
-                          isOwn ? "text-white" : "text-[var(--ink-primary)]"
+                          isOwn ? "text-white" : "text-[var(--ink-secondary)]"
                         }`}
                       >
                         {seg.value}
@@ -472,7 +472,7 @@ export function MessageBubble({
                       : "bg-[var(--ink-surface-low)] border-[var(--ink-outline-variant)]"
                   }`}
                 >
-                  <div className="flex items-center justify-between gap-2 text-[10px] font-extrabold uppercase tracking-wider opacity-80">
+                  <div className="flex items-center justify-between gap-2 text-xs font-semibold opacity-80">
                     <span>
                       {message.linkPreview.siteName ||
                         formatLinkDomain(message.linkPreview.url)}
@@ -602,7 +602,7 @@ export function MessageBubble({
               }`}
               style={{
                 background: r.reactedByMe
-                  ? "var(--ink-primary-fixed)"
+                  ? "var(--ink-secondary-fixed)"
                   : "var(--ink-surface-lowest)",
               }}
             >

@@ -3,7 +3,7 @@
 import React, { useEffect, useState } from "react";
 import Link from "next/link";
 import { useRouter } from "next/navigation";
-import { ArrowLeft, ArrowRight, KeyRound, Mail, Smartphone } from "lucide-react";
+import { ArrowLeft, ArrowRight, KeyRound, Mail, Smartphone, Zap } from "lucide-react";
 import {
   InkBadge,
   InkButton,
@@ -99,7 +99,7 @@ export default function LoginPage() {
   };
 
   const formCard = (
-    <div className="w-full rounded-3xl ink-border ink-shadow-md ink-glass p-6 sm:p-8 flex flex-col gap-6">
+    <div className="w-full rounded-2xl bg-[var(--ink-surface-lowest)] stitch-comic-lg p-8 md:p-10 flex flex-col gap-6">
       <div className="flex items-center justify-between gap-2">
         <InkBadge tone="secondary" inked className="-rotate-2">
           {step === "contact" ? "WELCOME BACK" : "VERIFY CODE"}
@@ -135,10 +135,10 @@ export default function LoginPage() {
                 clearAuthFeedback();
                 setAuthMethod("email");
               }}
-              className="flex items-center justify-center gap-1.5 py-2 rounded-xl text-xs font-extrabold cursor-pointer transition-all"
+              className="flex items-center justify-center gap-1.5 py-2 rounded-xl text-xs font-extrabold cursor-pointer transition-colors"
               style={
                 isEmail
-                  ? { background: "var(--grad-primary)", color: "#ffffff" }
+                  ? { background: "var(--grad-primary)", color: "var(--ink-on-primary)" }
                   : undefined
               }
             >
@@ -151,10 +151,10 @@ export default function LoginPage() {
                 clearAuthFeedback();
                 setAuthMethod("phone");
               }}
-              className="flex items-center justify-center gap-1.5 py-2 rounded-xl text-xs font-extrabold cursor-pointer transition-all"
+              className="flex items-center justify-center gap-1.5 py-2 rounded-xl text-xs font-extrabold cursor-pointer transition-colors"
               style={
                 !isEmail
-                  ? { background: "var(--grad-primary)", color: "#ffffff" }
+                  ? { background: "var(--grad-primary)", color: "var(--ink-on-primary)" }
                   : undefined
               }
             >
@@ -165,8 +165,8 @@ export default function LoginPage() {
 
           {isEmail ? (
             <div>
-              <label className="block text-[11px] font-extrabold tracking-wider uppercase text-[var(--ink-primary)] mb-1.5">
-                Email Address
+              <label className="block text-xs font-display font-bold text-[var(--ink-primary)] mb-1.5">
+                Email address
               </label>
               <input
                 type="email"
@@ -180,8 +180,8 @@ export default function LoginPage() {
             </div>
           ) : (
             <div>
-              <label className="block text-[11px] font-extrabold tracking-wider uppercase text-[var(--ink-primary)] mb-1.5">
-                Phone Number
+              <label className="block text-xs font-display font-bold text-[var(--ink-primary)] mb-1.5">
+                Phone number
               </label>
               <div className="flex gap-2">
                 <select
@@ -245,13 +245,13 @@ export default function LoginPage() {
             <button
               type="button"
               onClick={() => setAuthOtp(demoOtpHint.replace(/\D/g, "").slice(0, 6).split(""))}
-              className="rounded-xl ink-border px-3 py-2 text-xs font-extrabold text-center cursor-pointer"
+              className="rounded-xl ink-border px-3 py-2 text-xs font-extrabold text-center whitespace-nowrap cursor-pointer"
               style={{
                 background: "var(--ink-primary-fixed)",
                 color: "var(--ink-on-primary-fixed)",
               }}
             >
-              Demo OTP: {demoOtpHint} (Click to fill)
+              Demo OTP: {demoOtpHint} (fill)
             </button>
           ) : null}
 
@@ -316,63 +316,57 @@ export default function LoginPage() {
   );
 
   return (
-    <div className="min-h-dvh flex flex-col justify-between px-4 sm:px-8 py-6 max-w-6xl mx-auto">
-      <div className="flex items-center justify-between gap-4">
+    <div className="min-h-dvh stitch-landing-bg flex flex-col justify-between px-4 sm:px-8 py-6">
+      <div className="w-full max-w-7xl mx-auto flex items-center justify-between gap-4">
         <Link href="/">
-          <KryptLogo size="md" />
+          <KryptLogo size="sm" inked={false} />
         </Link>
-        <InkBadge tone="secondary" inked>
-          ● LOG IN
-        </InkBadge>
+        <div className="inline-flex items-center gap-2 bg-[var(--ink-secondary-fixed)] text-[var(--ink-on-secondary-fixed)] px-4 py-1.5 rounded-full font-display font-bold text-xs stitch-comic-sm">
+          <span className="w-2 h-2 rounded-full bg-[var(--ink-secondary-container)] animate-pulse" />
+          <span>LOG IN</span>
+        </div>
       </div>
 
-      <main className="my-8 grid grid-cols-1 min-[900px]:grid-cols-12 gap-8 items-center">
+      <main className="w-full max-w-5xl mx-auto my-8 grid grid-cols-1 min-[900px]:grid-cols-12 gap-10 items-center">
         {/* Desktop Stitch Showcase Hero */}
-        <div className="hidden min-[900px]:flex min-[900px]:col-span-6 flex-col gap-5 pr-4">
+        <div className="hidden min-[900px]:flex min-[900px]:col-span-5 flex-col gap-6">
           <div>
-            <InkBadge tone="primary" inked className="-rotate-1">
+            <span className="inline-flex items-center gap-1.5 bg-[var(--ink-primary-fixed)] text-[var(--ink-on-primary-fixed)] px-4 py-1.5 rounded-full font-display font-bold text-xs stitch-comic-sm">
+              <Zap className="h-3.5 w-3.5" />
               Instant Comic Messaging
-            </InkBadge>
-          </div>
-          <h2 className="font-display text-5xl font-black tracking-tight leading-[1.06]">
-            Jump back
-            <br />
-            into the{" "}
-            <span
-              className="bg-clip-text text-transparent"
-              style={{ backgroundImage: "var(--grad-brand)" }}
-            >
-              chat.
             </span>
+          </div>
+          <h2 className="font-display text-4xl xl:text-[44px] font-extrabold tracking-[-0.02em] leading-[1.1] text-[var(--ink-on-surface)]">
+            Jump back into the{" "}
+            <span className="text-[var(--ink-primary)]">chat.</span>
           </h2>
-          <p className="text-sm opacity-80 leading-relaxed max-w-md">
-            Verify with your one-time code to unlock your end-to-end encrypted
+          <p className="text-base text-[var(--ink-on-surface-variant)] leading-relaxed">
+            Verify with your one-time code to open your end-to-end encrypted
             threads, Sender-Key groups, and offline cache.
           </p>
 
-          <div
-            className="rounded-3xl ink-border ink-shadow-md p-5 flex flex-col gap-4 max-w-md"
-            style={{ background: "var(--ink-surface-lowest)" }}
-          >
+          <div className="rounded-2xl bg-[var(--ink-surface-low)] p-5 flex flex-col gap-4">
             <div className="flex flex-wrap items-center gap-2.5">
-              <InkBadge tone="primary" inked className="-rotate-2">
+              <span className="inline-flex items-center bg-[var(--ink-primary-fixed)] text-[var(--ink-on-primary-fixed)] px-3 py-1 rounded-full font-display font-bold text-xs -rotate-2">
                 HEY BESTIE! 👋
-              </InkBadge>
-              <InkBadge tone="secondary" inked className="rotate-2">
+              </span>
+              <span className="inline-flex items-center bg-[var(--ink-secondary-fixed)] text-[var(--ink-on-secondary-fixed)] px-3 py-1 rounded-full font-display font-bold text-xs rotate-2">
                 OTP IS ON THE WAY!
-              </InkBadge>
+              </span>
             </div>
-            <div className="flex items-center justify-between pt-2 border-t border-[var(--ink-outline-variant)]">
-              <span className="font-display font-extrabold text-sm">
+            <div className="flex items-center justify-between pt-2">
+              <span className="font-display font-bold text-sm">
                 ♥ 14k+ active rooms
               </span>
-              <InkBadge tone="primary">Live now</InkBadge>
+              <span className="bg-[var(--ink-surface-lowest)] text-[var(--ink-on-surface-variant)] px-3 py-1 rounded-full font-display font-bold text-[11px]">
+                Live now
+              </span>
             </div>
           </div>
         </div>
 
         {/* Auth Form Card */}
-        <div className="min-[900px]:col-span-6 max-w-md w-full mx-auto">
+        <div className="min-[900px]:col-span-7 w-full">
           {formCard}
         </div>
       </main>

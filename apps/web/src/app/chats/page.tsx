@@ -37,7 +37,7 @@ export default function ChatsPage() {
     <AppShell>
       <div className="flex-1 min-h-0 flex overflow-hidden">
         {/* Left pane: always visible on desktop, full screen on mobile */}
-        <div className="w-full min-[900px]:w-[320px] lg:w-[350px] xl:w-[380px] shrink-0 h-full overflow-hidden">
+        <div className="w-full min-[900px]:w-[320px] lg:w-[360px] xl:w-[384px] shrink-0 h-full overflow-hidden">
           <ConversationsListPane
             selectedChatId={activeChatId}
             onSelectChat={handleSelectChat}
@@ -45,15 +45,15 @@ export default function ChatsPage() {
         </div>
 
         {/* Right pane: desktop workspace thread */}
-        <div className="hidden min-[900px]:flex flex-1 min-w-0 h-full overflow-hidden flex-col bg-black/[0.02] dark:bg-white/[0.02]">
+        <div className="hidden min-[900px]:flex flex-1 min-w-0 h-full overflow-hidden flex-col">
           {activeChatId ? (
             <ChatThreadPane chatId={activeChatId} />
           ) : (
             <div className="flex-1 flex flex-col items-center justify-center p-8 text-center">
-              <div className="rounded-3xl ink-border ink-shadow-md ink-glass p-8 max-w-md flex flex-col items-center">
+              <div className="rounded-2xl bg-[var(--ink-surface-lowest)] stitch-comic-md p-8 max-w-md flex flex-col items-center">
                 <div
                   className="h-16 w-16 rounded-3xl ink-border ink-shadow-sm flex items-center justify-center text-white mb-4"
-                  style={{ background: "var(--grad-primary)" }}
+                  style={{ background: "var(--grad-secondary)" }}
                 >
                   <MessageSquare className="h-7 w-7" />
                 </div>
@@ -66,7 +66,7 @@ export default function ChatsPage() {
                 </p>
                 <div className="mt-4 inline-flex items-center gap-1.5 text-xs font-bold opacity-70">
                   <Lock className="h-3.5 w-3.5" />
-                  <span>X3DH • Double Ratchet • Sender Keys</span>
+                  <span>X3DH, Double Ratchet, and Sender Keys</span>
                 </div>
               </div>
             </div>

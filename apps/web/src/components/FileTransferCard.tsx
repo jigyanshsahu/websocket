@@ -53,9 +53,9 @@ export function FileTransferCard({ item }: { item: FileTransferItem }) {
           {item.status === "transferring" || item.status === "connecting" ? (
             <div className="mt-1.5 h-1.5 w-full rounded-full overflow-hidden bg-black/10 dark:bg-white/10">
               <div
-                className="h-full transition-all"
+                className="h-full origin-left transition-transform duration-150"
                 style={{
-                  width: `${pct}%`,
+                  transform: `scaleX(${pct / 100})`,
                   background: "var(--grad-primary)",
                 }}
               />

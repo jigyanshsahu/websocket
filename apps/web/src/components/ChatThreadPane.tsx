@@ -461,11 +461,9 @@ export function ChatThreadPane({
   return (
     <div className="h-full flex min-h-0 overflow-hidden">
       {/* Main Chat Column */}
-      <div className="flex-1 min-w-0 flex flex-col h-full overflow-hidden">
-        {/* Header */}
-        <header
-          className="shrink-0 px-3 sm:px-5 py-3 border-b-2 border-[var(--ink-border)] flex items-center justify-between gap-2 ink-glass"
-        >
+      <div className="flex-1 min-w-0 flex flex-col h-full overflow-hidden bg-[var(--ink-surface-low)]/60">
+        {/* Stitch Floating Comic Header Card */}
+        <header className="shrink-0 mx-3 sm:mx-6 mt-3 sm:mt-5 mb-2 bg-[var(--ink-surface-lowest)] rounded-2xl px-4 sm:px-5 py-3 flex items-center justify-between gap-2 stitch-comic-md">
           <div className="flex items-center gap-2.5 min-w-0">
             {showMobileBack && onBackMobile ? (
               <button
@@ -521,12 +519,12 @@ export function ChatThreadPane({
                   background: safetyStatus?.keyChanged
                     ? "var(--ink-error-container)"
                     : safetyStatus?.verified
-                    ? "#dcfce7"
+                    ? "var(--ink-success-bg)"
                     : "var(--ink-surface-low)",
                   color: safetyStatus?.keyChanged
                     ? "var(--ink-on-error-container)"
                     : safetyStatus?.verified
-                    ? "#166534"
+                    ? "var(--ink-success-ink)"
                     : "var(--ink-on-surface)",
                 }}
               >
@@ -551,10 +549,9 @@ export function ChatThreadPane({
               type="button"
               onClick={() => setSearchOpen((v) => !v)}
               title="Search in chat"
-              className="h-9 w-9 rounded-xl ink-border flex items-center justify-center cursor-pointer"
-              style={{ background: "var(--ink-surface-low)" }}
+              className="h-10 w-10 rounded-full text-[var(--ink-on-surface-variant)] hover:bg-[var(--ink-surface-container)] hover:text-[var(--ink-secondary)] flex items-center justify-center transition-colors cursor-pointer"
             >
-              <Search className="h-4 w-4" />
+              <Search className="h-5 w-5" />
             </button>
 
             {!isGroup && !isBot && !isPeerBlocked ? (
@@ -563,19 +560,17 @@ export function ChatThreadPane({
                   type="button"
                   onClick={() => void startCall(chatId, "audio")}
                   title="Audio Call"
-                  className="h-9 w-9 rounded-xl ink-border flex items-center justify-center cursor-pointer"
-                  style={{ background: "var(--ink-surface-low)" }}
+                  className="h-10 w-10 rounded-full text-[var(--ink-on-surface-variant)] hover:bg-[var(--ink-surface-container)] hover:text-[var(--ink-secondary)] flex items-center justify-center transition-colors cursor-pointer"
                 >
-                  <Phone className="h-4 w-4" />
+                  <Phone className="h-5 w-5" />
                 </button>
                 <button
                   type="button"
                   onClick={() => void startCall(chatId, "video")}
                   title="Video Call"
-                  className="h-9 w-9 rounded-xl ink-border flex items-center justify-center cursor-pointer"
-                  style={{ background: "var(--ink-surface-low)" }}
+                  className="h-10 w-10 rounded-full text-[var(--ink-on-surface-variant)] hover:bg-[var(--ink-surface-container)] hover:text-[var(--ink-secondary)] flex items-center justify-center transition-colors cursor-pointer"
                 >
-                  <Video className="h-4 w-4" />
+                  <Video className="h-5 w-5" />
                 </button>
               </>
             ) : null}
@@ -584,17 +579,16 @@ export function ChatThreadPane({
               type="button"
               onClick={() => setInfoOpen((v) => !v)}
               title="Conversation Info"
-              className="h-9 w-9 rounded-xl ink-border flex items-center justify-center cursor-pointer"
-              style={
+              className={`h-10 w-10 rounded-full flex items-center justify-center transition-colors cursor-pointer ${
                 infoOpen
-                  ? { background: "var(--grad-primary)", color: "#ffffff" }
-                  : { background: "var(--ink-surface-low)" }
-              }
+                  ? "bg-[var(--ink-secondary-container)] text-white"
+                  : "text-[var(--ink-on-surface-variant)] hover:bg-[var(--ink-surface-container)] hover:text-[var(--ink-secondary)]"
+              }`}
             >
               {isGroup ? (
-                <Users className="h-4 w-4" />
+                <Users className="h-5 w-5" />
               ) : (
-                <Info className="h-4 w-4" />
+                <Info className="h-5 w-5" />
               )}
             </button>
           </div>
@@ -748,8 +742,8 @@ export function ChatThreadPane({
           </div>
         </div>
 
-        {/* Composer Banners (Reply / Edit / Link Preview / Error) */}
-        <div className="shrink-0 border-t-2 border-[var(--ink-border)] px-3 sm:px-5 py-2.5 flex flex-col gap-2 ink-glass">
+        {/* Composer Banners & Stitch Floating Pill Composer */}
+        <div className="shrink-0 px-3 sm:px-6 pb-3 sm:pb-5 pt-1 flex flex-col gap-2">
           {isPeerBlocked ? (
             <div
               className="rounded-2xl ink-border px-4 py-3 flex flex-wrap items-center justify-between gap-2 text-xs"
@@ -777,7 +771,7 @@ export function ChatThreadPane({
             <>
           {replyingTo ? (
             <div
-              className="rounded-xl px-3 py-1.5 border-l-4 border-[var(--ink-primary)] flex items-center justify-between gap-2 text-xs"
+              className="rounded-xl px-3 py-1.5 border-l-4 border-[var(--ink-secondary-container)] flex items-center justify-between gap-2 text-xs"
               style={{ background: "var(--ink-surface-low)" }}
             >
               <div className="min-w-0">
@@ -824,7 +818,7 @@ export function ChatThreadPane({
               style={{ background: "var(--ink-surface-low)" }}
             >
               <div className="min-w-0">
-                <div className="text-[10px] font-extrabold uppercase text-[var(--ink-primary)]">
+                <div className="text-xs font-bold text-[var(--ink-secondary)]">
                   {linkDraftPreview.siteName ||
                     formatLinkDomain(linkDraftPreview.url)}
                 </div>
@@ -914,17 +908,16 @@ export function ChatThreadPane({
           ) : (
             <form
               onSubmit={handleSubmit}
-              className="flex items-end gap-2"
+              className="bg-[var(--ink-surface-lowest)] rounded-full px-3 py-2 flex items-center gap-2 stitch-comic-sm"
             >
               <button
                 type="button"
                 onClick={() => fileUploadRef.current?.click()}
                 disabled={sendingAtt}
                 title="Attach encrypted file or photo (up to 25 MB)"
-                className="h-10 w-10 rounded-xl ink-border flex items-center justify-center shrink-0 cursor-pointer hover:opacity-80 disabled:opacity-50"
-                style={{ background: "var(--ink-surface-low)" }}
+                className="h-9 w-9 rounded-full text-[var(--ink-on-surface-variant)] hover:bg-[var(--ink-surface-container)] hover:text-[var(--ink-secondary)] flex items-center justify-center shrink-0 cursor-pointer disabled:opacity-50"
               >
-                <Paperclip className="h-4 w-4" />
+                <Paperclip className="h-5 w-5" />
               </button>
 
               {!isGroup && peerId ? (
@@ -932,10 +925,9 @@ export function ChatThreadPane({
                   type="button"
                   onClick={() => p2pFileInputRef.current?.click()}
                   title="Direct P2P WebRTC Large File Transfer"
-                  className="hidden sm:flex h-10 w-10 rounded-xl ink-border items-center justify-center shrink-0 cursor-pointer hover:opacity-80"
-                  style={{ background: "var(--ink-surface-low)" }}
+                  className="hidden sm:flex h-9 w-9 rounded-full text-[var(--ink-on-surface-variant)] hover:bg-[var(--ink-surface-container)] hover:text-[var(--ink-secondary)] items-center justify-center shrink-0 cursor-pointer"
                 >
-                  <FileUp className="h-4 w-4" />
+                  <FileUp className="h-5 w-5" />
                 </button>
               ) : null}
 
@@ -954,29 +946,27 @@ export function ChatThreadPane({
                     void handleSubmit();
                   }
                 }}
-                placeholder="Write an encrypted message..."
-                className="flex-1 min-h-10 max-h-32 resize-none rounded-2xl ink-border px-3.5 py-2.5 text-sm outline-none focus:ring-2 focus:ring-[var(--ink-primary)]"
-                style={{ background: "var(--ink-surface-low)" }}
+                placeholder={`Write a message to ${conversation.name}...`}
+                className="flex-1 min-h-9 max-h-28 resize-none bg-transparent border-0 px-2 py-1.5 text-sm text-[var(--ink-on-surface)] placeholder:text-[var(--ink-outline)] outline-none"
               />
 
               {draft.trim() ? (
-                <InkButton
+                <button
                   type="submit"
-                  variant="primary"
-                  size="md"
-                  loading={sendingAtt}
-                  className="h-10 px-4 shrink-0"
+                  disabled={sendingAtt}
+                  aria-label="Send message"
+                  className="h-10 px-5 rounded-full bg-[var(--ink-secondary-container)] hover:bg-[var(--ink-secondary)] text-white font-display font-bold text-sm flex items-center gap-1.5 stitch-comic-sm shrink-0 cursor-pointer disabled:opacity-50"
                 >
+                  <span>Send</span>
                   <Send className="h-4 w-4" />
-                </InkButton>
+                </button>
               ) : (
                 <button
                   type="button"
                   onClick={() => void startVoiceRecord()}
                   disabled={sendingAtt}
                   title="Record Voice Note"
-                  className="h-10 w-10 rounded-xl ink-border ink-shadow-sm flex items-center justify-center text-white shrink-0 cursor-pointer"
-                  style={{ background: "var(--grad-secondary)" }}
+                  className="h-10 w-10 rounded-full bg-[var(--ink-secondary-container)] hover:opacity-90 flex items-center justify-center text-white stitch-comic-sm shrink-0 cursor-pointer"
                 >
                   <Mic className="h-4 w-4" />
                 </button>
@@ -1020,7 +1010,7 @@ export function ChatThreadPane({
                 {conversation.name}
               </div>
               {!isGroup ? (
-                <div className="text-xs font-bold text-[var(--ink-primary)]">
+                <div className="text-xs font-bold text-[var(--ink-secondary)]">
                   {formatAtHandle(conversation.username)}
                 </div>
               ) : (
@@ -1087,7 +1077,7 @@ export function ChatThreadPane({
                     className="rounded-2xl ink-border px-3 py-2 text-[11px] font-bold opacity-85"
                     style={{ background: "var(--ink-surface-lowest)" }}
                   >
-                    Member access — only group admins can edit group details,
+                    Member access: only group admins can edit group details,
                     invite contacts, or manage roles.
                   </div>
                 ) : null}
@@ -1137,7 +1127,7 @@ export function ChatThreadPane({
                     <button
                       type="button"
                       onClick={() => void syncGroupSenderKeys(chatId)}
-                      className="text-[11px] font-bold text-[var(--ink-primary)] underline flex items-center gap-1 cursor-pointer"
+                      className="text-[11px] font-bold text-[var(--ink-secondary)] underline flex items-center gap-1 cursor-pointer"
                     >
                       <KeyRound className="h-3 w-3" />
                       Sync Keys
@@ -1207,7 +1197,7 @@ export function ChatThreadPane({
                         onChange={(e) => setAddingMemberId(e.target.value)}
                         className="flex-1 rounded-xl ink-border px-2 py-1.5 text-xs bg-transparent"
                       >
-                        <option value="">Add friend to group...</option>
+                        <option value="">Add friend to group…</option>
                         {nonMemberFriends.map((f) => (
                           <option key={f.id} value={f.id}>
                             {f.name} ({formatAtHandle(f.username)})
@@ -1299,7 +1289,7 @@ export function ChatThreadPane({
             </div>
           </div>
         ) : (
-          <p className="text-xs opacity-75">Computing safety fingerprint...</p>
+          <p className="text-xs opacity-75">Computing safety fingerprint…</p>
         )}
       </InkModal>
 

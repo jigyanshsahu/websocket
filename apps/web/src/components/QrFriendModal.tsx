@@ -263,10 +263,10 @@ export function QrFriendModal({
           <button
             type="button"
             onClick={() => setTab("my-qr")}
-            className="flex items-center justify-center gap-2 py-2 rounded-xl text-xs font-bold transition-all cursor-pointer"
+            className="flex items-center justify-center gap-2 py-2 rounded-xl text-xs font-bold transition-colors cursor-pointer"
             style={
               tab === "my-qr"
-                ? { background: "var(--grad-primary)", color: "#ffffff" }
+                ? { background: "var(--grad-primary)", color: "var(--ink-on-primary)" }
                 : { color: "var(--ink-on-surface)" }
             }
           >
@@ -276,10 +276,10 @@ export function QrFriendModal({
           <button
             type="button"
             onClick={() => setTab("scan")}
-            className="flex items-center justify-center gap-2 py-2 rounded-xl text-xs font-bold transition-all cursor-pointer"
+            className="flex items-center justify-center gap-2 py-2 rounded-xl text-xs font-bold transition-colors cursor-pointer"
             style={
               tab === "scan"
-                ? { background: "var(--grad-primary)", color: "#ffffff" }
+                ? { background: "var(--grad-primary)", color: "var(--ink-on-primary)" }
                 : { color: "var(--ink-on-surface)" }
             }
           >
@@ -346,7 +346,7 @@ export function QrFriendModal({
           </div>
         ) : (
           <div className="flex flex-col gap-4">
-            <canvas ref={canvasRef} className="hidden" />
+            <canvas ref={canvasRef} className="hidden" aria-hidden="true" />
             <input
               ref={fileInputRef}
               type="file"
@@ -364,7 +364,7 @@ export function QrFriendModal({
                   className="h-full w-full object-cover"
                 />
                 <div className="absolute inset-0 pointer-events-none flex items-center justify-center">
-                  <div className="h-40 w-40 rounded-2xl border-2 border-white/90 shadow-[0_0_0_9999px_rgba(0,0,0,0.45)]" />
+                  <div className="h-40 w-40 rounded-2xl border-2 border-white/90 shadow-[0_0_0_9999px_var(--ink-scrim)]" />
                 </div>
                 <button
                   type="button"
@@ -434,13 +434,13 @@ export function QrFriendModal({
                 style={{
                   background:
                     scanFeedback.type === "success"
-                      ? "#dcfce7"
+                      ? "var(--ink-success-bg)"
                       : scanFeedback.type === "error"
                       ? "var(--ink-error-container)"
                       : "var(--ink-primary-fixed)",
                   color:
                     scanFeedback.type === "success"
-                      ? "#166534"
+                      ? "var(--ink-success-ink)"
                       : scanFeedback.type === "error"
                       ? "var(--ink-on-error-container)"
                       : "var(--ink-on-primary-fixed)",

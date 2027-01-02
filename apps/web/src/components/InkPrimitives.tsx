@@ -52,7 +52,7 @@ export function KryptLogo({
             KRYPT
           </span>
           {size === "lg" ? (
-            <span className="text-[11px] font-bold tracking-widest uppercase opacity-65">
+            <span className="text-xs font-medium opacity-70">
               Zero-Knowledge Chat
             </span>
           ) : null}
@@ -88,11 +88,11 @@ export function InkButton({
 
   const variantStyle: React.CSSProperties =
     variant === "primary"
-      ? { background: "var(--grad-primary)", color: "#ffffff" }
+      ? { background: "var(--grad-primary)", color: "var(--ink-on-primary)" }
       : variant === "secondary"
-      ? { background: "var(--grad-secondary)", color: "#ffffff" }
+      ? { background: "var(--grad-secondary)", color: "var(--ink-on-primary)" }
       : variant === "danger"
-      ? { background: "var(--ink-error)", color: "#ffffff" }
+      ? { background: "var(--ink-error)", color: "var(--ink-on-primary)" }
       : variant === "outline"
       ? {
           background: "var(--ink-surface-lowest)",
@@ -108,7 +108,7 @@ export function InkButton({
   return (
     <button
       disabled={disabled || loading}
-      className={`inline-flex items-center justify-center font-bold transition-all cursor-pointer disabled:opacity-50 disabled:cursor-not-allowed ${sizeCls} ${borderCls} ${className}`}
+      className={`inline-flex items-center justify-center font-bold transition-[transform,opacity,background-color] cursor-pointer disabled:opacity-50 disabled:cursor-not-allowed ${sizeCls} ${borderCls} ${className}`}
       style={{ ...variantStyle, ...style }}
       {...rest}
     >
@@ -143,12 +143,12 @@ export function InkBadge({
       color: "var(--ink-on-surface-variant)",
     },
     success: {
-      background: "#dcfce7",
-      color: "#166534",
+      background: "var(--ink-success-bg)",
+      color: "var(--ink-success-ink)",
     },
     warning: {
-      background: "#fef3c7",
-      color: "#92400e",
+      background: "var(--ink-warning-bg)",
+      color: "var(--ink-warning-ink)",
     },
     danger: {
       background: "var(--ink-error-container)",
@@ -158,10 +158,8 @@ export function InkBadge({
 
   return (
     <span
-      className={`inline-flex items-center gap-1 px-3 py-1 rounded-full text-[11px] font-extrabold tracking-wide ${
-        inked
-          ? "ink-border ink-shadow-sm"
-          : "border border-[var(--ink-border)]/35"
+      className={`inline-flex items-center gap-1 px-3 py-1 rounded-full text-[11px] font-display font-bold tracking-wide ${
+        inked ? "stitch-comic-sm" : ""
       } ${className}`}
       style={toneStyle[tone]}
     >
@@ -185,11 +183,11 @@ export function InkAvatar({
 }) {
   const dim =
     size === "xl"
-      ? "h-20 w-20 text-2xl"
+      ? "h-24 w-24 sm:h-28 sm:w-28 text-3xl"
       : size === "lg"
-      ? "h-12 w-12 text-lg"
+      ? "h-14 w-14 text-lg"
       : size === "md"
-      ? "h-10 w-10 text-sm"
+      ? "h-11 w-11 text-sm"
       : size === "sm"
       ? "h-8 w-8 text-xs"
       : "h-6 w-6 text-[10px]";
@@ -210,7 +208,7 @@ export function InkAvatar({
   return (
     <div className="relative inline-flex shrink-0">
       <div
-        className={`${dim} rounded-full ink-border flex items-center justify-center font-display font-extrabold overflow-hidden select-none text-white`}
+        className={`${dim} rounded-full flex items-center justify-center font-display font-bold overflow-hidden select-none text-white`}
         style={{
           background: isGroup ? "var(--grad-secondary)" : "var(--grad-primary)",
         }}
@@ -231,7 +229,7 @@ export function InkAvatar({
       {online ? (
         <span
           className="absolute -bottom-0.5 -right-0.5 h-3 w-3 rounded-full border-2 border-[var(--ink-surface-lowest)]"
-          style={{ background: "#ec4899" }}
+          style={{ background: "var(--ink-online)" }}
           title="Online"
         />
       ) : null}

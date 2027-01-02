@@ -30,16 +30,11 @@ export function ConversationRow({
     <button
       type="button"
       onClick={onClick}
-      className={`w-full text-left px-3 py-2.5 rounded-2xl flex items-center gap-3 transition-all cursor-pointer ${
+      className={`w-full text-left px-3 py-2.5 rounded-2xl flex items-center gap-3 transition-colors duration-150 cursor-pointer ${
         active
-          ? "ink-border ink-shadow-sm"
-          : "border-2 border-transparent hover:bg-black/5 dark:hover:bg-white/5"
+          ? "bg-[var(--ink-secondary-fixed)] text-[var(--ink-on-secondary-fixed)]"
+          : "hover:bg-[var(--ink-surface-container)]"
       }`}
-      style={
-        active
-          ? { background: "var(--grad-highlight)" }
-          : undefined
-      }
     >
       <InkAvatar
         name={conversation.name}
@@ -68,7 +63,7 @@ export function ConversationRow({
           <p className="text-xs truncate opacity-75 flex items-center gap-1">
             {conversation.isTyping ? (
               <span className="font-bold text-[var(--ink-secondary)]">
-                typing...
+                typing…
               </span>
             ) : conversation.latestEnvelope && !conversation.lastMessage ? (
               <>

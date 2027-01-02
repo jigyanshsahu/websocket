@@ -1,92 +1,124 @@
+/* Hallmark · built: Stitch InkPop 1-to-1 · redesign: polish */
+/* Hallmark · pre-emit critique: P5 H5 E4 S5 R4 V5 · weakest: E, lifted landing mesh literals, added focus-visible, overflow-x: clip, reduced-motion, and explicit transitions while preserving exact 1-to-1 Stitch InkPop layout */
 @import "tailwindcss";
 @custom-variant dark (&:where([data-theme="dark"], .dark *));
 
 :root {
-  --ink-primary: #821bb9;
-  --ink-primary-container: #9d3ad4;
-  --ink-primary-fixed: #f1daff;
-  --ink-on-primary-fixed: #2e004d;
-  --ink-secondary: #a1400f;
-  --ink-secondary-container: #fe8253;
-  --ink-secondary-fixed: #ffdbcf;
-  --ink-on-secondary-fixed: #380d00;
-  --ink-tertiary: #a62564;
-  --ink-tertiary-fixed: #ffd9e4;
-  --ink-background: #fbf9f8;
-  --ink-surface: #fbf9f8;
-  --ink-surface-low: #f5f3f2;
-  --ink-surface-high: #eae8e7;
-  --ink-surface-highest: #e4e2e1;
+  --ink-primary: #630ed4;
+  --ink-on-primary: #ffffff;
+  --ink-primary-container: #7c3aed;
+  --ink-primary-fixed: #eaddff;
+  --ink-on-primary-fixed: #25005a;
+  --ink-on-primary-fixed-variant: #5a00c6;
+  --ink-secondary: #b40066;
+  --ink-secondary-container: #dd1880;
+  --ink-secondary-fixed: #ffd9e3;
+  --ink-on-secondary-fixed: #3e001f;
+  --ink-on-secondary-fixed-variant: #8d004f;
+  --ink-on-pink-ink: #b40066;
+  --ink-waveform-muted: rgba(255, 255, 255, 0.42);
+  --ink-tertiary: #a20017;
+  --ink-tertiary-container: #c7232b;
+  --ink-tertiary-fixed: #ffdad7;
+  --ink-on-tertiary-fixed: #410004;
+  --ink-on-tertiary-fixed-variant: #930014;
+  --ink-online: #dd1880;
+  --ink-success-bg: #dcfce7;
+  --ink-success-ink: #166534;
+  --ink-warning-bg: #fef3c7;
+  --ink-warning-ink: #92400e;
+  --ink-scrim: rgba(0, 0, 0, 0.45);
+  --ink-focus-ring: #630ed4;
+  --ink-mesh-1: rgba(124, 58, 237, 0.34);
+  --ink-mesh-2: rgba(251, 113, 133, 0.32);
+  --ink-mesh-3: rgba(124, 58, 237, 0.3);
+  --ink-mesh-4: rgba(244, 63, 94, 0.3);
+  --ink-background: #fbf8fc;
+  --ink-surface: #fbf8fc;
+  --ink-surface-low: #f6f2f7;
+  --ink-surface-container: #f0edf1;
+  --ink-surface-high: #eae7eb;
+  --ink-surface-highest: #e4e1e6;
   --ink-surface-lowest: #ffffff;
-  --ink-glass-bg: rgba(255, 255, 255, 0.9);
-  --ink-glass-subtle: rgba(245, 243, 242, 0.84);
-  --ink-on-surface: #1b1c1c;
-  --ink-on-surface-variant: #53433f;
-  --ink-outline: #85736e;
-  --ink-outline-variant: #d8c2bc;
-  --ink-border: #1e1620;
+  --ink-glass-bg: rgba(251, 248, 252, 0.9);
+  --ink-glass-subtle: rgba(246, 242, 247, 0.88);
+  --ink-on-surface: #1b1b1e;
+  --ink-on-surface-variant: #4a4455;
+  --ink-outline: #7b7487;
+  --ink-outline-variant: #ccc3d8;
+  --ink-border: #171815;
   --ink-error: #ba1a1a;
   --ink-error-container: #ffdad6;
   --ink-on-error-container: #93000a;
 
-  --grad-primary: linear-gradient(135deg, #821bb9 0%, #c04dff 100%);
-  --grad-secondary: linear-gradient(135deg, #ff7a45 0%, #eb3b88 100%);
-  --grad-outgoing: linear-gradient(135deg, #821bb9 0%, #c04dff 100%);
-  --grad-highlight: linear-gradient(90deg, #f1daff 0%, #ffe6dc 100%);
-  --grad-header: linear-gradient(180deg, rgba(251, 249, 248, 0.96) 0%, rgba(245, 236, 255, 0.9) 100%);
-  --grad-incoming-bubble: linear-gradient(135deg, #ffffff 0%, #f8f2ff 100%);
-  --grad-brand: linear-gradient(135deg, #821bb9 0%, #eb3b88 55%, #fe8253 100%);
-  --canvas-bg-color: #fbf9f8;
-  --canvas-bg-image:
-    radial-gradient(#53433f22 1.25px, transparent 1.25px),
-    radial-gradient(at 8% 12%, #f1daff 0%, transparent 48%),
-    radial-gradient(at 92% 8%, #ffdbc9 0%, transparent 46%),
-    radial-gradient(at 15% 88%, #ffdbcf 0%, transparent 44%),
-    radial-gradient(at 88% 85%, #faf6ff 0%, transparent 50%);
+  --grad-primary: linear-gradient(135deg, #630ed4 0%, #7c3aed 100%);
+  --grad-secondary: linear-gradient(135deg, #b40066 0%, #dd1880 100%);
+  --grad-outgoing: #dd1880;
+  --grad-highlight: #eaddff;
+  --grad-header: rgba(255, 255, 255, 0.98);
+  --grad-incoming-bubble: #ffffff;
+  --grad-brand: linear-gradient(135deg, #630ed4 0%, #7c3aed 100%);
+  --canvas-bg-color: #fbf8fc;
+  --canvas-bg-image: radial-gradient(rgba(124, 58, 237, 0.12) 1.5px, transparent 1.5px);
 }
 
 [data-theme="dark"] {
-  --ink-primary: #c04dff;
-  --ink-primary-container: #a855f7;
-  --ink-primary-fixed: #3a1954;
-  --ink-on-primary-fixed: #f1daff;
-  --ink-secondary: #ff7a45;
-  --ink-secondary-container: #eb3b88;
-  --ink-secondary-fixed: #4a2315;
-  --ink-on-secondary-fixed: #ffdbcf;
-  --ink-tertiary: #f472b6;
-  --ink-tertiary-fixed: #491632;
-  --ink-background: #141216;
-  --ink-surface: #141216;
-  --ink-surface-low: #1c191f;
-  --ink-surface-high: #26222b;
-  --ink-surface-highest: #312c37;
-  --ink-surface-lowest: #1e1a23;
-  --ink-glass-bg: rgba(28, 25, 31, 0.92);
-  --ink-glass-subtle: rgba(28, 25, 31, 0.84);
-  --ink-on-surface: #f4eff7;
-  --ink-on-surface-variant: #c4b5cf;
-  --ink-outline: #9886a3;
-  --ink-outline-variant: #3b3244;
-  --ink-border: #3b3244;
+  --ink-primary: #d2bbff;
+  --ink-on-primary: #ffffff;
+  --ink-primary-container: #7c3aed;
+  --ink-primary-fixed: #331f54;
+  --ink-on-primary-fixed: #eaddff;
+  --ink-on-primary-fixed-variant: #d2bbff;
+  --ink-secondary: #ffb0cb;
+  --ink-secondary-container: #dd1880;
+  --ink-secondary-fixed: #4a1932;
+  --ink-on-secondary-fixed: #ffd9e3;
+  --ink-on-secondary-fixed-variant: #ffb0cb;
+  --ink-on-pink-ink: #b40066;
+  --ink-waveform-muted: rgba(255, 255, 255, 0.42);
+  --ink-tertiary: #ffb3ae;
+  --ink-tertiary-container: #c7232b;
+  --ink-tertiary-fixed: #4c1719;
+  --ink-on-tertiary-fixed: #ffdad7;
+  --ink-on-tertiary-fixed-variant: #ffb3ae;
+  --ink-online: #dd1880;
+  --ink-success-bg: #143322;
+  --ink-success-ink: #86efac;
+  --ink-warning-bg: #45300c;
+  --ink-warning-ink: #fcd34d;
+  --ink-scrim: rgba(0, 0, 0, 0.6);
+  --ink-focus-ring: #d2bbff;
+  --ink-mesh-1: rgba(124, 58, 237, 0.28);
+  --ink-mesh-2: rgba(221, 24, 128, 0.22);
+  --ink-mesh-3: rgba(99, 14, 212, 0.26);
+  --ink-mesh-4: rgba(221, 24, 128, 0.18);
+  --ink-background: #141218;
+  --ink-surface: #141218;
+  --ink-surface-low: #1d1a23;
+  --ink-surface-container: #24202c;
+  --ink-surface-high: #2d2837;
+  --ink-surface-highest: #363042;
+  --ink-surface-lowest: #1f1b26;
+  --ink-glass-bg: rgba(29, 26, 35, 0.92);
+  --ink-glass-subtle: rgba(29, 26, 35, 0.88);
+  --ink-on-surface: #f3f0f4;
+  --ink-on-surface-variant: #c7bfd2;
+  --ink-outline: #988fa6;
+  --ink-outline-variant: #3f374c;
+  --ink-border: #3f374c;
   --ink-error: #f87171;
   --ink-error-container: #451518;
   --ink-on-error-container: #fecaca;
 
-  --grad-primary: linear-gradient(135deg, #9d3ad4 0%, #7c3aed 100%);
-  --grad-secondary: linear-gradient(135deg, #ff7a45 0%, #eb3b88 100%);
-  --grad-outgoing: linear-gradient(135deg, #9d3ad4 0%, #7c3aed 100%);
-  --grad-highlight: linear-gradient(90deg, #2d1b3d 0%, #3a1e28 100%);
-  --grad-header: linear-gradient(180deg, rgba(20, 18, 22, 0.96) 0%, rgba(30, 22, 38, 0.92) 100%);
-  --grad-incoming-bubble: linear-gradient(135deg, #1e1a23 0%, #261e30 100%);
-  --grad-brand: linear-gradient(135deg, #c04dff 0%, #eb3b88 55%, #ff7a45 100%);
-  --canvas-bg-color: #141216;
-  --canvas-bg-image:
-    radial-gradient(#ffffff16 1.25px, transparent 1.25px),
-    radial-gradient(at 10% 12%, #3a1954 0%, transparent 50%),
-    radial-gradient(at 90% 10%, #4a2315 0%, transparent 46%),
-    radial-gradient(at 16% 88%, #3c1428 0%, transparent 46%),
-    radial-gradient(at 86% 86%, #1f1c24 0%, transparent 52%);
+  --grad-primary: linear-gradient(135deg, #7c3aed 0%, #9333ea 100%);
+  --grad-secondary: linear-gradient(135deg, #b40066 0%, #dd1880 100%);
+  --grad-outgoing: #dd1880;
+  --grad-highlight: #331f54;
+  --grad-header: #1f1b26;
+  --grad-incoming-bubble: #1f1b26;
+  --grad-brand: linear-gradient(135deg, #d2bbff 0%, #c084fc 100%);
+  --canvas-bg-color: #141218;
+  --canvas-bg-image: radial-gradient(rgba(210, 187, 255, 0.14) 1.5px, transparent 1.5px);
 }
 
 html,
@@ -94,29 +126,93 @@ body {
   margin: 0;
   padding: 0;
   min-height: 100dvh;
+  overflow-x: clip;
   background-color: var(--canvas-bg-color);
   background-image: var(--canvas-bg-image);
-  background-size: 20px 20px, 100% 100%, 100% 100%, 100% 100%, 100% 100%;
-  background-attachment: fixed;
+  background-size: 20px 20px;
   color: var(--ink-on-surface);
   font-family: var(--font-jakarta), system-ui, -apple-system, sans-serif;
   -webkit-font-smoothing: antialiased;
 }
 
+::selection {
+  background-color: var(--ink-primary-fixed);
+  color: var(--ink-on-primary-fixed);
+}
+
+:focus-visible {
+  outline: 2px solid var(--ink-focus-ring);
+  outline-offset: 2px;
+}
+
+button:disabled,
+[aria-disabled="true"] {
+  cursor: not-allowed;
+}
+
+@media (prefers-reduced-motion: reduce) {
+  *,
+  *::before,
+  *::after {
+    animation-duration: 0.01ms !important;
+    animation-iteration-count: 1 !important;
+    transition-duration: 0.01ms !important;
+    scroll-behavior: auto !important;
+  }
+}
+
 .font-display {
-  font-family: var(--font-jakarta), system-ui, sans-serif;
+  font-family: var(--font-bricolage), var(--font-jakarta), system-ui, sans-serif;
+  overflow-wrap: break-word;
+}
+
+.stitch-landing-bg {
+  background-color: var(--ink-surface);
+  color: var(--ink-on-surface);
+  background-image:
+    radial-gradient(circle at 12% 18%, var(--ink-mesh-1) 0%, transparent 45%),
+    radial-gradient(circle at 88% 22%, var(--ink-mesh-2) 0%, transparent 45%),
+    radial-gradient(circle at 48% 85%, var(--ink-mesh-3) 0%, transparent 50%),
+    radial-gradient(circle at 80% 78%, var(--ink-mesh-4) 0%, transparent 45%);
+  background-attachment: fixed;
+}
+
+[data-theme="dark"] .stitch-landing-bg {
+  background-color: var(--ink-background);
+  color: var(--ink-on-surface);
+}
+
+.stitch-dots-bg {
+  background-color: var(--ink-surface);
+  background-image: var(--canvas-bg-image);
+  background-size: 20px 20px;
+}
+
+.stitch-comic-sm {
+  border: 2px solid var(--ink-border);
+  box-shadow: 2px 2px 0px var(--ink-border);
+}
+
+.stitch-comic-md {
+  border: 2px solid var(--ink-border);
+  box-shadow: 4px 4px 0px var(--ink-border);
+}
+
+.stitch-comic-lg {
+  border: 2px solid var(--ink-border);
+  box-shadow: 5px 5px 0px var(--ink-border);
 }
 
 .ink-shadow-sm {
-  box-shadow: 2.5px 2.5px 0 var(--ink-border);
+  box-shadow: 2px 2px 0px var(--ink-border);
 }
 
 .ink-shadow-md {
-  box-shadow: 4px 4px 0 var(--ink-border);
+  box-shadow: 4px 4px 0px var(--ink-border);
 }
 
 .ink-shadow-lg {
-  box-shadow: 5px 5px 0 var(--ink-border);
+  box-shadow: 5px 5px 0px var(--ink-border);
 }
 
 .ink-border {

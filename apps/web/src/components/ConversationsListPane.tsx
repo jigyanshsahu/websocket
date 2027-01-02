@@ -129,20 +129,20 @@ export function ConversationsListPane({
   };
 
   return (
-    <div className="h-full flex flex-col border-r-2 border-[var(--ink-border)] ink-glass">
-      {/* Header */}
-      <div className="px-4 pt-4 pb-3 flex items-center justify-between gap-2">
+    <div className="h-full flex flex-col bg-[var(--ink-surface)] border-r border-[var(--ink-outline-variant)]/40">
+      {/* Stitch Header */}
+      <div className="px-5 pt-6 pb-4 flex items-center justify-between gap-2">
         <div>
-          <div className="min-[900px]:hidden text-[10px] font-extrabold tracking-widest uppercase text-[var(--ink-secondary)] mb-0.5">
-            {buildGreetingKicker()}
-          </div>
-          <h1 className="font-display text-2xl font-black tracking-tight">
+          <h1 className="font-display text-[28px] leading-tight font-bold tracking-[-0.01em] text-[var(--ink-on-surface)]">
             <span className="min-[900px]:hidden">Chats.</span>
-            <span className="hidden min-[900px]:inline">Messages</span>
+            <span className="hidden min-[900px]:inline">Conversations.</span>
           </h1>
-          <p className="text-[11px] font-semibold opacity-65">
+          <p className="text-xs font-medium text-[var(--ink-on-surface-variant)]">
+            <span className="min-[900px]:hidden text-[var(--ink-secondary)] font-bold">
+              {buildGreetingKicker()},{" "}
+            </span>
             {conversations.length} active thread
-            {conversations.length === 1 ? "" : "s"} • E2EE
+            {conversations.length === 1 ? "" : "s"} (E2EE)
           </p>
         </div>
 
@@ -151,65 +151,56 @@ export function ConversationsListPane({
             type="button"
             onClick={() => setQrOpen(true)}
             title="QR Add Friend"
-            className="h-9 w-9 rounded-xl ink-border flex items-center justify-center hover:opacity-80 cursor-pointer"
-            style={{ background: "var(--ink-surface-lowest)" }}
+            className="h-9 w-9 rounded-full bg-[var(--ink-surface-low)] text-[var(--ink-on-surface-variant)] hover:bg-[var(--ink-surface-container)] flex items-center justify-center transition-colors cursor-pointer"
           >
             <QrCode className="h-4 w-4" />
           </button>
-          <InkButton
-            size="sm"
-            variant="primary"
+          <button
+            type="button"
             onClick={() => setGroupModalOpen(true)}
             title="New Group Chat"
+            aria-label="New Group Chat"
+            className="h-10 w-10 rounded-full bg-[var(--ink-secondary-container)] text-white hover:bg-[var(--ink-secondary)] flex items-center justify-center transition-colors cursor-pointer shrink-0"
           >
-            <MessageSquarePlus className="h-4 w-4" />
-            <span className="hidden sm:inline">Group</span>
-          </InkButton>
+            <MessageSquarePlus className="h-5 w-5" />
+          </button>
         </div>
       </div>
 
-      {/* Search Bar */}
-      <div className="px-4 pb-2.5">
-        <div
-          className="flex items-center gap-2 px-3 py-2 rounded-2xl ink-border"
-          style={{ background: "var(--ink-surface-lowest)" }}
-        >
-          <Search className="h-4 w-4 opacity-55 shrink-0" />
+      {/* Stitch Pill Search Bar */}
+      <div className="px-5 pb-3">
+        <div className="flex items-center gap-2 px-4 py-2.5 rounded-full bg-[var(--ink-surface-lowest)] ring-1 ring-[var(--ink-outline-variant)]/60 focus-within:ring-2 focus-within:ring-[var(--ink-secondary-container)] transition-shadow">
+          <Search className="h-4 w-4 text-[var(--ink-on-surface-variant)] shrink-0" />
           <input
             type="text"
             value={query}
             onChange={(e) => setQuery(e.target.value)}
-            placeholder="Search chats & offline history..."
-            className="flex-1 bg-transparent text-sm outline-none min-w-0"
+            placeholder="Search friends or groups..."
+            className="flex-1 bg-transparent text-sm text-[var(--ink-on-surface)] placeholder:text-[var(--ink-outline)] outline-none min-w-0"
           />
           {query ? (
             <button
               type="button"
               onClick={() => setQuery("")}
-              className="opacity-60 hover:opacity-100 cursor-pointer"
+              className="h-6 w-6 rounded-full bg-[var(--ink-surface-container)] text-[var(--ink-on-surface-variant)] hover:bg-[var(--ink-surface-high)] flex items-center justify-center cursor-pointer"
             >
-              <X className="h-4 w-4" />
+              <X className="h-3.5 w-3.5" />
             </button>
           ) : null}
         </div>
 
-        {/* Filters */}
-        <div className="flex items-center gap-1.5 mt-2.5 overflow-x-auto">
+        {/* Soft Filter Chips */}
+        <div className="flex items-center gap-1.5 mt-3 overflow-x-auto">
           {(["all", "unread", "direct", "groups"] as const).map((key) => (
             <button
               key={key}
               type="button"
               onClick={() => setFilter(key)}
-              className={`px-3 py-1 rounded-full text-xs font-bold capitalize transition-all cursor-pointer shrink-0 ${
+              className={`px-3 py-1 rounded-full text-xs font-display font-bold capitalize transition-colors cursor-pointer shrink-0 ${
                 filter === key
-                  ? "ink-border text-white"
-                  : "border border-[var(--ink-outline-variant)] opacity-75 hover:opacity-100"
+                  ? "bg-[var(--ink-secondary-container)] text-white"
+                  : "bg-[var(--ink-surface-low)] text-[var(--ink-on-surface-variant)] hover:bg-[var(--ink-surface-container)]"
               }`}
-              style={
-                filter === key
-                  ? { background: "var(--grad-primary)" }
-                  : { background: "var(--ink-surface-lowest)" }
-              }
             >
               {key}
             </button>
@@ -247,8 +238,8 @@ export function ConversationsListPane({
         {messageHits.length > 0 ? (
           <div className="mt-3 pt-3 border-t border-[var(--ink-outline-variant)]">
             <div className="px-2 pb-1.5 flex items-center justify-between">
-              <span className="text-[11px] font-extrabold uppercase tracking-wider opacity-65">
-                Offline Message Hits
+              <span className="text-xs font-bold opacity-70">
+                Offline message hits
               </span>
               <InkBadge tone="primary">{messageHits.length}</InkBadge>
             </div>
@@ -302,7 +293,7 @@ export function ConversationsListPane({
               value={groupTitle}
               onChange={(e) => setGroupTitle(e.target.value)}
               placeholder="Design Team, Weekend Crew..."
-              className="w-full rounded-xl ink-border px-3 py-2 text-sm outline-none focus:ring-2 focus:ring-[var(--ink-primary)]"
+              className="w-full rounded-xl ink-border px-3 py-2 text-sm outline-none focus:ring-2 focus:ring-[var(--ink-secondary-container)]"
               style={{ background: "var(--ink-surface-lowest)" }}
             />
           </div>
@@ -315,7 +306,7 @@ export function ConversationsListPane({
               value={groupDesc}
               onChange={(e) => setGroupDesc(e.target.value)}
               placeholder="What is this group about?"
-              className="w-full rounded-xl ink-border px-3 py-2 text-sm outline-none focus:ring-2 focus:ring-[var(--ink-primary)]"
+              className="w-full rounded-xl ink-border px-3 py-2 text-sm outline-none focus:ring-2 focus:ring-[var(--ink-secondary-container)]"
               style={{ background: "var(--ink-surface-lowest)" }}
             />
           </div>

@@ -6,9 +6,9 @@ import { useRouter } from "next/navigation";
 import {
   ArrowRight,
   ChevronRight,
-  Lock,
   Phone,
   ShieldCheck,
+  Smile,
   Sparkles,
   Users,
   Video,
@@ -17,7 +17,6 @@ import { CookieBanner } from "../components/CookieBanner";
 import {
   InkAvatar,
   InkBadge,
-  InkButton,
   KryptLogo,
 } from "../components/InkPrimitives";
 import { resolvePostAuthDestination } from "../services/authRedirect";
@@ -25,26 +24,23 @@ import { useAppStore } from "../store/useAppStore";
 
 const ONBOARDING_SLIDES = [
   {
-    badge: "INKPOP E2EE MESSAGING",
+    badge: "Now with live crew reactions",
     title: "Messaging, but make it fun.",
-    highlight: "fun.",
-    desc: "Expressive encrypted threads with stickers, voice waveforms, and zero-knowledge privacy.",
-    bubbleTop: "WAIT WHAT 😂",
-    bubbleBottom: "Meet at 7pm? 🔐",
+    desc: "Expressive encrypted threads with stickers, emoji reactions, and lively group chats.",
+    bubbleTop: "Who's down for rooftop tacos? 🌮",
+    bubbleBottom: "Say less!! Bringing my camera ✨",
   },
   {
-    badge: "INSTANT CREW REACTIONS",
-    title: "Built for real friend crews.",
-    highlight: "crews.",
-    desc: "Spin up Sender-Key encrypted groups, react instantly, and scan QR codes to add friends offline or online.",
+    badge: "Built for real friend crews",
+    title: "Spin up Sender-Key groups.",
+    desc: "Share moments, react instantly, and scan QR codes to add friends offline or online.",
     bubbleTop: "SO EXCITED!! 🎉",
     bubbleBottom: "Drop the weekend spot ✨",
   },
   {
-    badge: "OFFLINE + WEB PUSH READY",
-    title: "Never miss a beat anywhere.",
-    highlight: "anywhere.",
-    desc: "Read cached threads in IndexedDB offline, queue messages automatically, and jump into HD WebRTC calls.",
+    badge: "End-to-end privacy built in",
+    title: "Private, offline & live ready.",
+    desc: "Cached threads in IndexedDB, automatic outbox sync, and HD WebRTC calls.",
     bubbleTop: "OMG YES!! 🔥",
     bubbleBottom: "Audio & Video HD ready 🎥",
   },
@@ -52,25 +48,31 @@ const ONBOARDING_SLIDES = [
 
 const FEATURE_CARDS = [
   {
-    icon: ShieldCheck,
-    title: "True Double Ratchet",
-    desc: "X3DH + XChaCha20-Poly1305 per-message keys plus 60-digit Safety Numbers.",
+    icon: Smile,
+    title: "Stickers & Reactions",
+    desc: "React to any message in a tap with custom sticker packs, animated emoji bursts, and playful quick replies.",
     cardBg: "var(--ink-secondary-fixed)",
     iconBg: "var(--ink-secondary-container)",
+    titleColor: "var(--ink-on-secondary-fixed)",
+    descColor: "var(--ink-on-secondary-fixed-variant)",
   },
   {
     icon: Users,
-    title: "Friends & Live Calls",
-    desc: "Scan friend QR cards, create Sender-Key groups, and hop into WebRTC P2P calls.",
+    title: "Group Chats & Crew",
+    desc: "Spin up dedicated spaces for weekend plans, inside jokes, and photo dumps with live online presence.",
     cardBg: "var(--ink-primary-fixed)",
     iconBg: "var(--ink-primary-container)",
+    titleColor: "var(--ink-on-primary-fixed)",
+    descColor: "var(--ink-on-primary-fixed-variant)",
   },
   {
-    icon: Lock,
-    title: "Offline First Vault",
-    desc: "IndexedDB history search, automatic pending outbox sync, and PIN key backup.",
+    icon: ShieldCheck,
+    title: "End-to-End Privacy",
+    desc: "Your late-night rants and crew photos stay strictly between you and your friends with built-in encryption.",
     cardBg: "var(--ink-tertiary-fixed)",
-    iconBg: "var(--ink-tertiary)",
+    iconBg: "var(--ink-tertiary-container)",
+    titleColor: "var(--ink-on-tertiary-fixed)",
+    descColor: "var(--ink-on-tertiary-fixed-variant)",
   },
 ];
 
@@ -78,12 +80,12 @@ export default function LandingPage() {
   const router = useRouter();
   const authHydrated = useAppStore((s) => s.authHydrated);
   const isAuthenticated = useAppStore((s) => s.isAuthenticated);
-  const pendingConnectUsername = useAppStore(
-    (s) => s.pendingConnectUsername
-  );
+  const pendingConnectUsername = useAppStore((s) => s.pendingConnectUsername);
   const postAuthRedirect = useAppStore((s) => s.postAuthRedirect);
   const onboardingSlide = useAppStore((s) => s.onboardingSlide);
   const setOnboardingSlide = useAppStore((s) => s.setOnboardingSlide);
+  const appearance = useAppStore((s) => s.settings.appearance);
+  const setAppearance = useAppStore((s) => s.setAppearance);
 
   useEffect(() => {
     if (authHydrated && isAuthenticated) {
@@ -105,71 +107,81 @@ export default function LandingPage() {
   };
 
   return (
-    <div className="min-h-dvh flex flex-col justify-between px-4 sm:px-8 py-6 max-w-6xl mx-auto">
-      {/* Top Stitch Header */}
-      <header className="flex items-center justify-between gap-4">
-        <KryptLogo size="md" />
-        <div className="flex items-center gap-2.5">
-          <Link href="/login">
-            <InkButton variant="outline" size="sm">
+    <div className="min-h-dvh stitch-landing-bg flex flex-col justify-between">
+      {/* Stitch Top Navigation Bar */}
+      <header className="sticky top-0 z-40 bg-[var(--ink-surface)]/90 backdrop-blur-md">
+        <nav
+          aria-label="Primary Navigation"
+          className="flex justify-between items-center w-full max-w-7xl mx-auto px-6 py-4"
+        >
+          <Link href="/" className="flex items-center gap-2.5">
+            <KryptLogo size="sm" inked={false} />
+          </Link>
+          <div className="flex items-center gap-3">
+            <Link
+              href="/login"
+              className="px-5 py-2.5 rounded-full font-display font-bold text-sm text-[var(--ink-on-surface-variant)] bg-[var(--ink-surface-lowest)] hover:bg-[var(--ink-surface-container)] stitch-comic-sm active:translate-x-0.5 active:translate-y-0.5 transition-[transform,background-color]"
+            >
               Log In
-            </InkButton>
-          </Link>
-          <Link href="/register">
-            <InkButton variant="primary" size="sm">
+            </Link>
+            <Link
+              href="/register"
+              className="px-6 py-2.5 rounded-full font-display font-bold text-sm text-white bg-[var(--ink-primary-container)] hover:bg-[var(--ink-primary)] stitch-comic-sm active:translate-x-0.5 active:translate-y-0.5 transition-[transform,background-color]"
+            >
               Sign Up
-            </InkButton>
-          </Link>
-        </div>
+            </Link>
+          </div>
+        </nav>
       </header>
 
       {/* Mobile Interactive 3-Slide Stitch Onboarding (< 900px) */}
-      <section className="min-[900px]:hidden my-8 flex flex-col items-center text-center gap-6">
+      <section className="min-[900px]:hidden px-5 my-8 flex flex-col items-center text-center gap-6">
         <div className="flex items-center gap-2">
-          <InkBadge tone="secondary" inked className="-rotate-2">
-            {activeSlide.badge}
-          </InkBadge>
-          <span className="text-[11px] font-extrabold opacity-65">
+          <div className="inline-flex items-center gap-2 px-4 py-1.5 rounded-full bg-[var(--ink-secondary-fixed)] text-[var(--ink-on-secondary-fixed)] font-display font-bold text-xs">
+            <span className="w-2 h-2 rounded-full bg-[var(--ink-secondary-container)]" />
+            <span>{activeSlide.badge}</span>
+          </div>
+          <span className="text-[11px] font-bold opacity-65">
             {onboardingSlide + 1}/{ONBOARDING_SLIDES.length}
           </span>
         </div>
 
-        {/* Comic Conversation Stage Card */}
-        <div className="w-full max-w-sm rounded-3xl ink-border ink-shadow-lg p-5 ink-glass flex flex-col gap-3 text-left relative">
-          <div className="flex items-center justify-between border-b border-[var(--ink-outline-variant)] pb-3">
+        <div className="w-full max-w-sm rounded-2xl bg-[var(--ink-surface-lowest)] stitch-comic-lg p-5 flex flex-col gap-3 text-left">
+          <div className="flex items-center justify-between bg-[var(--ink-surface-low)] rounded-xl px-3.5 py-2.5 stitch-comic-sm">
             <div className="flex items-center gap-2.5">
-              <InkAvatar name="Maya Chen" online={true} size="sm" />
+              <div className="w-9 h-9 rounded-full bg-[var(--ink-primary-fixed)] flex items-center justify-center">
+                <Sparkles className="h-4 w-4 text-[var(--ink-primary)]" />
+              </div>
               <div>
-                <div className="font-display font-extrabold text-xs">
+                <div className="font-display font-bold text-xs">
                   Weekend Crew
                 </div>
-                <div className="text-[10px] font-bold text-[var(--ink-secondary)]">
-                  ● E2EE Active
+                <div className="text-[10px] font-semibold text-[var(--ink-secondary)]">
+                  ● 4 online now
                 </div>
               </div>
             </div>
-            <Sparkles className="h-4 w-4 text-[var(--ink-primary)]" />
+            <Phone className="h-4 w-4 opacity-70" />
           </div>
 
-          <div className="self-end -rotate-1 rounded-2xl ink-border ink-shadow-sm px-3.5 py-2 text-xs font-extrabold text-white" style={{ background: "var(--grad-secondary)" }}>
+          <div className="self-start max-w-[85%] rounded-2xl rounded-bl-sm bg-[var(--ink-surface-low)] stitch-comic-sm px-3.5 py-2.5 text-xs font-medium">
             {activeSlide.bubbleTop}
           </div>
 
-          <div className="self-start rounded-2xl ink-border px-3.5 py-2 text-xs font-bold" style={{ background: "var(--grad-incoming-bubble)" }}>
+          <div className="self-end max-w-[85%] rounded-2xl rounded-br-sm bg-[var(--ink-primary-container)] text-white stitch-comic-sm px-3.5 py-2.5 text-xs font-semibold">
             {activeSlide.bubbleBottom}
           </div>
         </div>
 
         <div className="max-w-sm">
-          <h1 className="font-display text-3xl font-black tracking-tight leading-tight">
+          <h1 className="font-display text-3xl font-extrabold tracking-tight leading-tight">
             {activeSlide.title}
           </h1>
-          <p className="text-sm opacity-80 mt-2 leading-relaxed">
+          <p className="text-sm text-[var(--ink-on-surface-variant)] mt-2 leading-relaxed">
             {activeSlide.desc}
           </p>
         </div>
 
-        {/* Carousel Dots */}
         <div className="flex items-center gap-2">
           {ONBOARDING_SLIDES.map((s, idx) => (
             <button
@@ -177,25 +189,20 @@ export default function LandingPage() {
               type="button"
               aria-label={`Slide ${idx + 1}`}
               onClick={() => setOnboardingSlide(idx)}
-              className={`h-2.5 rounded-full ink-border transition-all cursor-pointer ${
-                idx === onboardingSlide ? "w-7" : "w-2.5 opacity-45"
+              className={`h-2.5 rounded-full transition-colors cursor-pointer ${
+                idx === onboardingSlide
+                  ? "w-7 bg-[var(--ink-primary-container)]"
+                  : "w-2.5 bg-[var(--ink-outline-variant)]"
               }`}
-              style={{
-                background:
-                  idx === onboardingSlide
-                    ? "var(--grad-primary)"
-                    : "var(--ink-surface-high)",
-              }}
             />
           ))}
         </div>
 
         <div className="w-full max-w-sm flex flex-col gap-3">
-          <InkButton
-            variant="primary"
-            size="lg"
-            className="w-full"
+          <button
+            type="button"
             onClick={handleMobileNext}
+            className="w-full inline-flex items-center justify-center gap-2 px-7 py-3.5 rounded-full bg-[var(--ink-primary-container)] hover:bg-[var(--ink-primary)] text-white font-display font-bold text-sm stitch-comic-sm cursor-pointer"
           >
             {onboardingSlide < ONBOARDING_SLIDES.length - 1 ? (
               <>
@@ -208,7 +215,7 @@ export default function LandingPage() {
                 <ArrowRight className="h-4 w-4" />
               </>
             )}
-          </InkButton>
+          </button>
           <Link
             href="/login"
             className="text-xs font-bold text-[var(--ink-primary)] underline"
@@ -219,160 +226,237 @@ export default function LandingPage() {
       </section>
 
       {/* Desktop 2-Column Stitch Editorial Hero (>= 900px) */}
-      <main className="hidden min-[900px]:flex flex-col gap-10 my-8">
-        <div className="grid grid-cols-12 gap-10 items-center">
-          {/* Hero Left Column */}
-          <div className="col-span-6 flex flex-col gap-5">
-            <div>
-              <InkBadge tone="secondary" inked className="-rotate-1">
-                ✨ Now with Sender Keys & Web Push
-              </InkBadge>
+      <main className="hidden min-[900px]:block w-full max-w-7xl mx-auto px-6 pt-8 pb-16">
+        <section className="grid grid-cols-12 gap-12 items-center py-8 lg:py-12">
+          {/* Left Column */}
+          <div className="col-span-6 space-y-6">
+            <div className="inline-flex items-center gap-2 px-4 py-1.5 rounded-full bg-[var(--ink-secondary-fixed)] text-[var(--ink-on-secondary-fixed)] font-display font-bold text-xs">
+              <span className="w-2 h-2 rounded-full bg-[var(--ink-secondary-container)] animate-pulse motion-reduce:animate-none" />
+              <span>Now with live crew reactions</span>
             </div>
-            <h1 className="font-display text-5xl xl:text-6xl font-black tracking-tight leading-[1.06]">
-              Messaging,
-              <br />
-              but make it{" "}
-              <span
-                className="bg-clip-text text-transparent"
-                style={{ backgroundImage: "var(--grad-brand)" }}
-              >
-                fun.
-              </span>
+
+            <h1 className="font-display text-5xl xl:text-[56px] font-extrabold tracking-[-0.02em] leading-[1.08] text-[var(--ink-on-surface)]">
+              Messaging, but make it{" "}
+              <span className="text-[var(--ink-primary-container)]">fun.</span>
             </h1>
-            <p className="text-base opacity-80 leading-relaxed max-w-lg">
-              Ditch sterile chat rooms. KRYPT brings your crew together with
-              expressive reactions, instant voice waveforms, offline sync, and
-              true zero-knowledge E2EE encryption across desktop &amp; mobile browsers.
+
+            <p className="text-base text-[var(--ink-on-surface-variant)] max-w-xl leading-relaxed">
+              Ditch the sterile chat rooms. KRYPT brings your crew together with
+              expressive stickers, instant emoji reactions, and lively group
+              threads that feel like hanging out in person.
             </p>
 
-            <div className="flex flex-wrap items-center gap-3 pt-1">
-              <Link href="/register">
-                <InkButton variant="primary" size="lg">
-                  Get Started
-                  <ArrowRight className="h-4 w-4" />
-                </InkButton>
+            <div className="flex flex-wrap items-center gap-4 pt-2">
+              <Link
+                href="/register"
+                className="inline-flex items-center gap-2 px-7 py-3.5 rounded-full bg-[var(--ink-primary-container)] text-white font-display font-bold text-sm hover:bg-[var(--ink-primary)] stitch-comic-sm active:translate-x-0.5 active:translate-y-0.5 transition-[transform,background-color]"
+              >
+                <span>Get Started</span>
+                <ArrowRight className="h-4 w-4" />
               </Link>
-              <Link href="/login">
-                <InkButton variant="outline" size="lg">
-                  Log In
-                </InkButton>
+              <Link
+                href="/login"
+                className="inline-flex items-center gap-2 px-7 py-3.5 rounded-full bg-[var(--ink-surface-low)] text-[var(--ink-on-surface)] font-display font-bold text-sm hover:bg-[var(--ink-surface-container)] stitch-comic-sm active:translate-x-0.5 active:translate-y-0.5 transition-[transform,background-color]"
+              >
+                <span>Log In</span>
               </Link>
             </div>
 
-            <div className="flex items-center gap-3 pt-2">
-              <div className="flex -space-x-2">
+            <div className="flex items-center gap-4 pt-4">
+              <div className="flex -space-x-2.5">
                 <InkAvatar name="Maya Chen" size="sm" />
                 <InkAvatar name="Leo Park" size="sm" isGroup />
                 <InkAvatar name="Sora Sato" size="sm" />
               </div>
-              <p className="text-xs font-semibold opacity-75">
-                <strong className="opacity-100">12,000+</strong> friend crews
-                messaging securely
+              <p className="text-xs text-[var(--ink-on-surface-variant)]">
+                <span className="font-display font-bold text-[var(--ink-on-surface)]">
+                  12,000+
+                </span>{" "}
+                friend crews already chatting
               </p>
             </div>
           </div>
 
-          {/* Hero Right Column: Interactive Comic Preview Window */}
+          {/* Right Column: Interactive Stitch Chat Preview Card */}
           <div className="col-span-6">
-            <div className="rounded-[28px] ink-border ink-shadow-lg p-5 ink-glass flex flex-col gap-3.5">
-              {/* Mini Chat Header */}
-              <div
-                className="rounded-2xl ink-border ink-shadow-sm px-4 py-3 flex items-center justify-between"
-                style={{ background: "var(--ink-surface-lowest)" }}
-              >
-                <div className="flex items-center gap-3">
-                  <div
-                    className="h-10 w-10 rounded-2xl ink-border flex items-center justify-center"
-                    style={{ background: "var(--ink-primary-fixed)" }}
+            <div className="bg-[var(--ink-surface-lowest)] rounded-2xl p-6 space-y-5 stitch-comic-lg">
+              {/* Light / Dark Switcher Pill */}
+              <div className="flex justify-end">
+                <div className="inline-flex items-center gap-1 bg-[var(--ink-surface-low)] rounded-full p-1 font-display font-bold text-[11px] stitch-comic-sm">
+                  <button
+                    type="button"
+                    onClick={() => setAppearance("light")}
+                    className={`px-2.5 py-0.5 rounded-full cursor-pointer transition-colors ${
+                      appearance === "light"
+                        ? "bg-[var(--ink-surface-lowest)] text-[var(--ink-on-surface)]"
+                        : "text-[var(--ink-on-surface-variant)]"
+                    }`}
                   >
-                    <Sparkles
-                      className="h-5 w-5"
-                      style={{ color: "var(--ink-primary)" }}
-                    />
-                  </div>
-                  <div>
-                    <div className="font-display font-extrabold text-sm">
-                      Weekend Crew
-                    </div>
-                    <div className="text-[11px] font-bold text-[var(--ink-secondary)]">
-                      ● 4 online now • E2EE
-                    </div>
-                  </div>
-                </div>
-                <div className="flex items-center gap-2 opacity-70">
-                  <Phone className="h-4 w-4" />
-                  <Video className="h-4 w-4" />
+                    Light
+                  </button>
+                  <button
+                    type="button"
+                    onClick={() => setAppearance("dark")}
+                    className={`px-2.5 py-0.5 rounded-full cursor-pointer transition-colors ${
+                      appearance === "dark"
+                        ? "bg-[var(--ink-primary-container)] text-white"
+                        : "text-[var(--ink-on-surface-variant)]"
+                    }`}
+                  >
+                    Dark
+                  </button>
                 </div>
               </div>
 
-              {/* Comic Chat Bubbles */}
-              <div className="flex flex-col gap-2.5 py-2">
-                <div className="self-start max-w-[80%] rounded-2xl rounded-tl-xs ink-border px-4 py-2.5 text-sm font-semibold" style={{ background: "var(--grad-incoming-bubble)" }}>
-                  <div className="text-[11px] font-extrabold text-[var(--ink-primary)] mb-0.5">
-                    Maya
+              {/* Chat Preview Header */}
+              <div className="flex items-center justify-between bg-[var(--ink-surface-low)] rounded-xl px-4 py-3 stitch-comic-sm">
+                <div className="flex items-center gap-3">
+                  <div className="relative">
+                    <div className="w-11 h-11 rounded-full bg-[var(--ink-primary-fixed)] flex items-center justify-center text-lg">
+                      ✨
+                    </div>
+                    <span className="absolute bottom-0 right-0 w-3 h-3 rounded-full bg-[var(--ink-secondary-container)] ring-2 ring-[var(--ink-surface-low)]" />
                   </div>
-                  Scan my QR card and jump into the rooftop hangout at 7! 🚀
-                  <div className="mt-1.5 inline-flex items-center gap-1 px-2 py-0.5 rounded-full text-[11px] font-extrabold ink-border" style={{ background: "var(--ink-primary-fixed)" }}>
-                    🔥 4
+                  <div>
+                    <h2 className="font-display font-bold text-[17px] leading-tight">
+                      Weekend Crew
+                    </h2>
+                    <div className="flex items-center gap-1.5 mt-0.5">
+                      <span className="w-2 h-2 rounded-full bg-[var(--ink-secondary-container)]" />
+                      <span className="text-xs text-[var(--ink-on-surface-variant)]">
+                        4 online now
+                      </span>
+                    </div>
+                  </div>
+                </div>
+                <div className="flex items-center gap-2">
+                  <span className="w-9 h-9 rounded-full bg-[var(--ink-surface-lowest)] text-[var(--ink-on-surface-variant)] flex items-center justify-center">
+                    <Phone className="h-4 w-4" />
+                  </span>
+                  <span className="w-9 h-9 rounded-full bg-[var(--ink-surface-lowest)] text-[var(--ink-on-surface-variant)] flex items-center justify-center">
+                    <Video className="h-4 w-4" />
+                  </span>
+                </div>
+              </div>
+
+              {/* Message Thread */}
+              <div className="space-y-4">
+                <div className="flex items-end gap-3">
+                  <InkAvatar name="Maya" size="sm" online />
+                  <div className="space-y-1 max-w-[78%]">
+                    <span className="font-display font-bold text-[11px] text-[var(--ink-on-surface-variant)] ml-1">
+                      Maya • 4:18 PM
+                    </span>
+                    <div className="bg-[var(--ink-surface-low)] text-[var(--ink-on-surface)] rounded-2xl rounded-bl-sm px-4 py-3 text-sm font-medium stitch-comic-sm">
+                      Who&apos;s down for rooftop tacos + arcade night? 🌮🕹️
+                    </div>
+                    <div className="flex items-center gap-1.5 pt-0.5">
+                      <InkBadge tone="secondary">🔥 3</InkBadge>
+                      <InkBadge tone="primary">🙌 2</InkBadge>
+                    </div>
                   </div>
                 </div>
 
-                <div className="self-end max-w-[75%] rounded-2xl rounded-tr-xs ink-border ink-shadow-sm px-4 py-2.5 text-sm font-extrabold text-white" style={{ background: "var(--grad-primary)" }}>
-                  Already queuing the playlist &amp; sharing photos P2P! 🎧🔐
+                <div className="flex items-end justify-end gap-3">
+                  <div className="space-y-1 max-w-[78%] flex flex-col items-end">
+                    <div className="bg-[var(--ink-primary-container)] text-white rounded-2xl rounded-br-sm px-4 py-3 text-sm font-medium stitch-comic-sm">
+                      Say less!! Bringing my camera too 📸✨
+                    </div>
+                    <span className="font-display font-bold text-[11px] text-[var(--ink-on-surface-variant)] mr-1">
+                      Seen by all
+                    </span>
+                  </div>
                 </div>
 
-                <div className="self-start flex items-center gap-2">
-                  <span
-                    className="rounded-xl ink-border px-3 py-1 text-xs font-extrabold rotate-1"
-                    style={{
-                      background: "var(--ink-secondary-fixed)",
-                      color: "var(--ink-on-secondary-fixed)",
-                    }}
+                <div className="flex items-end gap-3">
+                  <InkAvatar name="Leo" size="sm" online />
+                  <div className="space-y-1.5 max-w-[78%]">
+                    <span className="font-display font-bold text-[11px] text-[var(--ink-on-surface-variant)] ml-1">
+                      Leo • 4:20 PM
+                    </span>
+                    <div className="inline-flex items-center gap-3 bg-[var(--ink-tertiary-fixed)] text-[var(--ink-on-tertiary-fixed)] rounded-2xl rounded-bl-sm px-4 py-3 stitch-comic-sm">
+                      <span className="text-xl leading-none">🪩</span>
+                      <span className="font-display font-bold text-sm">
+                        OMW in 10 mins!
+                      </span>
+                    </div>
+                  </div>
+                </div>
+              </div>
+
+              {/* Preview Composer */}
+              <div className="pt-1">
+                <div className="flex items-center gap-2 bg-[var(--ink-surface-low)] rounded-full px-4 py-2 stitch-comic-sm">
+                  <Smile className="h-5 w-5 text-[var(--ink-secondary-container)] shrink-0" />
+                  <span className="flex-1 text-sm text-[var(--ink-on-surface-variant)]">
+                    Drop a message or sticker…
+                  </span>
+                  <Link
+                    href="/register"
+                    className="px-4 py-1.5 rounded-full bg-[var(--ink-primary-container)] text-white font-display font-bold text-xs hover:bg-[var(--ink-primary)] transition-colors"
                   >
-                    HEY BESTIE! 👋
-                  </span>
-                  <span className="text-[11px] font-bold opacity-65">
-                    Leo is typing...
-                  </span>
+                    Send
+                  </Link>
                 </div>
               </div>
             </div>
           </div>
-        </div>
+        </section>
 
-        {/* Bottom 3 Pastel Stitch Feature Cards */}
-        <div className="grid grid-cols-3 gap-5">
-          {FEATURE_CARDS.map((f) => {
-            const Icon = f.icon;
-            return (
-              <div
-                key={f.title}
-                className="rounded-3xl ink-border ink-shadow-md p-5 flex flex-col gap-3"
-                style={{ background: f.cardBg }}
-              >
+        {/* 3-Card Pastel Feature Highlight Row */}
+        <section aria-label="Key Features" className="pt-8 pb-4">
+          <div className="grid grid-cols-3 gap-6">
+            {FEATURE_CARDS.map((f) => {
+              const Icon = f.icon;
+              return (
                 <div
-                  className="h-11 w-11 rounded-2xl ink-border flex items-center justify-center text-white"
-                  style={{ background: f.iconBg }}
+                  key={f.title}
+                  className="rounded-2xl p-6 space-y-4 stitch-comic-lg hover:-translate-y-1 transition-transform"
+                  style={{ background: f.cardBg }}
                 >
-                  <Icon className="h-5 w-5" />
+                  <div
+                    className="w-12 h-12 rounded-xl text-white flex items-center justify-center"
+                    style={{ background: f.iconBg }}
+                  >
+                    <Icon className="h-6 w-6" />
+                  </div>
+                  <div className="space-y-2">
+                    <h3
+                      className="font-display text-lg font-bold"
+                      style={{ color: f.titleColor }}
+                    >
+                      {f.title}
+                    </h3>
+                    <p
+                      className="text-sm leading-relaxed"
+                      style={{ color: f.descColor }}
+                    >
+                      {f.desc}
+                    </p>
+                  </div>
                 </div>
-                <h2 className="font-display font-black text-base text-[var(--ink-on-surface)]">
-                  {f.title}
-                </h2>
-                <p className="text-xs font-medium leading-relaxed text-[var(--ink-on-surface)] opacity-80">
-                  {f.desc}
-                </p>
-              </div>
-            );
-          })}
-        </div>
+              );
+            })}
+          </div>
+        </section>
       </main>
 
-      <footer className="flex flex-wrap items-center justify-between gap-2 text-xs font-semibold opacity-70 pt-4 border-t border-[var(--ink-outline-variant)]">
-        <span className="font-display font-black tracking-wide text-[var(--ink-primary)] opacity-100">
+      {/* Minimal Stitch Footer */}
+      <footer className="w-full max-w-7xl mx-auto px-6 py-8 flex flex-col sm:flex-row items-center justify-between gap-4 text-[var(--ink-on-surface-variant)] text-xs">
+        <span className="font-display text-lg font-bold text-[var(--ink-primary)]">
           KRYPT
         </span>
-        <span>Zero-Knowledge E2EE • Offline IndexedDB • Web &amp; Mobile</span>
+        <div className="flex items-center gap-6 font-medium">
+          <Link href="/login" className="hover:text-[var(--ink-on-surface)] transition-colors">
+            Privacy
+          </Link>
+          <Link href="/login" className="hover:text-[var(--ink-on-surface)] transition-colors">
+            Terms
+          </Link>
+          <Link href="/register" className="hover:text-[var(--ink-on-surface)] transition-colors">
+            Support
+          </Link>
+        </div>
       </footer>
 
       <CookieBanner />

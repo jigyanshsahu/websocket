@@ -142,7 +142,7 @@ export function AppShell({
         >
           <KryptLogo size="lg" />
           <p className="text-sm font-bold opacity-80">
-            Unlocking encrypted workspace...
+            Opening encrypted workspace…
           </p>
         </div>
       </div>
@@ -152,83 +152,54 @@ export function AppShell({
   return (
     <div className="h-dvh w-full flex flex-col min-[900px]:flex-row overflow-hidden">
       {/* Stitch Desktop Expanded Left Sidebar (>= 900px) */}
-      <aside className="hidden min-[900px]:flex flex-col justify-between w-64 shrink-0 px-4 py-5 border-r-2 border-[var(--ink-border)] ink-glass">
-        <div className="flex flex-col gap-5">
-          {/* Brand Header + Live Online Pill */}
-          <div className="flex items-center justify-between gap-2 px-1">
-            <Link href="/chats" title="KRYPT">
-              <KryptLogo size="sm" showWordmark={true} />
-            </Link>
-
-            <div
-              className="inline-flex items-center gap-1.5 px-2.5 py-1 rounded-full border border-[var(--ink-border)]/40 text-[11px] font-bold"
-              style={{ background: "var(--ink-surface-lowest)" }}
-            >
+      <aside className="hidden min-[900px]:flex flex-col justify-between w-64 shrink-0 px-4 py-6 bg-[var(--ink-surface-low)] border-r border-[var(--ink-outline-variant)]/40">
+        <div className="flex flex-col gap-8">
+          {/* Stitch Brand & User Status Header */}
+          <div className="flex items-center gap-3 px-2">
+            <Link href="/profile" className="relative shrink-0" title={profile.name}>
+              <InkAvatar
+                name={profile.name}
+                avatar={profile.avatar}
+                online={false}
+                size="md"
+              />
               <span
-                className={`h-2 w-2 rounded-full ${
-                  isOnline ? "bg-[#ec4899]" : "bg-amber-500"
+                className={`absolute bottom-0 right-0 w-3 h-3 rounded-full ring-2 ring-[var(--ink-surface-low)] ${
+                  isOnline ? "bg-[var(--ink-online)]" : "bg-amber-500"
                 }`}
               />
-              <span className="opacity-85">
+            </Link>
+            <div className="flex flex-col min-w-0">
+              <Link href="/chats" className="flex items-center gap-2" title="KRYPT">
+                <KryptLogo size="sm" showWordmark={true} inked={false} />
+              </Link>
+              <span className="text-xs font-semibold text-[var(--ink-secondary)] mt-0.5 leading-none">
                 {isOnline ? "Online" : "Offline"}
               </span>
             </div>
           </div>
 
-          {/* Clickable User Mini Card */}
-          <Link
-            href="/profile"
-            className="rounded-2xl ink-border ink-shadow-sm p-2.5 flex items-center gap-3 hover:-translate-y-0.5 transition-transform"
-            style={{ background: "var(--ink-surface-lowest)" }}
-          >
-            <InkAvatar
-              name={profile.name}
-              avatar={profile.avatar}
-              online={wsConnected}
-              size="md"
-            />
-            <div className="min-w-0 flex-1">
-              <div className="font-display font-extrabold text-sm truncate">
-                {profile.name}
-              </div>
-              <div className="text-[11px] font-semibold opacity-70 truncate">
-                @{profile.username}
-              </div>
-            </div>
-          </Link>
-
-          {/* Primary Labeled Nav Items */}
-          <nav className="flex flex-col gap-1.5">
+          {/* Primary Labeled Nav Items (borderless Stitch tonal pills) */}
+          <nav aria-label="Main Navigation" className="flex flex-col gap-1.5">
             {primaryItems.map((item) => {
               const Icon = item.icon;
               return (
                 <Link
                   key={item.href}
                   href={item.href}
-                  className={`flex items-center justify-between px-3.5 py-2.5 rounded-2xl text-sm font-extrabold transition-all ${
+                  aria-current={item.active ? "page" : undefined}
+                  className={`flex items-center justify-between px-3.5 py-3 rounded-2xl text-sm transition-colors duration-150 ${
                     item.active
-                      ? "ink-border ink-shadow-sm text-[var(--ink-primary)]"
-                      : "border-2 border-transparent opacity-80 hover:opacity-100 hover:bg-black/5 dark:hover:bg-white/5"
+                      ? "bg-[var(--ink-primary-fixed)] text-[var(--ink-primary)] font-bold hover:opacity-95"
+                      : "text-[var(--ink-on-surface-variant)] font-semibold hover:bg-[var(--ink-surface-container)] hover:text-[var(--ink-on-surface)]"
                   }`}
-                  style={
-                    item.active
-                      ? { background: "var(--grad-highlight)" }
-                      : undefined
-                  }
                 >
                   <span className="flex items-center gap-3">
-                    <Icon className="h-5 w-5 shrink-0" />
-                    <span>{item.label}</span>
+                    <Icon className="h-[20px] w-[20px] shrink-0" />
+                    <span className="font-display">{item.label}</span>
                   </span>
                   {item.badge > 0 ? (
-                    <span
-                      className="min-w-5 h-5 px-1.5 rounded-full text-[11px] font-extrabold text-white border border-[var(--ink-border)] flex items-center justify-center"
-                      style={{
-                        background: item.active
-                          ? "var(--grad-primary)"
-                          : "var(--grad-secondary)",
-                      }}
-                    >
+                    <span className="min-w-5 h-5 px-1.5 rounded-full text-[11px] font-bold text-white bg-[var(--ink-secondary-container)] flex items-center justify-center">
                       {item.badge > 99 ? "99+" : item.badge}
                     </span>
                   ) : null}
@@ -238,19 +209,15 @@ export function AppShell({
           </nav>
         </div>
 
-        {/* Bottom Actions: QR, Theme & Settings */}
-        <div className="flex flex-col gap-2.5">
-          <div className="grid grid-cols-2 gap-2">
+        {/* Footer Navigation (Stitch soft controls + Settings & Privacy) */}
+        <div className="flex flex-col gap-2">
+          <div className="grid grid-cols-2 gap-1.5 px-1">
             <button
               type="button"
               onClick={() => setQrOpen(true)}
-              className="flex items-center justify-center gap-1.5 py-2 px-2.5 rounded-xl ink-border ink-shadow-sm text-xs font-extrabold hover:-translate-y-0.5 transition-transform cursor-pointer"
-              style={{
-                background: "var(--ink-primary-fixed)",
-                color: "var(--ink-on-primary-fixed)",
-              }}
+              className="flex items-center justify-center gap-1.5 py-2 px-2.5 rounded-xl bg-[var(--ink-secondary-fixed)] text-[var(--ink-on-secondary-fixed)] hover:opacity-90 text-xs font-bold transition-opacity cursor-pointer font-display"
             >
-              <QrCode className="h-4 w-4" />
+              <QrCode className="h-3.5 w-3.5" />
               <span>QR Add</span>
             </button>
 
@@ -260,17 +227,16 @@ export function AppShell({
                 setAppearance(settings.appearance === "dark" ? "light" : "dark")
               }
               title="Toggle Light / Dark theme"
-              className="flex items-center justify-center gap-1.5 py-2 px-2.5 rounded-xl ink-border ink-shadow-sm text-xs font-extrabold hover:-translate-y-0.5 transition-transform cursor-pointer"
-              style={{ background: "var(--ink-surface-lowest)" }}
+              className="flex items-center justify-center gap-1.5 py-2 px-2.5 rounded-xl bg-[var(--ink-surface-lowest)] text-[var(--ink-on-surface-variant)] hover:bg-[var(--ink-surface-container)] text-xs font-bold transition-colors cursor-pointer font-display"
             >
               {settings.appearance === "dark" ? (
                 <>
-                  <Sun className="h-4 w-4" />
+                  <Sun className="h-3.5 w-3.5" />
                   <span>Light</span>
                 </>
               ) : (
                 <>
-                  <Moon className="h-4 w-4" />
+                  <Moon className="h-3.5 w-3.5" />
                   <span>Dark</span>
                 </>
               )}
@@ -279,19 +245,15 @@ export function AppShell({
 
           <Link
             href="/settings"
-            className={`flex items-center gap-3 px-3.5 py-2.5 rounded-2xl text-sm font-extrabold transition-all ${
+            aria-current={settingsActive ? "page" : undefined}
+            className={`flex items-center gap-3 px-3.5 py-3 rounded-2xl text-sm transition-colors duration-150 ${
               settingsActive
-                ? "ink-border ink-shadow-sm text-[var(--ink-primary)]"
-                : "border-2 border-transparent opacity-80 hover:opacity-100 hover:bg-black/5 dark:hover:bg-white/5"
+                ? "bg-[var(--ink-primary-fixed)] text-[var(--ink-primary)] font-bold"
+                : "text-[var(--ink-on-surface-variant)] font-semibold hover:bg-[var(--ink-surface-container)] hover:text-[var(--ink-on-surface)]"
             }`}
-            style={
-              settingsActive
-                ? { background: "var(--grad-highlight)" }
-                : undefined
-            }
           >
-            <Settings className="h-5 w-5 shrink-0" />
-            <span>Settings & Privacy</span>
+            <Settings className="h-[20px] w-[20px] shrink-0" />
+            <span className="font-display">Settings &amp; Privacy</span>
           </Link>
         </div>
       </aside>
@@ -320,7 +282,7 @@ export function AppShell({
                   <Link
                     key={item.href}
                     href={item.href}
-                    className={`relative flex flex-col items-center justify-center py-1.5 rounded-[20px] text-[11px] font-extrabold transition-all ${
+                    className={`relative flex flex-col items-center justify-center py-1.5 rounded-[20px] text-[11px] font-extrabold transition-[opacity,background-color] ${
                       item.active
                         ? "ink-border text-white shadow-xs"
                         : "opacity-75 hover:opacity-100"

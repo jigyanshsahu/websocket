@@ -153,92 +153,110 @@ export default function RegisterPage() {
   };
 
   const badgeLabel = step === "profile" ? "STEP 2 OF 2" : "STEP 1 OF 2";
+  const step1Done = step === "profile";
 
   return (
-    <div className="min-h-dvh flex flex-col justify-between px-4 sm:px-8 py-6 max-w-6xl mx-auto">
-      <div className="flex items-center justify-between gap-4">
-        <Link href="/">
-          <KryptLogo size="md" />
-        </Link>
-        <InkBadge tone="primary" inked>
-          ● {badgeLabel}
-        </InkBadge>
-      </div>
-
-      <main className="my-8 grid grid-cols-1 min-[900px]:grid-cols-12 gap-8 items-center">
-        {/* Desktop Stitch Onboarding Left Column */}
-        <div className="hidden min-[900px]:flex min-[900px]:col-span-6 flex-col gap-5 pr-4">
-          <div>
-            <InkBadge tone="secondary" inked className="-rotate-1">
-              ✨ Zero-Knowledge Onboarding
-            </InkBadge>
-          </div>
-          <h2 className="font-display text-5xl font-black tracking-tight leading-[1.06]">
-            Create your{" "}
-            <span
-              className="bg-clip-text text-transparent"
-              style={{ backgroundImage: "var(--grad-brand)" }}
-            >
-              private
-            </span>
-            <br />
-            identity.
-          </h2>
-          <p className="text-sm opacity-80 leading-relaxed max-w-md">
-            Your X25519 + Ed25519 device keys are generated right inside your
-            browser once your email or phone OTP is verified.
-          </p>
-
-          <div
-            className="rounded-3xl ink-border ink-shadow-md p-5 flex flex-col gap-4 max-w-md"
-            style={{ background: "var(--ink-surface-lowest)" }}
-          >
-            <div className="flex flex-wrap items-center gap-2.5">
-              <InkBadge tone="secondary" inked className="-rotate-2">
-                STEP 1: VERIFY OTP ✉️
-              </InkBadge>
-              <InkBadge tone="primary" inked className="rotate-1">
-                STEP 2: @HANDLE ⚡
-              </InkBadge>
-            </div>
-            <div className="flex items-center justify-between pt-2 border-t border-[var(--ink-outline-variant)] text-xs font-bold opacity-80">
-              <span>End-to-end encrypted by default</span>
-              <span>QR Ready</span>
-            </div>
-          </div>
+    <div className="min-h-dvh stitch-landing-bg flex flex-col justify-between px-4 sm:px-8 py-5">
+      <header className="w-full max-w-7xl mx-auto flex items-center justify-between gap-4">
+        <div className="flex items-center gap-3">
+          <Link href="/">
+            <KryptLogo size="sm" inked={false} />
+          </Link>
+          <span className="bg-[var(--ink-secondary-fixed)] text-[var(--ink-on-secondary-fixed)] font-display font-bold text-[11px] px-3 py-1 rounded-full stitch-comic-sm">
+            CREATE ACCOUNT
+          </span>
         </div>
+        <div className="flex items-center gap-3">
+          <span className="text-xs text-[var(--ink-on-surface-variant)] hidden sm:inline">
+            Already have an account?
+          </span>
+          <Link
+            href="/login"
+            className="font-display font-bold text-xs text-[var(--ink-primary)] bg-[var(--ink-surface-lowest)] hover:bg-[var(--ink-surface-container)] px-4 py-2 rounded-full stitch-comic-sm transition-colors"
+          >
+            Log In
+          </Link>
+        </div>
+      </header>
 
-        {/* Form Card */}
-        <div className="min-[900px]:col-span-6 max-w-md w-full mx-auto">
-          <div className="w-full rounded-3xl ink-border ink-shadow-md ink-glass p-6 sm:p-8 flex flex-col gap-6">
-            <div className="flex items-center justify-between gap-2">
-              <InkBadge tone="primary" inked className="-rotate-2">
-                {badgeLabel}
-              </InkBadge>
-              <Link
-                href="/login"
-                className="text-xs font-extrabold text-[var(--ink-primary)] underline"
+      <main className="flex-1 flex items-center justify-center py-8">
+        <div className="w-full max-w-xl bg-[var(--ink-surface-lowest)] rounded-2xl p-6 sm:p-10 stitch-comic-lg flex flex-col gap-6">
+          {/* Stitch 2-Step Progress Pill Bar */}
+          <div className="flex items-center gap-2 sm:gap-3">
+            <div
+              className={`flex items-center gap-2 flex-1 rounded-full px-3 sm:px-4 py-2.5 min-w-0 ${
+                !step1Done
+                  ? "bg-[var(--ink-primary-fixed)]"
+                  : "bg-[var(--ink-surface-low)]"
+              }`}
+            >
+              <span
+                className={`w-6 h-6 rounded-full font-display font-bold text-[11px] flex items-center justify-center shrink-0 ${
+                  step1Done
+                    ? "bg-[var(--ink-primary-fixed)] text-[var(--ink-on-primary-fixed)]"
+                    : "bg-[var(--ink-primary-container)] text-white"
+                }`}
               >
-                Sign in instead
-              </Link>
+                {step1Done ? "✓" : "1"}
+              </span>
+              <span
+                className={`font-display font-bold text-xs truncate ${
+                  !step1Done
+                    ? "text-[var(--ink-on-primary-fixed)]"
+                    : "text-[var(--ink-on-surface-variant)]"
+                }`}
+              >
+                Step 1: Verify OTP
+              </span>
             </div>
 
+            <span className="text-[var(--ink-outline)] text-sm shrink-0">›</span>
+
+            <div
+              className={`flex items-center gap-2 flex-1 rounded-full px-3 sm:px-4 py-2.5 min-w-0 ${
+                step1Done
+                  ? "bg-[var(--ink-primary-fixed)]"
+                  : "bg-[var(--ink-surface-low)]"
+              }`}
+            >
+              <span
+                className={`w-6 h-6 rounded-full font-display font-bold text-[11px] flex items-center justify-center shrink-0 ${
+                  step1Done
+                    ? "bg-[var(--ink-primary-container)] text-white"
+                    : "bg-[var(--ink-surface-high)] text-[var(--ink-on-surface-variant)]"
+                }`}
+              >
+                2
+              </span>
+              <span
+                className={`font-display font-bold text-xs truncate ${
+                  step1Done
+                    ? "text-[var(--ink-on-primary-fixed)]"
+                    : "text-[var(--ink-on-surface-variant)]"
+                }`}
+              >
+                Step 2: Name &amp; Username
+              </span>
+            </div>
+          </div>
+
+          <div className="flex flex-col gap-6">
             <div>
-              <h1 className="font-display text-2xl sm:text-3xl font-black tracking-tight">
+              <h1 className="font-display text-2xl sm:text-[28px] font-bold tracking-[-0.01em] text-[var(--ink-on-surface)]">
                 {step === "contact"
                   ? "Create your account"
                   : step === "otp"
                   ? isEmail
                     ? "Verify email code"
                     : "Verify phone number"
-                  : "Claim your handle"}
+                  : "Set up your profile"}
               </h1>
-              <p className="text-xs font-medium opacity-75 mt-1">
+              <p className="text-sm text-[var(--ink-on-surface-variant)] mt-1">
                 {step === "contact"
                   ? "Verify via Email or Phone to generate your encrypted keys."
                   : step === "otp"
                   ? `Sent 6-digit OTP to ${targetDisplay}`
-                  : "Choose your display name and unique @username."}
+                  : "Pick a name and claim your @handle."}
               </p>
             </div>
 
@@ -254,10 +272,10 @@ export default function RegisterPage() {
                       clearAuthFeedback();
                       setAuthMethod("email");
                     }}
-                    className="flex items-center justify-center gap-1.5 py-2 rounded-xl text-xs font-extrabold cursor-pointer transition-all"
+                    className="flex items-center justify-center gap-1.5 py-2 rounded-xl text-xs font-extrabold cursor-pointer transition-colors"
                     style={
                       isEmail
-                        ? { background: "var(--grad-primary)", color: "#ffffff" }
+                        ? { background: "var(--grad-primary)", color: "var(--ink-on-primary)" }
                         : undefined
                     }
                   >
@@ -270,10 +288,10 @@ export default function RegisterPage() {
                       clearAuthFeedback();
                       setAuthMethod("phone");
                     }}
-                    className="flex items-center justify-center gap-1.5 py-2 rounded-xl text-xs font-extrabold cursor-pointer transition-all"
+                    className="flex items-center justify-center gap-1.5 py-2 rounded-xl text-xs font-extrabold cursor-pointer transition-colors"
                     style={
                       !isEmail
-                        ? { background: "var(--grad-primary)", color: "#ffffff" }
+                        ? { background: "var(--grad-primary)", color: "var(--ink-on-primary)" }
                         : undefined
                     }
                   >
@@ -284,8 +302,8 @@ export default function RegisterPage() {
 
                 {isEmail ? (
                   <div>
-                    <label className="block text-[11px] font-extrabold tracking-wider uppercase text-[var(--ink-primary)] mb-1.5">
-                      Email Address
+                    <label className="block text-xs font-display font-bold text-[var(--ink-primary)] mb-1.5">
+                      Email address
                     </label>
                     <input
                       type="email"
@@ -299,8 +317,8 @@ export default function RegisterPage() {
                   </div>
                 ) : (
                   <div>
-                    <label className="block text-[11px] font-extrabold tracking-wider uppercase text-[var(--ink-primary)] mb-1.5">
-                      Phone Number
+                    <label className="block text-xs font-display font-bold text-[var(--ink-primary)] mb-1.5">
+                      Phone number
                     </label>
                     <div className="flex gap-2">
                       <select
@@ -366,13 +384,13 @@ export default function RegisterPage() {
                     onClick={() =>
                       setAuthOtp(demoOtpHint.replace(/\D/g, "").slice(0, 6).split(""))
                     }
-                    className="rounded-xl ink-border px-3 py-2 text-xs font-extrabold text-center cursor-pointer"
+                    className="rounded-xl ink-border px-3 py-2 text-xs font-extrabold text-center whitespace-nowrap cursor-pointer"
                     style={{
                       background: "var(--ink-primary-fixed)",
                       color: "var(--ink-on-primary-fixed)",
                     }}
                   >
-                    Demo OTP: {demoOtpHint} (Click to fill)
+                    Demo OTP: {demoOtpHint} (fill)
                   </button>
                 ) : null}
 
@@ -415,8 +433,8 @@ export default function RegisterPage() {
             ) : (
               <form onSubmit={handleFinish} className="flex flex-col gap-4">
                 <div>
-                  <label className="block text-[11px] font-extrabold tracking-wider uppercase text-[var(--ink-primary)] mb-1">
-                    Full Name
+                  <label className="block text-xs font-display font-bold text-[var(--ink-primary)] mb-1">
+                    Full name
                   </label>
                   <input
                     type="text"
@@ -430,8 +448,8 @@ export default function RegisterPage() {
                 </div>
 
                 <div>
-                  <label className="block text-[11px] font-extrabold tracking-wider uppercase text-[var(--ink-primary)] mb-1">
-                    @username
+                  <label className="block text-xs font-display font-bold text-[var(--ink-primary)] mb-1">
+                    Username
                   </label>
                   <input
                     type="text"
@@ -444,7 +462,7 @@ export default function RegisterPage() {
                   {username.trim().length >= 3 ? (
                     <div className="mt-1 flex items-center gap-1 text-xs font-bold">
                       {usernameStatus.checking ? (
-                        <span className="opacity-70">Checking availability...</span>
+                        <span className="opacity-70">Checking availability…</span>
                       ) : usernameStatus.available ? (
                         <span className="text-green-700 dark:text-green-400 flex items-center gap-1">
                           <CheckCircle2 className="h-3.5 w-3.5" />
@@ -508,7 +526,7 @@ export default function RegisterPage() {
       </main>
 
       <div className="text-center text-[11px] font-semibold opacity-60">
-        KRYPT Zero-Knowledge Chat • End-to-End Encrypted
+        KRYPT Zero-Knowledge Chat • {badgeLabel}
       </div>
 
       <InkModal
