@@ -74,7 +74,7 @@ export function TypingIndicator({ name }: TypingIndicatorProps) {
         className="font-heading text-[11px] leading-[14px] pl-1"
         style={{ color: colors.outline }}
       >
-        {firstName} is typing...
+        {firstName} is typing…
       </Text>
     </View>
   );

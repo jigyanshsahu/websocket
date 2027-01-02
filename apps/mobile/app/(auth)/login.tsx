@@ -362,7 +362,7 @@ export default function LoginScreen() {
                         { color: colors.onSurfaceVariant },
                       ]}
                     >
-                      Enter your phone number and 6-digit code to unlock your
+                      Enter your phone number and 6-digit code to open your
                       encrypted threads, stickers, and live calls.
                     </Text>
 

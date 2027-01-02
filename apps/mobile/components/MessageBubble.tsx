@@ -256,7 +256,7 @@ export function MessageBubble({
       : message.status === "read"
       ? colors.secondary
       : message.status === "delivered"
-      ? colors.primary
+      ? colors.secondaryContainer
       : colors.outline;
 
   const bubbleBg = isDeleted
@@ -267,7 +267,7 @@ export function MessageBubble({
     ? colors.tertiaryFixed
     : isOwn
     ? colors.secondaryContainer
-    : colors.primaryFixed;
+    : colors.surfaceContainerLowest;
 
   const textColor = isDeleted
     ? colors.outline
@@ -277,7 +277,7 @@ export function MessageBubble({
     ? colors.onTertiaryFixed
     : isOwn
     ? colors.onSecondaryContainer
-    : colors.onPrimaryFixed;
+    : colors.onSurface;
 
   const useOwnGradient = isOwn && !isDeleted && !isFailed && !isPending;
 
@@ -320,12 +320,12 @@ export function MessageBubble({
             styles.replyBox,
             {
               backgroundColor: colors.surfaceContainerLowest + "AA",
-              borderLeftColor: colors.primary,
+              borderLeftColor: colors.secondaryContainer,
             },
           ]}
         >
           <Text
-            style={[styles.replySender, { color: colors.primary }]}
+            style={[styles.replySender, { color: colors.secondary }]}
             numberOfLines={1}
           >
             {message.replyTo.isOwn ? "You" : peerName}
@@ -360,7 +360,7 @@ export function MessageBubble({
                 ]}
               >
                 {decryptingMedia ? (
-                  <ActivityIndicator size="small" color={colors.primary} />
+                  <ActivityIndicator size="small" color={colors.secondaryContainer} />
                 ) : (
                   <Text style={[styles.mediaError, { color: colors.error }]}>
                     {mediaError || "Encrypted image"}
@@ -391,7 +391,7 @@ export function MessageBubble({
                   {
                     backgroundColor: isOwn
                       ? colors.onSecondaryContainer
-                      : colors.primary,
+                      : colors.secondaryContainer,
                   },
                   pressed && { transform: [{ scale: 0.94 }] },
                 ]}
@@ -442,10 +442,10 @@ export function MessageBubble({
                             backgroundColor: isFilled
                               ? isOwn
                                 ? colors.onSecondaryContainer
-                                : colors.primary
+                                : colors.secondaryContainer
                               : isOwn
                               ? colors.onSecondaryContainer + "55"
-                              : colors.primary + "45",
+                              : colors.secondaryContainer + "45",
                           },
                         ]}
                       />
@@ -483,7 +483,7 @@ export function MessageBubble({
                       {
                         backgroundColor: isOwn
                           ? colors.onSecondaryContainer + "25"
-                          : colors.primaryFixed,
+                          : colors.secondaryFixed,
                       },
                     ]}
                   >
@@ -493,7 +493,7 @@ export function MessageBubble({
                         {
                           color: isOwn
                             ? colors.onSecondaryContainer
-                            : colors.primary,
+                            : colors.secondary,
                         },
                       ]}
                     >
@@ -514,7 +514,7 @@ export function MessageBubble({
               <MaterialIcons
                 name={decryptingMedia ? "hourglass-top" : "insert-drive-file"}
                 size={20}
-                color={colors.primary}
+                color={colors.secondary}
               />
               <View style={styles.fileMeta}>
                 <Text
@@ -551,7 +551,7 @@ export function MessageBubble({
                 style={[
                   styles.inlineLink,
                   {
-                    color: isOwn ? colors.onSecondaryContainer : colors.primary,
+                    color: isOwn ? colors.onSecondaryContainer : colors.secondary,
                   },
                 ]}
               >
@@ -574,10 +574,10 @@ export function MessageBubble({
             {
               backgroundColor: isOwn
                 ? colors.surfaceContainerLowest + "30"
-                : colors.surfaceContainerLowest + "D2",
+                : colors.surfaceContainerLow,
               borderLeftColor: isOwn
                 ? colors.onSecondaryContainer
-                : colors.primary,
+                : colors.secondaryContainer,
             },
             pressed && { opacity: 0.86 },
           ]}
@@ -587,7 +587,7 @@ export function MessageBubble({
               style={[
                 styles.linkPreviewDomain,
                 {
-                  color: isOwn ? colors.onSecondaryContainer : colors.primary,
+                  color: isOwn ? colors.onSecondaryContainer : colors.secondary,
                 },
               ]}
               numberOfLines={1}
@@ -597,7 +597,7 @@ export function MessageBubble({
             <MaterialIcons
               name="open-in-new"
               size={13}
-              color={isOwn ? colors.onSecondaryContainer : colors.primary}
+              color={isOwn ? colors.onSecondaryContainer : colors.secondary}
             />
           </View>
           <Text
@@ -642,7 +642,7 @@ export function MessageBubble({
     >
       {isGroup && !isOwn && showSenderName && !isDeleted ? (
         <Text
-          style={[styles.groupSenderLabel, { color: colors.primary }]}
+          style={[styles.groupSenderLabel, { color: colors.secondary }]}
           numberOfLines={1}
         >
           {message.senderName || peerName}
@@ -687,9 +687,9 @@ export function MessageBubble({
                 styles.reactionPill,
                 {
                   backgroundColor: r.reactedByMe
-                    ? colors.primaryFixed
+                    ? colors.secondaryFixed
                     : colors.surfaceContainerLow,
-                  borderColor: r.reactedByMe ? colors.primary : colors.outlineVariant,
+                  borderColor: r.reactedByMe ? colors.secondaryContainer : colors.outlineVariant,
                 },
               ]}
             >
@@ -699,7 +699,7 @@ export function MessageBubble({
                   styles.reactionCount,
                   {
                     color: r.reactedByMe
-                      ? colors.onPrimaryFixed
+                      ? colors.onSecondaryFixed
                       : colors.onSurfaceVariant,
                   },
                 ]}

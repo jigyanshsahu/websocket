@@ -458,7 +458,7 @@ export default function OnboardingLandingScreen() {
                         { color: colors.outline },
                       ]}
                     >
-                      Drop a message or sticker...
+                      Drop a message or sticker…
                     </Text>
                     <View
                       style={[
@@ -599,7 +599,7 @@ export default function OnboardingLandingScreen() {
                     { color: colors.onSurfaceVariant },
                   ]}
                 >
-                  Encrypted Messaging · Offline Ready · Web & Mobile
+                  Encrypted Messaging, Offline Ready, Web &amp; Mobile
                 </Text>
               </View>
             </View>

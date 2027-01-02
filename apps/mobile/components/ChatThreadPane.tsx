@@ -944,7 +944,7 @@ export function ChatThreadPane({ chatId, embedded = false }: ChatThreadPaneProps
               <Text
                 style={[styles.rtcNoticeText, { color: colors.onTertiaryFixed }]}
               >
-                Security code changed for {conversation.name} — tap to verify
+                Security code changed for {conversation.name}: tap to verify
               </Text>
               <MaterialIcons
                 name="verified-user"
@@ -969,7 +969,7 @@ export function ChatThreadPane({ chatId, embedded = false }: ChatThreadPaneProps
               <Text
                 style={[styles.rtcNoticeText, { color: colors.onTertiaryFixed }]}
               >
-                New device detected — tap to restore E2EE Recovery PIN for older messages
+                New device detected: tap to restore E2EE Recovery PIN for older messages
               </Text>
               <MaterialIcons
                 name="key"
@@ -995,7 +995,7 @@ export function ChatThreadPane({ chatId, embedded = false }: ChatThreadPaneProps
                 <Text
                   style={[styles.rtcNoticeText, { color: colors.onPrimaryFixed }]}
                 >
-                  E2EE active — tap to set a Recovery PIN to back up your keys
+                  E2EE active: tap to set a Recovery PIN to back up your keys
                 </Text>
               </Pressable>
               <Pressable onPress={dismissKeyBackupPrompt}>
@@ -1071,7 +1071,7 @@ export function ChatThreadPane({ chatId, embedded = false }: ChatThreadPaneProps
                       : safetyStatus?.verified
                       ? "End-to-end encrypted • Verified ✓"
                       : safetyStatus?.keyChanged
-                      ? "Safety number changed — Tap to verify"
+                      ? "Safety number changed: tap to verify"
                       : "End-to-end encrypted (Double Ratchet) • Verify"}
                   </Text>
                 </Pressable>
@@ -1484,7 +1484,7 @@ export function ChatThreadPane({ chatId, embedded = false }: ChatThreadPaneProps
                         styles.liveBar,
                         {
                           height: Math.max(5, Math.round(peak * 22)),
-                          backgroundColor: colors.primary,
+                          backgroundColor: colors.secondaryContainer,
                         },
                       ]}
                     />
@@ -1499,7 +1499,7 @@ export function ChatThreadPane({ chatId, embedded = false }: ChatThreadPaneProps
                 style={({ pressed }) => [
                   styles.composerCircle,
                   { backgroundColor: colors.secondaryContainer },
-                  webGradient(grads.primaryAction),
+                  webGradient(grads.secondaryAction),
                   inkShadow("sm", colors.ink),
                   pressed && { transform: [{ scale: 0.94 }] },
                 ]}
@@ -1622,7 +1622,7 @@ export function ChatThreadPane({ chatId, embedded = false }: ChatThreadPaneProps
                     backgroundColor: colors.secondaryContainer,
                     opacity: voiceSending ? 0.6 : 1,
                   },
-                  webGradient(grads.primaryAction),
+                  webGradient(grads.secondaryAction),
                   inkShadow("sm", colors.ink),
                   pressed && !voiceSending && { transform: [{ scale: 0.94 }] },
                 ]}
@@ -1682,7 +1682,7 @@ export function ChatThreadPane({ chatId, embedded = false }: ChatThreadPaneProps
                 style={[
                   styles.inputPill,
                   { backgroundColor: colors.surfaceContainerLow },
-                  inkShadow("sm", composerFocused ? colors.primary : colors.ink),
+                  inkShadow("sm", composerFocused ? colors.secondaryContainer : colors.ink),
                 ]}
               >
                 <TextInput
@@ -1715,9 +1715,9 @@ export function ChatThreadPane({ chatId, embedded = false }: ChatThreadPaneProps
                   {
                     backgroundColor: hasText
                       ? colors.secondaryContainer
-                      : colors.primaryFixed,
+                      : colors.secondaryFixed,
                   },
-                  hasText && webGradient(grads.primaryAction),
+                  hasText && webGradient(grads.secondaryAction),
                   inkShadow("sm", colors.ink),
                   pressed && { transform: [{ scale: 0.94 }] },
                 ]}
@@ -1726,7 +1726,7 @@ export function ChatThreadPane({ chatId, embedded = false }: ChatThreadPaneProps
                   name={hasText ? "arrow-upward" : "mic"}
                   size={20}
                   color={
-                    hasText ? colors.onSecondaryContainer : colors.primary
+                    hasText ? colors.onSecondaryContainer : colors.secondary
                   }
                 />
               </Pressable>
@@ -2058,9 +2058,9 @@ export function ChatThreadPane({ chatId, embedded = false }: ChatThreadPaneProps
                 ]}
               >
                 {compareInput.replace(/\D/g, "") === safetyStatus.safetyNumber
-                  ? "✓ Exact match — keys match your peer's device!"
+                  ? "✓ Exact match: keys match your peer's device!"
                   : compareInput.replace(/\D/g, "").length < 60
-                  ? `${compareInput.replace(/\D/g, "").length}/60 digits entered...`
+                  ? `${compareInput.replace(/\D/g, "").length}/60 digits entered…`
                   : "✗ Safety number does not match!"}
               </Text>
             ) : null}

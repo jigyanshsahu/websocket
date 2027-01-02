@@ -25,7 +25,7 @@ export function InkBadge({
   inked = false,
   rotateDeg = 0,
   icon,
-  uppercase = true,
+  uppercase = false,
   style,
 }: InkBadgeProps) {
   const colors = useThemeColors();
@@ -60,10 +60,11 @@ export function InkBadge({
     >
       {icon}
       <Text
-        className={`font-heading text-[11px] leading-[14px] tracking-[0.4px] ${
-          uppercase ? "uppercase" : ""
-        }`}
-        style={{ color: fgMap[tone] }}
+        className="font-heading text-[11px] leading-[14px]"
+        style={[
+          { color: fgMap[tone] },
+          uppercase ? { textTransform: "uppercase" } : undefined,
+        ]}
       >
         {label}
       </Text>

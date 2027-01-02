@@ -58,7 +58,7 @@ export function ProfileQrMatrix({
       style={[
         styles.outerCard,
         {
-          backgroundColor: "#FFFFFF",
+          backgroundColor: colors.qrBg,
           borderColor: colors.primaryFixed,
         },
       ]}
@@ -67,7 +67,7 @@ export function ProfileQrMatrix({
         style={{
           width: actualGridSize,
           height: actualGridSize,
-          backgroundColor: "#FFFFFF",
+          backgroundColor: colors.qrBg,
         }}
       >
         {matrix.map((row, rIdx) => (
@@ -85,7 +85,7 @@ export function ProfileQrMatrix({
                 style={{
                   width: moduleSize,
                   height: moduleSize,
-                  backgroundColor: cell ? "#13131A" : "#FFFFFF",
+                  backgroundColor: cell ? colors.qrInk : colors.qrBg,
                 }}
               />
             ))}

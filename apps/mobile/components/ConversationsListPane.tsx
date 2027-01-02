@@ -141,15 +141,15 @@ export const ConversationsListPane = React.forwardRef<
               onPress={() => setComposeOpen(true)}
               style={({ pressed }) => [
                 styles.desktopComposeBtn,
-                { backgroundColor: colors.primaryContainer },
-                webGradient(grads.primaryAction),
+                { backgroundColor: colors.secondaryContainer },
+                webGradient(grads.secondaryAction),
                 pressed && { transform: [{ scale: 0.94 }] },
               ]}
             >
               <MaterialIcons
                 name="edit"
                 size={18}
-                color={colors.onPrimary}
+                color={colors.onSecondaryContainer}
               />
             </Pressable>
           </View>
@@ -162,7 +162,7 @@ export const ConversationsListPane = React.forwardRef<
                 backgroundColor: colors.surfaceContainerLowest,
                 borderColor:
                   searchFocused || isSearching
-                    ? colors.primary
+                    ? colors.secondaryContainer
                     : colors.outlineVariant + "40",
                 borderWidth: searchFocused || isSearching ? 2 : 1,
               },
@@ -171,7 +171,7 @@ export const ConversationsListPane = React.forwardRef<
             <MaterialIcons
               name="search"
               size={20}
-              color={searchFocused || isSearching ? colors.primary : colors.onSurfaceVariant}
+              color={searchFocused || isSearching ? colors.secondary : colors.onSurfaceVariant}
             />
             <TextInput
               ref={searchRef}
@@ -486,7 +486,7 @@ export const ConversationsListPane = React.forwardRef<
               {
                 backgroundColor:
                   composeMode === "direct"
-                    ? colors.primaryFixed
+                    ? colors.secondaryFixed
                     : colors.surfaceContainerLow,
               },
             ]}
@@ -496,7 +496,7 @@ export const ConversationsListPane = React.forwardRef<
               size={15}
               color={
                 composeMode === "direct"
-                  ? colors.primary
+                  ? colors.secondary
                   : colors.onSurfaceVariant
               }
             />
@@ -506,7 +506,7 @@ export const ConversationsListPane = React.forwardRef<
                 {
                   color:
                     composeMode === "direct"
-                      ? colors.primary
+                      ? colors.secondary
                       : colors.onSurfaceVariant,
                 },
               ]}
@@ -524,7 +524,7 @@ export const ConversationsListPane = React.forwardRef<
               {
                 backgroundColor:
                   composeMode === "group"
-                    ? colors.primaryFixed
+                    ? colors.secondaryFixed
                     : colors.surfaceContainerLow,
               },
             ]}
@@ -534,7 +534,7 @@ export const ConversationsListPane = React.forwardRef<
               size={15}
               color={
                 composeMode === "group"
-                  ? colors.primary
+                  ? colors.secondary
                   : colors.onSurfaceVariant
               }
             />
@@ -544,7 +544,7 @@ export const ConversationsListPane = React.forwardRef<
                 {
                   color:
                     composeMode === "group"
-                      ? colors.primary
+                      ? colors.secondary
                       : colors.onSurfaceVariant,
                 },
               ]}

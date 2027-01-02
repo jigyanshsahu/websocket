@@ -55,6 +55,9 @@ export const Colors = {
     onError: "#ffffff",
     onErrorContainer: "#93000a",
     onlinePink: "#ec4899",
+    logoDarkBg: "#191820",
+    qrBg: "#FFFFFF",
+    qrInk: "#13131A",
   },
   dark: {
     background: "#171815",
@@ -110,6 +113,9 @@ export const Colors = {
     onError: "#690005",
     onErrorContainer: "#ffdad6",
     onlinePink: "#ec4899",
+    logoDarkBg: "#191820",
+    qrBg: "#FFFFFF",
+    qrInk: "#13131A",
   },
 } as const;
 
@@ -240,9 +246,9 @@ export const InkGradients = {
       "radial-gradient(circle at 75% 88%, rgba(221, 24, 128, 0.16) 0%, transparent 48%), " +
       "radial-gradient(circle at 18% 84%, rgba(124, 58, 237, 0.16) 0%, transparent 46%)",
     primaryAction: "linear-gradient(135deg, #630ed4 0%, #7c3aed 52%, #dd1880 100%)",
-    secondaryAction: "linear-gradient(135deg, #b40066 0%, #dd1880 55%, #fb7185 100%)",
-    outgoingBubble: "linear-gradient(135deg, #7c3aed 0%, #b40066 55%, #dd1880 100%)",
-    highlightCard: "linear-gradient(135deg, rgba(234, 221, 255, 0.94) 0%, rgba(255, 217, 227, 0.80) 100%)",
+    secondaryAction: "linear-gradient(135deg, #b40066 0%, #dd1880 100%)",
+    outgoingBubble: "linear-gradient(135deg, #dd1880 0%, #dd1880 100%)",
+    highlightCard: "linear-gradient(135deg, rgba(255, 217, 227, 0.94) 0%, rgba(255, 217, 227, 0.72) 100%)",
   },
   dark: {
     mesh:
@@ -257,9 +263,9 @@ export const InkGradients = {
       "radial-gradient(circle at 75% 88%, rgba(221, 24, 128, 0.15) 0%, transparent 48%), " +
       "radial-gradient(circle at 18% 84%, rgba(124, 58, 237, 0.16) 0%, transparent 46%)",
     primaryAction: "linear-gradient(135deg, #7c3aed 0%, #9a72ff 50%, #ff66b3 100%)",
-    secondaryAction: "linear-gradient(135deg, #dd1880 0%, #ff66b3 100%)",
-    outgoingBubble: "linear-gradient(135deg, #8b5cf6 0%, #c026d3 52%, #ec4899 100%)",
-    highlightCard: "linear-gradient(135deg, rgba(71, 26, 136, 0.88) 0%, rgba(125, 13, 74, 0.72) 100%)",
+    secondaryAction: "linear-gradient(135deg, #b40066 0%, #dd1880 100%)",
+    outgoingBubble: "linear-gradient(135deg, #dd1880 0%, #dd1880 100%)",
+    highlightCard: "linear-gradient(135deg, rgba(90, 20, 56, 0.88) 0%, rgba(74, 25, 50, 0.72) 100%)",
   },
 } as const;
 

@@ -34,7 +34,7 @@ export function KryptLogo({
           width: size,
           height: size,
           borderRadius: radius,
-          backgroundColor: useDarkLogo ? "#191820" : "#fbf8fc",
+          backgroundColor: useDarkLogo ? colors.logoDarkBg : colors.background,
         },
         inked && inkShadow("sm", colors.ink),
         style,

@@ -30,7 +30,7 @@ export function ConversationRow({
   const unreadCount = conversation.unreadCount ?? (conversation.unread ? 1 : 0);
 
   const previewText = conversation.isTyping
-    ? "Typing..."
+    ? "Typing…"
     : conversation.isBlockedByMe
     ? "Blocked contact"
     : !showPreviews && unreadCount > 0
@@ -40,15 +40,15 @@ export function ConversationRow({
     : conversation.lastMessage;
 
   const rowBg = highlighted
-    ? colors.primaryFixed + "CC"
+    ? colors.secondaryFixed + "CC"
     : conversation.unread
     ? colors.surfaceContainerLowest + "EB"
     : colors.surfaceContainerLow + "D8";
 
   const timeColor = conversation.unread
     ? conversation.unreadAccent === "tertiary"
-      ? colors.secondary
-      : colors.primary
+      ? colors.tertiary
+      : colors.secondary
     : colors.outline;
 
   const dotColor =
@@ -82,7 +82,7 @@ export function ConversationRow({
               <MaterialIcons
                 name="groups"
                 size={16}
-                color={colors.primary}
+                color={colors.secondary}
                 style={{ marginRight: 4 }}
               />
             ) : null}
@@ -127,7 +127,7 @@ export function ConversationRow({
               styles.preview,
               {
                 color: conversation.isTyping
-                  ? colors.primary
+                  ? colors.secondary
                   : conversation.unread
                   ? colors.onSurface
                   : colors.onSurfaceVariant,
